@@ -9,16 +9,51 @@ use crate::grid::Grid;
 use crate::kinds::Team;
 use crate::math::{mix64, Rng, V2};
 use crate::spawner::{SpawnConfig, Spawner};
+use crate::structures::{
+    footprint_cells, wall_cells, PlaceError, StructKind, Structure, WALL_MAX, WALL_MIN,
+};
 use crate::terrain::Terrain;
 use crate::units::{Order, Units};
+use crate::weapons::{Projectile, WeaponKind};
 
 /// Half the side length of the playable square, meters.
 pub const MAP_HALF: f32 = 160.0;
 /// Spatial grid cell size, meters. At least twice the largest separation
 /// radius so a 3 x 3 cell query covers every neighbor.
 pub const GRID_CELL: f32 = 4.0;
-/// Hive units stop pressing toward the Core inside this radius.
-pub const CORE_STANDOFF: f32 = 8.0;
+/// The Hive's flow field ends on open cells this close to the Core's center;
+/// from there drones walk straight in and attack it.
+pub const CORE_STANDOFF: f32 = 10.0;
+/// No structure in a cell (see `World::cell_kind`).
+pub const NO_STRUCT: u8 = u8::MAX;
+
+/// Something that happened this tick, for effects in the front end.
+#[derive(Clone, Copy, Debug)]
+pub enum Event {
+    /// A round left a muzzle.
+    Shot {
+        weapon: WeaponKind,
+        from: [f32; 3],
+        to: [f32; 3],
+    },
+    /// A round landed.
+    Impact { weapon: WeaponKind, at: [f32; 3] },
+    /// A unit died; `weapon` is what dealt the last hit.
+    UnitDied {
+        kind: crate::kinds::UnitKind,
+        at: [f32; 3],
+        heading: f32,
+        weapon: WeaponKind,
+    },
+    /// A structure was destroyed.
+    StructureDied {
+        id: u32,
+        kind: StructKind,
+        at: [f32; 3],
+    },
+    /// A drone struck something.
+    Melee { at: [f32; 3] },
+}
 
 pub struct World {
     pub seed: u64,
@@ -35,6 +70,25 @@ pub struct World {
     /// unit's order uses them any more.
     pub fields: HashMap<usize, Arc<FlowField>>,
     pub spawner: Spawner,
+    /// Structures by id; destroyed ones are `None`. Ids are never reused.
+    pub structures: Vec<Option<Structure>>,
+    /// Structure id + 1 per navigation cell, 0 for none.
+    pub occupant: Vec<u32>,
+    /// Structure kind per navigation cell, or `NO_STRUCT`. Shared with the
+    /// front end so it can check placements without asking the core.
+    pub cell_kind: Arc<Vec<u8>>,
+    /// Extra flow cost per cell for the Hive (breaching structures).
+    pub hive_cost: Vec<f32>,
+    /// Infinity on structure cells: Colony units walk around them.
+    pub colony_cost: Arc<Vec<f32>>,
+    /// Structures changed since the fields were built.
+    pub fields_dirty: bool,
+    pub projectiles: Vec<Projectile>,
+    /// Events of the last tick.
+    pub events: Vec<Event>,
+    /// The Core was destroyed.
+    pub defeated: bool,
+    pub core_id: Option<u32>,
     /// Serial generator for spawning. Per-unit randomness inside parallel
     /// stages uses [`crate::math::hash_unit`] instead.
     rng: Rng,
@@ -56,7 +110,18 @@ impl World {
         let core_pos = V2::ZERO;
         let core_field = Arc::new(FlowField::toward(&terrain, core_pos, CORE_STANDOFF));
         let spawner = Spawner::generate(seed, &terrain, SpawnConfig::hive());
+        let cells = terrain.n * terrain.n;
         World {
+            structures: Vec::new(),
+            occupant: vec![0; cells],
+            cell_kind: Arc::new(vec![NO_STRUCT; cells]),
+            hive_cost: vec![0.0; cells],
+            colony_cost: Arc::new(vec![0.0; cells]),
+            fields_dirty: false,
+            projectiles: Vec::new(),
+            events: Vec::new(),
+            defeated: false,
+            core_id: None,
             seed,
             tick: 0,
             units: Units::default(),
@@ -85,17 +150,51 @@ impl World {
         self.fields.get(&c).map(|f| f.as_ref())
     }
 
+    /// True where a unit may stand: open terrain with no structure.
+    pub fn walkable(&self, p: V2) -> bool {
+        match self.terrain.cell_of(p) {
+            Some(c) => !self.terrain.blocked[c] && self.occupant[c] == 0,
+            None => false,
+        }
+    }
+
     /// Moves a point off rock onto the nearest open cell center.
     fn open_point(&self, p: V2) -> V2 {
         let p = V2::new(
             p.x.clamp(-MAP_HALF, MAP_HALF),
             p.y.clamp(-MAP_HALF, MAP_HALF),
         );
-        if self.terrain.is_blocked(p) {
-            self.terrain.nearest_open(p).unwrap_or(p)
-        } else {
-            p
+        if self.walkable(p) {
+            return p;
         }
+        // Nearest cell center with neither rock nor a structure, ring by ring.
+        let t = &self.terrain;
+        let (cx, cz) = t.cell_xz(p);
+        let n = t.n as i32;
+        for r in 1..n {
+            let mut best: Option<(f32, usize)> = None;
+            for z in cz - r..=cz + r {
+                for x in cx - r..=cx + r {
+                    if (z - cz).abs() != r && (x - cx).abs() != r {
+                        continue;
+                    }
+                    if x < 0 || z < 0 || x >= n || z >= n {
+                        continue;
+                    }
+                    let c = z as usize * t.n + x as usize;
+                    if !t.blocked[c] && self.occupant[c] == 0 {
+                        let d = t.cell_center(c).dist2(p);
+                        if best.is_none_or(|(bd, _)| d < bd) {
+                            best = Some((d, c));
+                        }
+                    }
+                }
+            }
+            if let Some((_, c)) = best {
+                return t.cell_center(c);
+            }
+        }
+        p
     }
 
     pub fn spawn_group(
@@ -141,6 +240,11 @@ impl World {
                 let team = *team;
                 self.units.retain(|u, i| u.team[i] != team);
             }
+            Command::Place { kind, a, b, yaw } => {
+                let _ = self.place(*kind, *a, *b, *yaw);
+            }
+            Command::Demolish(id) => self.remove_structure(*id, false),
+            Command::StartingBase => self.build_starting_base(),
             Command::SetSpawning(on) => self.spawner.enabled = *on,
             Command::Wave(count) => {
                 for (kind, at, n, spread) in self.spawner.wave_now(*count) {
@@ -196,10 +300,190 @@ impl World {
         }
     }
 
+    pub fn structure(&self, id: u32) -> Option<&Structure> {
+        self.structures.get(id as usize).and_then(|s| s.as_ref())
+    }
+
+    /// Checks a placement without changing anything. Returns the snapped
+    /// center and the cells it would cover.
+    pub fn check_place(
+        &self,
+        kind: StructKind,
+        a: V2,
+        b: V2,
+    ) -> Result<(V2, Vec<usize>), PlaceError> {
+        check_place(&self.terrain, &self.cell_kind, kind, a, b)
+    }
+
+    /// Builds a structure if the spot is valid. Guns placed over wall cells
+    /// take those cells over and stand on the wall.
+    pub fn place(&mut self, kind: StructKind, a: V2, b: V2, yaw: f32) -> Result<u32, PlaceError> {
+        let (center, cells) = self.check_place(kind, a, b)?;
+        let id = self.structures.len() as u32;
+        let mut on_wall = false;
+        for &c in &cells {
+            let prev = self.occupant[c];
+            if prev != 0 {
+                // Only a gun over a wall gets here (see check_place).
+                on_wall = true;
+                if let Some(Some(w)) = self.structures.get_mut(prev as usize - 1) {
+                    w.cells.retain(|&x| x != c);
+                }
+            }
+        }
+        let (a, b) = if kind == StructKind::Wall {
+            (a, b)
+        } else {
+            (center, center)
+        };
+        let s = Structure {
+            id,
+            kind,
+            pos: if kind == StructKind::Wall {
+                a.lerp(b, 0.5)
+            } else {
+                center
+            },
+            a,
+            b,
+            yaw,
+            aim: yaw,
+            prev_aim: yaw,
+            hp: kind.max_hp(),
+            cells: cells.clone(),
+            on_wall,
+            cooldown: 0.0,
+            target: 0,
+        };
+        self.set_cells(&cells, id + 1, kind as u8, kind.breach_cost());
+        self.structures.push(Some(s));
+        if kind == StructKind::Core {
+            self.core_id = Some(id);
+            self.core_pos = center;
+        }
+        // A wall whose every cell was taken by guns is gone.
+        let empty: Vec<u32> = self
+            .structures
+            .iter()
+            .flatten()
+            .filter(|s| s.kind == StructKind::Wall && s.cells.is_empty())
+            .map(|s| s.id)
+            .collect();
+        for e in empty {
+            self.structures[e as usize] = None;
+        }
+        self.fields_dirty = true;
+        Ok(id)
+    }
+
+    fn set_cells(&mut self, cells: &[usize], occ: u32, kind: u8, breach: f32) {
+        let ck = Arc::make_mut(&mut self.cell_kind);
+        let cc = Arc::make_mut(&mut self.colony_cost);
+        for &c in cells {
+            self.occupant[c] = occ;
+            ck[c] = kind;
+            self.hive_cost[c] = breach;
+            cc[c] = if occ == 0 { 0.0 } else { f32::INFINITY };
+        }
+    }
+
+    /// Removes a structure, freeing its cells. `destroyed` records a death
+    /// event (and defeat for the Core).
+    pub fn remove_structure(&mut self, id: u32, destroyed: bool) {
+        let Some(s) = self.structures.get_mut(id as usize).and_then(|s| s.take()) else {
+            return;
+        };
+        self.set_cells(&s.cells, 0, NO_STRUCT, 0.0);
+        self.fields_dirty = true;
+        if destroyed {
+            let y = self.terrain.height_at(s.pos);
+            self.events.push(Event::StructureDied {
+                id,
+                kind: s.kind,
+                at: [s.pos.x, y, s.pos.y],
+            });
+        }
+        if Some(id) == self.core_id {
+            self.core_id = None;
+            if destroyed {
+                self.defeated = true;
+            }
+        }
+    }
+
+    /// Core, production buildings, and a wall ring with four gaps, guns on
+    /// the wall and mortars behind it.
+    pub fn build_starting_base(&mut self) {
+        use std::f32::consts::{FRAC_PI_2, TAU};
+        // Gaps face east, south, west and north.
+        let c = self.core_pos;
+        let at = |x: f32, z: f32| c + V2::new(x, z);
+        let _ = self.place(StructKind::Core, at(0.0, 0.0), at(0.0, 0.0), 0.0);
+        let _ = self.place(StructKind::Drill, at(18.0, -6.0), at(18.0, -6.0), 0.0);
+        let _ = self.place(
+            StructKind::MunitionsPlant,
+            at(-17.0, -5.0),
+            at(-17.0, -5.0),
+            0.0,
+        );
+        let _ = self.place(
+            StructKind::Factory,
+            at(-10.0, 15.0),
+            at(-10.0, 15.0),
+            FRAC_PI_2,
+        );
+        // Four arcs of wall, each leaving a gap of about 8 m.
+        let radius = 38.0;
+        let gap = 8.0 / radius;
+        for q in 0..4 {
+            let a0 = q as f32 * TAU / 4.0 + gap * 0.5;
+            let a1 = a0 + TAU / 4.0 - gap;
+            let pieces = 6;
+            for k in 0..pieces {
+                let t0 = a0 + (a1 - a0) * k as f32 / pieces as f32;
+                let t1 = a0 + (a1 - a0) * (k + 1) as f32 / pieces as f32;
+                let _ = self.place(
+                    StructKind::Wall,
+                    c + V2::from_angle(t0) * radius,
+                    c + V2::from_angle(t1) * radius,
+                    0.0,
+                );
+            }
+            // Guns on the wall near each end of the arc (covering the gaps),
+            // and one autocannon in the middle.
+            for (f, kind) in [
+                (0.08, StructKind::MachineGun),
+                (0.5, StructKind::Autocannon),
+                (0.92, StructKind::MachineGun),
+            ] {
+                let a = a0 + (a1 - a0) * f;
+                let p = c + V2::from_angle(a) * radius;
+                let _ = self.place(kind, p, p, a);
+            }
+        }
+        for k in 0..6 {
+            let a = TAU * (k as f32 + 0.5) / 6.0;
+            let p = c + V2::from_angle(a) * 26.0;
+            let _ = self.place(StructKind::Mortar, p, p, a);
+        }
+    }
+
     /// Builds missing flow fields for every point a unit is ordered to, and
-    /// drops fields no order uses. Field builds run in parallel.
+    /// drops fields no order uses. Field builds run in parallel. After a
+    /// structure change, rebuilds the Core field and drops the rest.
     pub fn update_fields(&mut self) {
         use rayon::prelude::*;
+        if self.fields_dirty {
+            self.fields_dirty = false;
+            self.fields.clear();
+            let goal = self.core_pos;
+            self.core_field = Arc::new(FlowField::toward_with(
+                &self.terrain,
+                &self.hive_cost,
+                goal,
+                CORE_STANDOFF,
+            ));
+        }
         let mut needed: Vec<usize> = Vec::new();
         let u = &self.units;
         for i in 0..u.len() {
@@ -228,9 +512,10 @@ impl World {
             return;
         }
         let t = self.terrain.clone();
+        let cost = self.colony_cost.clone();
         let built: Vec<(usize, FlowField)> = missing
             .par_iter()
-            .map(|&c| (c, FlowField::build(&t, &[c])))
+            .map(|&c| (c, FlowField::build_with(&t, &cost, &[c])))
             .collect();
         for (c, f) in built {
             self.fields.insert(c, Arc::new(f));
@@ -288,4 +573,70 @@ pub fn formation_slot(k: usize, spacing: f32) -> V2 {
     }
     let golden = std::f32::consts::PI * (3.0 - 5f32.sqrt());
     V2::from_angle(k as f32 * golden) * (spacing * 0.6 * (k as f32).sqrt())
+}
+
+/// Placement check shared by the core and the front end (which holds a copy
+/// of `cell_kind` from the snapshot).
+pub fn check_place(
+    t: &Terrain,
+    cell_kind: &[u8],
+    kind: StructKind,
+    a: V2,
+    b: V2,
+) -> Result<(V2, Vec<usize>), PlaceError> {
+    let gun = kind.weapon().is_some();
+    if kind == StructKind::Wall {
+        let len = a.dist(b);
+        if len < WALL_MIN {
+            return Err(PlaceError::TooShort);
+        }
+        if len > WALL_MAX {
+            return Err(PlaceError::TooLong);
+        }
+        let mut cells = wall_cells(t, a, b);
+        if cells.contains(&usize::MAX) {
+            return Err(PlaceError::OffMap);
+        }
+        if cells.iter().any(|&c| t.blocked[c]) {
+            return Err(PlaceError::Rock);
+        }
+        let joins = |k: u8| {
+            k == StructKind::Wall as u8
+                || StructKind::from_u8(k).is_some_and(|k| k.weapon().is_some())
+        };
+        if cells
+            .iter()
+            .any(|&c| cell_kind[c] != NO_STRUCT && !joins(cell_kind[c]))
+        {
+            return Err(PlaceError::Occupied);
+        }
+        // Cells already under a wall or gun are shared: the new wall joins.
+        cells.retain(|&c| cell_kind[c] == NO_STRUCT);
+        if cells.is_empty() {
+            return Err(PlaceError::TooShort);
+        }
+        return Ok((a.lerp(b, 0.5), cells));
+    }
+    let (center, cells) = footprint_cells(t, a, kind.footprint());
+    if cells.contains(&usize::MAX) {
+        return Err(PlaceError::OffMap);
+    }
+    if cells.iter().any(|&c| t.blocked[c]) {
+        return Err(PlaceError::Rock);
+    }
+    for &c in &cells {
+        let k = cell_kind[c];
+        if k == NO_STRUCT {
+            continue;
+        }
+        if gun && k == StructKind::Wall as u8 {
+            continue;
+        }
+        return Err(if gun {
+            PlaceError::OnStructure
+        } else {
+            PlaceError::Occupied
+        });
+    }
+    Ok((center, cells))
 }

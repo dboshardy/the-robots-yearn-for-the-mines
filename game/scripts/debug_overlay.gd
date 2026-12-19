@@ -28,11 +28,11 @@ func _process(_delta: float) -> void:
 	_label.text = "\n".join([
 		"FPS %d   frame %.1f ms" % [Engine.get_frames_per_second(), 1000.0 / maxf(1.0, Engine.get_frames_per_second())],
 		"Tick %d   speed %dx" % [s.tick, s.speed],
-		"Tick %.2f ms  (grid %.2f, steer %.2f, move %.2f)" % [s.tick_ms, s.grid_ms, s.steer_ms, s.integrate_ms],
+		"Tick %.2f ms  (grid %.2f, steer %.2f, move %.2f, combat %.2f)" % [s.tick_ms, s.grid_ms, s.steer_ms, s.integrate_ms, s.combat_ms],
 		"Snapshot %.2f ms   budget 50 ms" % s.snapshot_ms,
 		"Worker threads %d" % s.threads,
-		"Units: colony %d   hive %d" % [s.colony_units, s.hive_units],
+		"Units: colony %d   hive %d   structures %d" % [s.colony_units, s.hive_units, s.structures],
 		"Seed %d   spawning %s   next wave %d s" % [battle.seed(), "on" if s.spawning else "off", ceili(s.next_wave_s)],
 		"` console   F3 overlay   F9 wave of 2,000",
-		"Drag/click select, double-click kind, Shift add   Right-click move (Shift: waypoint)   H hold",
+		"1-4 build, X demolish   Drag/click select, double-click kind, Shift add   Right-click move (Shift: waypoint)   H hold",
 	])

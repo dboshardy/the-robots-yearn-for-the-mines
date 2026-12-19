@@ -1,17 +1,19 @@
 //! One fixed tick, as a sequence of stages.
 //!
 //! Every per-unit stage is a parallel map from read-only inputs to a fresh
-//! output array, so the result is the same at any thread count. Call
+//! output array, so the result is the same at any thread count. Damage,
+//! projectiles and deaths are applied serially in a fixed order. Call
 //! [`step`] inside the rayon pool that should run it.
 
 use std::time::Instant;
 
-use crate::flow::FlowField;
+use crate::flow::{FlowField, UNREACHABLE};
 use crate::kinds::Team;
-use crate::math::{hash_unit, turn_toward, V2};
+use crate::math::{angle_diff, hash_unit, turn_toward, V2};
 use crate::terrain::Terrain;
-use crate::units::Order;
-use crate::world::{World, CORE_STANDOFF};
+use crate::units::{Order, UnitId};
+use crate::weapons::{Projectile, WeaponKind, WeaponStats};
+use crate::world::{Event, World, CORE_STANDOFF};
 use crate::TICK_DT;
 use rayon::prelude::*;
 
@@ -28,6 +30,10 @@ const SEPARATION_PAD: f32 = 0.15;
 const MAX_SEP_RANGE: f32 = 2.0 * 1.6 + SEPARATION_PAD;
 /// Units per parallel work item.
 const CHUNK: usize = 1024;
+/// A gun fires once its aim is within this angle of the target, radians.
+const AIM_TOLERANCE: f32 = 0.12;
+/// At most this many melee events per tick go to the front end.
+const MAX_MELEE_EVENTS: usize = 48;
 
 /// Time spent in each stage of the last tick, milliseconds.
 #[derive(Clone, Copy, Debug, Default)]
@@ -35,15 +41,43 @@ pub struct StageTimes {
     pub grid: f32,
     pub steer: f32,
     pub integrate: f32,
+    pub combat: f32,
     pub total: f32,
 }
 
+/// What a drone's claws are on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Strike {
+    None,
+    /// Dense index of a Colony unit.
+    Unit(usize),
+    Structure(u32),
+}
+
 struct Steer {
-    vel: crate::math::V2,
+    vel: V2,
     heading: f32,
     order: Order,
     /// The unit reached its Move target and took its next waypoint.
     pop_waypoint: bool,
+    /// Melee target this tick, if the claws are ready.
+    hit: Strike,
+    cooldown: f32,
+}
+
+/// A gun or armed unit's decision for this tick.
+struct Fire {
+    aim: f32,
+    cooldown: f32,
+    target: u64,
+    /// (muzzle, muzzle height, landing point, struck unit id bits)
+    shot: Option<(V2, f32, V2, u64)>,
+}
+
+#[derive(Clone, Copy)]
+enum Shooter {
+    Unit(usize),
+    Structure(u32),
 }
 
 /// Desired walking direction toward `target`, following `field` when one is
@@ -66,11 +100,92 @@ fn path_dir(t: &Terrain, field: Option<&FlowField>, p: V2, target: V2) -> V2 {
     }
 }
 
+/// Aims, picks a target and decides whether to fire. `arc` is (facing, half
+/// angle); guns never aim outside it.
+#[allow(clippy::too_many_arguments)]
+fn decide_fire(
+    w: &World,
+    weapon: WeaponKind,
+    p: V2,
+    muzzle_y: f32,
+    aim: f32,
+    cooldown: f32,
+    target: u64,
+    arc: (f32, f32),
+) -> Fire {
+    let ws: &WeaponStats = weapon.stats();
+    let u = &w.units;
+    // The cooldown may go below zero by part of a tick, so a gun keeps its
+    // exact rate of fire instead of rounding up to whole ticks; it does not
+    // bank shots while idle.
+    let cooldown = (cooldown - TICK_DT).max(-TICK_DT);
+    let ok = |j: usize| -> bool {
+        if u.team[j] != Team::Hive {
+            return false;
+        }
+        let d = u.pos[j] - p;
+        let d2 = d.len2();
+        if d2 < ws.min_range * ws.min_range || d2 > ws.range * ws.range {
+            return false;
+        }
+        angle_diff(d.angle(), arc.0).abs() <= arc.1
+    };
+    let current = UnitId::from_bits(target);
+    let mut pick = if target != 0 {
+        u.index_of(current).filter(|&j| ok(j))
+    } else {
+        None
+    };
+    if pick.is_none() && ws.sweep > 0.0 {
+        // Sweep: the next target is the nearest one close to the current
+        // aim, so the gun walks across a crowd instead of jumping around.
+        pick = w.grid.nearest(p, ws.range, &u.pos, |j| {
+            ok(j) && angle_diff((u.pos[j] - p).angle(), aim).abs() <= ws.sweep
+        });
+    }
+    if pick.is_none() {
+        pick = w.grid.nearest(p, ws.range, &u.pos, ok);
+    }
+    let Some(j) = pick else {
+        return Fire {
+            aim,
+            cooldown,
+            target: 0,
+            shot: None,
+        };
+    };
+    let tp = u.pos[j];
+    let want = (tp - p).angle();
+    let new_aim = turn_toward(aim, want, ws.turn_rate * TICK_DT);
+    let mut shot = None;
+    let mut cd = cooldown;
+    if cd <= 0.0 && angle_diff(new_aim, want).abs() <= AIM_TOLERANCE {
+        let muzzle = p + V2::from_angle(new_aim) * 1.0;
+        let to = if ws.speed == 0.0 {
+            // Arcing shell: lead the target, with a little scatter.
+            let lead = tp + u.vel[j] * ws.flight;
+            let s = hash_unit(w.seed, w.tick, u.id[j].to_bits() ^ 0x5eed) * std::f32::consts::TAU;
+            lead + V2::from_angle(s) * 1.2
+        } else {
+            tp
+        };
+        shot = Some((muzzle, muzzle_y, to, u.id[j].to_bits()));
+        cd += 1.0 / ws.rate;
+    }
+    Fire {
+        aim: new_aim,
+        cooldown: cd,
+        target: u.id[j].to_bits(),
+        shot,
+    }
+}
+
 pub fn step(world: &mut World) -> StageTimes {
     let t0 = Instant::now();
     let mut times = StageTimes::default();
+    world.events.clear();
 
-    // Stage 0: flow fields for new orders (parallel, usually nothing).
+    // Stage 0: flow fields for new orders and structure changes (parallel).
     world.update_fields();
 
     // Stage 1: grid build.
@@ -79,7 +194,8 @@ pub fn step(world: &mut World) -> StageTimes {
     times.grid = ms(t0, t1);
 
     // Stage 2: sense and decide. Desired velocity from the order, plus
-    // separation from neighbors read from the grid.
+    // separation from neighbors read from the grid. Drones next to a Colony
+    // unit or a structure in their way stop and strike it.
     let steered: Vec<Steer> = {
         let w = &*world;
         let u = &w.units;
@@ -87,6 +203,7 @@ pub fn step(world: &mut World) -> StageTimes {
         let terrain = &*w.terrain;
         let seed = w.seed;
         let tick = w.tick;
+        let claws = WeaponKind::Claws.stats();
         (0..u.len())
             .into_par_iter()
             .with_min_len(CHUNK)
@@ -95,24 +212,36 @@ pub fn step(world: &mut World) -> StageTimes {
                 let p = u.pos[i];
                 let mut order = u.order[i];
                 let mut pop_waypoint = false;
+                let hive = u.team[i] == Team::Hive;
 
                 // (direction, distance left) toward the order's goal.
                 let goal: Option<(V2, f32)> = match order {
-                    Order::Idle if u.team[i] == Team::Hive => {
+                    Order::Idle if hive => {
                         let f = &w.core_field;
-                        // Straight-line gap to the standoff ring: a lower
-                        // bound on walking distance, smooth for slowing down.
-                        let left = (p.dist(w.core_pos) - CORE_STANDOFF).max(0.0);
-                        if left > 0.0 && f.dist_at(terrain, p) > 0.0 {
-                            let d = f.sample(terrain, p);
+                        let fd = f.dist_at(terrain, p);
+                        // With no Core standing, drones gather at the ring.
+                        if w.core_id.is_none() && fd == 0.0 {
+                            None
+                        } else {
+                            let d = if fd > 0.0 && fd < UNREACHABLE {
+                                f.sample(terrain, p)
+                            } else {
+                                V2::ZERO
+                            };
+                            // At the goal ring (or off the field), walk
+                            // straight at the Core.
                             let d = if d == V2::ZERO {
                                 (w.core_pos - p).norm()
                             } else {
                                 d
                             };
+                            // Without a Core, slow down into the ring.
+                            let left = if w.core_id.is_none() {
+                                (p.dist(w.core_pos) - CORE_STANDOFF).max(0.0)
+                            } else {
+                                f32::INFINITY
+                            };
                             Some((d, left))
-                        } else {
-                            None
                         }
                     }
                     Order::Idle => None,
@@ -157,10 +286,52 @@ pub fn step(world: &mut World) -> StageTimes {
                     }
                 };
 
-                // Slow down over the last two meters.
+                // Claws: a Colony unit in reach, else a structure in the way.
+                let mut engaged = Strike::None;
+                let mut face = None;
+                if hive {
+                    let mut best = f32::MAX;
+                    grid.for_each_near(p, MAX_SEP_RANGE, |j| {
+                        let j = j as usize;
+                        if u.team[j] != Team::Colony {
+                            return;
+                        }
+                        let reach = stats.radius + u.kind[j].stats().radius + claws.range;
+                        let d = u.pos[j].dist(p);
+                        if d <= reach && d < best {
+                            best = d;
+                            engaged = Strike::Unit(j);
+                        }
+                    });
+                    if let Strike::Unit(j) = engaged {
+                        face = Some(u.pos[j] - p);
+                    } else if let Some((d, _)) = goal {
+                        let probe = p + d * (stats.radius + claws.range);
+                        if let Some(c) = terrain.cell_of(probe) {
+                            let occ = w.occupant[c];
+                            if occ != 0 {
+                                engaged = Strike::Structure(occ - 1);
+                                face = Some(d);
+                            }
+                        }
+                    }
+                }
+                let mut cooldown = u.cooldown[i];
+                let mut hit = Strike::None;
+                if hive {
+                    cooldown = (cooldown - TICK_DT).max(0.0);
+                    if engaged != Strike::None && cooldown == 0.0 {
+                        hit = engaged;
+                        cooldown = 1.0 / claws.rate;
+                    }
+                }
+
+                // Slow down over the last two meters; stand still to strike.
                 let mut desired = match goal {
-                    Some((d, left)) => d * stats.speed * (left / 2.0).min(1.0),
-                    None => V2::ZERO,
+                    Some((d, left)) if engaged == Strike::None => {
+                        d * stats.speed * (left / 2.0).min(1.0)
+                    }
+                    _ => V2::ZERO,
                 };
 
                 // Separation.
@@ -200,16 +371,22 @@ pub fn step(world: &mut World) -> StageTimes {
 
                 let max = stats.speed * 1.25;
                 let vel = (u.vel[i] + (desired - u.vel[i]) * 0.5).clamp_len(max);
-                let heading = if vel.len2() > 0.04 {
-                    turn_toward(u.heading[i], vel.angle(), stats.turn_rate * TICK_DT)
-                } else {
-                    u.heading[i]
+                let heading = match face {
+                    Some(f) if f.len2() > 1e-6 => {
+                        turn_toward(u.heading[i], f.angle(), stats.turn_rate * TICK_DT)
+                    }
+                    _ if vel.len2() > 0.04 => {
+                        turn_toward(u.heading[i], vel.angle(), stats.turn_rate * TICK_DT)
+                    }
+                    _ => u.heading[i],
                 };
                 Steer {
                     vel,
                     heading,
                     order,
                     pop_waypoint,
+                    hit,
+                    cooldown,
                 }
             })
             .collect()
@@ -217,60 +394,286 @@ pub fn step(world: &mut World) -> StageTimes {
     let t2 = Instant::now();
     times.steer = ms(t1, t2);
 
-    // Stage 3: integrate. Units slide along rock: if the full step lands on
-    // a blocked cell, try each axis alone, else stay put.
-    let terrain = world.terrain.clone();
-    let u = &mut world.units;
-    u.prev_pos
-        .par_iter_mut()
-        .zip(u.pos.par_iter())
-        .with_min_len(CHUNK)
-        .for_each(|(pp, p)| *pp = *p);
-    u.prev_heading
-        .par_iter_mut()
-        .zip(u.heading.par_iter())
-        .with_min_len(CHUNK)
-        .for_each(|(ph, h)| *ph = *h);
-    (
-        u.pos.par_iter_mut(),
-        u.vel.par_iter_mut(),
-        u.heading.par_iter_mut(),
-        u.order.par_iter_mut(),
-        steered.par_iter(),
-    )
-        .into_par_iter()
-        .with_min_len(CHUNK)
-        .for_each(|(p, v, h, o, s)| {
-            *h = s.heading;
-            *o = s.order;
-            let n = *p + s.vel * TICK_DT;
-            let (np, nv) = if !terrain.is_blocked(n) {
-                (n, s.vel)
-            } else if !terrain.is_blocked(V2::new(n.x, p.y)) {
-                (V2::new(n.x, p.y), V2::new(s.vel.x, 0.0))
-            } else if !terrain.is_blocked(V2::new(p.x, n.y)) {
-                (V2::new(p.x, n.y), V2::new(0.0, s.vel.y))
-            } else {
-                (*p, V2::ZERO)
-            };
-            *p = np;
-            *v = nv;
-        });
-    for (i, s) in steered.iter().enumerate() {
-        if s.pop_waypoint {
-            u.waypoints[i].remove(0);
+    // Stage 3: integrate. Units slide along rock and structures: if the full
+    // step lands on a blocked cell, try each axis alone, else stay put. A
+    // unit already inside a blocked cell (a wall built on it) walks out freely.
+    {
+        let terrain = &*world.terrain;
+        let occ = &world.occupant;
+        let blocked = |p: V2| match terrain.cell_of(p) {
+            Some(c) => terrain.blocked[c] || occ[c] != 0,
+            None => true,
+        };
+        let u = &mut world.units;
+        u.prev_pos
+            .par_iter_mut()
+            .zip(u.pos.par_iter())
+            .with_min_len(CHUNK)
+            .for_each(|(pp, p)| *pp = *p);
+        u.prev_heading
+            .par_iter_mut()
+            .zip(u.heading.par_iter())
+            .with_min_len(CHUNK)
+            .for_each(|(ph, h)| *ph = *h);
+        (
+            u.pos.par_iter_mut(),
+            u.vel.par_iter_mut(),
+            u.heading.par_iter_mut(),
+            u.order.par_iter_mut(),
+            steered.par_iter(),
+        )
+            .into_par_iter()
+            .with_min_len(CHUNK)
+            .for_each(|(p, v, h, o, s)| {
+                *h = s.heading;
+                *o = s.order;
+                let n = *p + s.vel * TICK_DT;
+                let (np, nv) = if !blocked(n) || blocked(*p) && terrain.cell_of(n).is_some() {
+                    (n, s.vel)
+                } else if !blocked(V2::new(n.x, p.y)) {
+                    (V2::new(n.x, p.y), V2::new(s.vel.x, 0.0))
+                } else if !blocked(V2::new(p.x, n.y)) {
+                    (V2::new(p.x, n.y), V2::new(0.0, s.vel.y))
+                } else {
+                    (*p, V2::ZERO)
+                };
+                *p = np;
+                *v = nv;
+            });
+        for (i, s) in steered.iter().enumerate() {
+            if s.pop_waypoint {
+                u.waypoints[i].remove(0);
+            }
+            if u.team[i] == Team::Hive {
+                u.cooldown[i] = s.cooldown;
+            }
         }
     }
     let t3 = Instant::now();
     times.integrate = ms(t2, t3);
 
-    // Stage 4: serial bookkeeping: scheduled spawns (deaths and economy from
-    // milestone 2).
+    // Stage 4: combat. Guns and armed units decide in parallel; damage,
+    // rounds and deaths are applied serially in a fixed order.
+    combat(world, &steered);
+    times.combat = ms(t3, Instant::now());
+
+    // Stage 5: serial bookkeeping: scheduled spawns.
     world.tick += 1;
     world.run_spawner();
 
     times.total = ms(t0, Instant::now());
     times
+}
+
+fn combat(world: &mut World, steered: &[Steer]) {
+    let claws = WeaponKind::Claws.stats();
+
+    // Melee strikes, in unit order.
+    let mut melee_events = 0;
+    for (i, s) in steered.iter().enumerate() {
+        let at = match s.hit {
+            Strike::None => continue,
+            Strike::Unit(j) => {
+                world.units.hp[j] -= claws.damage;
+                world.units.pos[j]
+            }
+            Strike::Structure(id) => {
+                if let Some(Some(st)) = world.structures.get_mut(id as usize) {
+                    st.hp -= claws.damage * crate::structures::StructKind::CLAW_FACTOR;
+                }
+                world.units.pos[i]
+            }
+        };
+        if melee_events < MAX_MELEE_EVENTS {
+            melee_events += 1;
+            let y = world.terrain.height_at(at) + 0.6;
+            world.events.push(Event::Melee {
+                at: [at.x, y, at.y],
+            });
+        }
+    }
+
+    // Shooters: armed Colony units, then guns in id order.
+    let mut shooters: Vec<Shooter> = (0..world.units.len())
+        .filter(|&i| world.units.team[i] == Team::Colony)
+        .map(Shooter::Unit)
+        .collect();
+    shooters.extend(
+        world
+            .structures
+            .iter()
+            .flatten()
+            .filter(|s| s.kind.weapon().is_some())
+            .map(|s| Shooter::Structure(s.id)),
+    );
+    let fires: Vec<Fire> = {
+        let w = &*world;
+        shooters
+            .par_iter()
+            .map(|sh| match *sh {
+                Shooter::Unit(i) => {
+                    let u = &w.units;
+                    let k = u.kind[i];
+                    let muzzle = if k == crate::kinds::UnitKind::Walker {
+                        2.3
+                    } else {
+                        1.2
+                    };
+                    // Units fire in any direction; the aim is not kept.
+                    let mut f = decide_fire(
+                        w,
+                        k.weapon(),
+                        u.pos[i],
+                        muzzle,
+                        u.heading[i],
+                        u.cooldown[i],
+                        u.target[i],
+                        (0.0, std::f32::consts::PI),
+                    );
+                    if f.shot.is_none() && f.target != 0 {
+                        // Ready and in range: fire without turning.
+                        if let Some(j) = u.index_of(UnitId::from_bits(f.target)) {
+                            if f.cooldown <= 0.0 {
+                                let ws = k.weapon().stats();
+                                let tp = u.pos[j];
+                                f.shot = Some((u.pos[i], muzzle, tp, f.target));
+                                f.cooldown += 1.0 / ws.rate;
+                            }
+                        }
+                    }
+                    f
+                }
+                Shooter::Structure(id) => {
+                    let s = w.structure(id).expect("listed structure exists");
+                    let weapon = s.kind.weapon().expect("listed structure is armed");
+                    decide_fire(
+                        w,
+                        weapon,
+                        s.pos,
+                        w.terrain.height_at(s.pos) + s.muzzle_height(),
+                        s.aim,
+                        s.cooldown,
+                        s.target,
+                        (s.yaw, s.half_arc()),
+                    )
+                }
+            })
+            .collect()
+    };
+    for (sh, f) in shooters.iter().zip(fires) {
+        let weapon = match *sh {
+            Shooter::Unit(i) => {
+                let u = &mut world.units;
+                u.cooldown[i] = f.cooldown;
+                u.target[i] = f.target;
+                u.kind[i].weapon()
+            }
+            Shooter::Structure(id) => {
+                let s = world.structures[id as usize]
+                    .as_mut()
+                    .expect("listed structure exists");
+                s.prev_aim = s.aim;
+                s.aim = f.aim;
+                s.cooldown = f.cooldown;
+                s.target = f.target;
+                s.kind.weapon().expect("listed structure is armed")
+            }
+        };
+        if let Some((from, from_y, to, target)) = f.shot {
+            let ws = weapon.stats();
+            let flight = if ws.speed > 0.0 {
+                (from.dist(to) / ws.speed).max(TICK_DT * 0.5)
+            } else {
+                ws.flight
+            };
+            let to_y = world.terrain.height_at(to) + 0.5;
+            world.events.push(Event::Shot {
+                weapon,
+                from: [from.x, from_y, from.y],
+                to: [to.x, to_y, to.y],
+            });
+            world.projectiles.push(Projectile {
+                weapon,
+                from,
+                from_y,
+                to,
+                target: if ws.splash > 0.0 { 0 } else { target },
+                t: 0.0,
+                flight,
+            });
+        }
+    }
+    // Structures without a gun keep their aim.
+    for s in world.structures.iter_mut().flatten() {
+        if s.kind.weapon().is_none() {
+            s.prev_aim = s.aim;
+        }
+    }
+
+    // Rounds in flight.
+    let mut landed = Vec::new();
+    world.projectiles.retain_mut(|p| {
+        p.t += TICK_DT;
+        if p.t >= p.flight {
+            landed.push(*p);
+            false
+        } else {
+            true
+        }
+    });
+    for p in landed {
+        let ws = p.weapon.stats();
+        let u = &mut world.units;
+        if ws.splash > 0.0 {
+            let mut hit = Vec::new();
+            world.grid.for_each_near(p.to, ws.splash + 2.0, |j| {
+                let j = j as usize;
+                if j < u.len() && u.team[j] == Team::Hive && u.pos[j].dist(p.to) <= ws.splash {
+                    hit.push(j);
+                }
+            });
+            for j in hit {
+                u.hp[j] -= ws.damage;
+                u.last_hit[j] = p.weapon;
+            }
+        } else if let Some(j) = u.index_of(UnitId::from_bits(p.target)) {
+            u.hp[j] -= ws.damage;
+            u.last_hit[j] = p.weapon;
+        }
+        let y = world.terrain.height_at(p.to) + if ws.splash > 0.0 { 0.0 } else { 0.5 };
+        world.events.push(Event::Impact {
+            weapon: p.weapon,
+            at: [p.to.x, y, p.to.y],
+        });
+    }
+
+    // Deaths, highest index first so swap-removal keeps the rest valid.
+    let mut dead: Vec<usize> = (0..world.units.len())
+        .filter(|&i| world.units.hp[i] <= 0.0)
+        .collect();
+    dead.sort_unstable_by(|a, b| b.cmp(a));
+    for i in dead {
+        let u = &world.units;
+        let p = u.pos[i];
+        let y = world.terrain.height_at(p);
+        world.events.push(Event::UnitDied {
+            kind: u.kind[i],
+            at: [p.x, y, p.y],
+            heading: u.heading[i],
+            weapon: u.last_hit[i],
+        });
+        world.units.remove_at(i);
+    }
+    let broken: Vec<u32> = world
+        .structures
+        .iter()
+        .flatten()
+        .filter(|s| s.hp <= 0.0)
+        .map(|s| s.id)
+        .collect();
+    for id in broken {
+        world.remove_structure(id, true);
+    }
 }
 
 fn ms(a: Instant, b: Instant) -> f32 {
@@ -479,5 +882,195 @@ mod tests {
         let u = &w.units;
         assert!(u.order.iter().all(|o| matches!(o, Order::Hold { .. })));
         assert!(u.pos.iter().all(|p| p.dist(target) < 6.0));
+    }
+
+    fn base_world(seed: u64) -> World {
+        let mut w = World::flat(seed);
+        w.apply(&Command::StartingBase);
+        w
+    }
+
+    #[test]
+    fn starting_base_has_a_core_guns_and_gaps() {
+        let w = base_world(1);
+        let s: Vec<_> = w.structures.iter().flatten().collect();
+        assert!(w.core_id.is_some());
+        assert_eq!(
+            s.iter().filter(|s| s.kind.weapon().is_some()).count(),
+            12 + 6
+        );
+        assert!(
+            s.iter()
+                .filter(|s| s.kind.weapon().is_some()
+                    && s.kind != crate::structures::StructKind::Mortar)
+                .all(|s| s.on_wall)
+        );
+        // Open ground at each gap (north, south, east, west at r = 38).
+        for k in 0..4 {
+            let a = k as f32 * std::f32::consts::FRAC_PI_2;
+            let p = V2::from_angle(a) * 38.0;
+            assert!(w.walkable(p), "gap {k} is closed");
+        }
+    }
+
+    #[test]
+    fn drones_use_the_gaps_instead_of_breaking_the_wall() {
+        let mut w = base_world(2);
+        w.apply(&Command::Spawn {
+            kind: UnitKind::Drone,
+            center: V2::new(80.0, 30.0),
+            count: 1,
+            spread: 0.0,
+        });
+        // Remove the guns so the drone survives to show its path.
+        let guns: Vec<u32> = w
+            .structures
+            .iter()
+            .flatten()
+            .filter(|s| s.kind.weapon().is_some())
+            .map(|s| s.id)
+            .collect();
+        for g in guns {
+            w.apply(&Command::Demolish(g));
+        }
+        let walls_before = w
+            .structures
+            .iter()
+            .flatten()
+            .filter(|s| s.kind == crate::structures::StructKind::Wall)
+            .count();
+        let mut crossed_ring_at = None;
+        for _ in 0..600 {
+            step(&mut w);
+            if w.units.is_empty() {
+                break;
+            }
+            let p = w.units.pos[0];
+            if crossed_ring_at.is_none() && p.len() < 36.0 {
+                crossed_ring_at = Some(p);
+            }
+        }
+        let p = crossed_ring_at.expect("drone got inside the ring");
+        // It came in through the east gap (angle 0), the nearest one.
+        assert!(p.y.abs() < 8.0 && p.x > 0.0, "entered at {p:?}");
+        let walls_after = w
+            .structures
+            .iter()
+            .flatten()
+            .filter(|s| s.kind == crate::structures::StructKind::Wall)
+            .count();
+        assert_eq!(walls_before, walls_after);
+    }
+
+    #[test]
+    fn drones_break_a_closed_ring_and_hit_the_core() {
+        let mut w = World::flat(3);
+        w.apply(&Command::Place {
+            kind: crate::structures::StructKind::Core,
+            a: V2::ZERO,
+            b: V2::ZERO,
+            yaw: 0.0,
+        });
+        // A closed square of wall at 20 m.
+        let c = [
+            V2::new(-20.0, -20.0),
+            V2::new(20.0, -20.0),
+            V2::new(20.0, 20.0),
+            V2::new(-20.0, 20.0),
+        ];
+        for k in 0..4 {
+            w.apply(&Command::Place {
+                kind: crate::structures::StructKind::Wall,
+                a: c[k],
+                b: c[(k + 1) % 4],
+                yaw: 0.0,
+            });
+        }
+        w.update_fields();
+        w.apply(&Command::Spawn {
+            kind: UnitKind::Drone,
+            center: V2::new(60.0, 0.0),
+            count: 200,
+            spread: 6.0,
+        });
+        let wall_hp = |w: &World| -> f32 {
+            w.structures
+                .iter()
+                .flatten()
+                .filter(|s| s.kind == crate::structures::StructKind::Wall)
+                .map(|s| s.hp)
+                .sum()
+        };
+        let full = wall_hp(&w);
+        for _ in 0..600 {
+            step(&mut w);
+        }
+        assert!(wall_hp(&w) < full, "walls untouched");
+        // Keep going until the wall breaks and the Core takes damage.
+        for _ in 0..3000 {
+            step(&mut w);
+        }
+        let hurt = w
+            .core_id
+            .and_then(|id| w.structure(id))
+            .is_none_or(|c| c.hp < c.max_hp());
+        assert!(hurt, "core untouched");
+    }
+
+    /// Runs a wave against a world and returns (hive left, Core HP fraction,
+    /// kills and shots per weapon).
+    fn run_wave(mut w: World, count: u32, ticks: usize) -> (usize, f32, [usize; 6], [usize; 6]) {
+        w.spawner.enabled = false;
+        w.apply(&Command::Wave(count));
+        let mut killed_by = [0usize; crate::weapons::WeaponKind::COUNT];
+        let mut shots = [0usize; crate::weapons::WeaponKind::COUNT];
+        for _ in 0..ticks {
+            step(&mut w);
+            for e in &w.events {
+                match e {
+                    Event::UnitDied { weapon, .. } => killed_by[*weapon as usize] += 1,
+                    Event::Shot { weapon, .. } => shots[*weapon as usize] += 1,
+                    _ => {}
+                }
+            }
+        }
+        let core = w
+            .core_id
+            .and_then(|id| w.structure(id))
+            .map_or(0.0, |c| c.hp / c.max_hp());
+        (w.count_team(Team::Hive), core, killed_by, shots)
+    }
+
+    #[test]
+    fn the_starting_base_holds_an_early_wave() {
+        let (left, core, kills, shots) = run_wave(base_world(4), 500, 2400);
+        eprintln!("early wave: left {left}, core {core:.2}, kills {kills:?}, shots {shots:?}");
+        assert_eq!(left, 0);
+        assert!(core > 0.9, "core {core}");
+    }
+
+    #[test]
+    fn a_reinforced_funnel_holds_2000_drones() {
+        use crate::structures::StructKind;
+        let mut w = base_world(4);
+        // Two machine guns and an autocannon inside each gap, as a player
+        // would add.
+        for k in 0..4 {
+            let a = k as f32 * std::f32::consts::FRAC_PI_2;
+            let out = V2::from_angle(a);
+            let side = out.perp();
+            for (kind, off) in [
+                (StructKind::MachineGun, side * 9.0),
+                (StructKind::MachineGun, side * -9.0),
+                (StructKind::Autocannon, V2::ZERO),
+            ] {
+                let p = out * 30.0 + off;
+                w.place(kind, p, p, a).expect("open ground inside the gap");
+            }
+        }
+        let (left, core, kills, shots) = run_wave(w, 2000, 2400);
+        eprintln!("funnel: left {left}, core {core:.2}, kills {kills:?}, shots {shots:?}");
+        assert_eq!(left, 0);
+        assert!(core > 0.75, "core {core}");
     }
 }

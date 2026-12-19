@@ -55,6 +55,12 @@ pub struct Units {
     /// Queued Move targets after the current order (Shift-click). Empty for
     /// almost every unit, so it costs no allocation.
     pub waypoints: Vec<Vec<V2>>,
+    /// Seconds until the unit's weapon can strike again.
+    pub cooldown: Vec<f32>,
+    /// Weapon target (unit id bits), 0 for none.
+    pub target: Vec<u64>,
+    /// Weapon that last damaged the unit, for its death effect.
+    pub last_hit: Vec<crate::weapons::WeaponKind>,
 
     // Id table.
     slot_dense: Vec<u32>,
@@ -97,6 +103,9 @@ impl Units {
         self.hp.push(stats.max_hp);
         self.order.push(Order::Idle);
         self.waypoints.push(Vec::new());
+        self.cooldown.push(0.0);
+        self.target.push(0);
+        self.last_hit.push(crate::weapons::WeaponKind::Claws);
         id
     }
 
@@ -128,6 +137,9 @@ impl Units {
         self.hp.swap_remove(i);
         self.order.swap_remove(i);
         self.waypoints.swap_remove(i);
+        self.cooldown.swap_remove(i);
+        self.target.swap_remove(i);
+        self.last_hit.swap_remove(i);
         if i != last {
             let moved = self.id[i];
             self.slot_dense[moved.slot as usize] = i as u32;

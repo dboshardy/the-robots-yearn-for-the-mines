@@ -1,7 +1,6 @@
 //! Unit kinds and their base stats.
 //!
-//! Milestone 0 keeps the numbers in code. From milestone 2 they move to the
-//! hot-reloadable tuning file in `data/`.
+//! Numbers live in code for now; they move to a tuning file later.
 
 /// Which side a unit fights for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -40,6 +39,16 @@ impl UnitKind {
             UnitKind::Drone => "drone",
             UnitKind::Walker => "walker",
             UnitKind::Crew => "crew",
+        }
+    }
+
+    /// The weapon every unit of this kind carries.
+    pub fn weapon(self) -> crate::weapons::WeaponKind {
+        use crate::weapons::WeaponKind;
+        match self {
+            UnitKind::Drone => WeaponKind::Claws,
+            UnitKind::Walker => WeaponKind::WalkerGun,
+            UnitKind::Crew => WeaponKind::Rifle,
         }
     }
 

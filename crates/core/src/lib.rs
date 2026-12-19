@@ -16,9 +16,11 @@ pub mod math;
 pub mod runner;
 pub mod snapshot;
 pub mod spawner;
+pub mod structures;
 pub mod terrain;
 pub mod tick;
 pub mod units;
+pub mod weapons;
 pub mod world;
 
 /// Ticks per second of game time.

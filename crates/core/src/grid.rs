@@ -85,6 +85,71 @@ impl Grid {
         &self.items[self.start[c] as usize..self.start[c + 1] as usize]
     }
 
+    /// Calls `f` with the items of every cell at Chebyshev distance `ring`
+    /// (in cells) from the cell containing `p`. Ring 0 is that cell.
+    pub fn for_each_in_ring(&self, p: V2, ring: usize, mut f: impl FnMut(u32)) {
+        let (cx, cy) = self.coords(p);
+        let r = ring as isize;
+        let (cx, cy) = (cx as isize, cy as isize);
+        for y in cy - r..=cy + r {
+            if y < 0 || y >= self.rows as isize {
+                continue;
+            }
+            let edge_row = y == cy - r || y == cy + r;
+            let mut x = cx - r;
+            while x <= cx + r {
+                if x >= 0 && x < self.cols as isize {
+                    for &i in self.cell_items(x as usize, y as usize) {
+                        f(i);
+                    }
+                }
+                // Inside rows only visit the two edge cells.
+                x += if edge_row || r == 0 { 1 } else { 2 * r };
+            }
+        }
+    }
+
+    /// Nearest item to `p` within `max` meters that passes `accept`, by a
+    /// search in growing rings of cells that stops once no closer item can
+    /// exist. Ties go to the lower index.
+    pub fn nearest(
+        &self,
+        p: V2,
+        max: f32,
+        pos: &[V2],
+        mut accept: impl FnMut(usize) -> bool,
+    ) -> Option<usize> {
+        let rings = (max / self.cell).ceil() as usize + 1;
+        let mut best: Option<(f32, usize)> = None;
+        for ring in 0..=rings {
+            // The closest point of a cell in this ring is at least
+            // (ring - 1) cells away.
+            let floor = (ring as f32 - 1.0).max(0.0) * self.cell;
+            if let Some((d2, _)) = best {
+                if floor * floor > d2 {
+                    break;
+                }
+            }
+            if floor > max {
+                break;
+            }
+            self.for_each_in_ring(p, ring, |i| {
+                let i = i as usize;
+                let d2 = pos[i].dist2(p);
+                if d2 > max * max {
+                    return;
+                }
+                if best.is_some_and(|(bd, bi)| d2 > bd || (d2 == bd && i > bi)) {
+                    return;
+                }
+                if accept(i) {
+                    best = Some((d2, i));
+                }
+            });
+        }
+        best.map(|(_, i)| i)
+    }
+
     /// Calls `f` with every item whose cell overlaps the square around `p`
     /// of half-size `r`. Callers filter by exact distance.
     #[inline]
@@ -125,5 +190,27 @@ mod tests {
             .filter(|&i| pos[i as usize].dist(q) <= r)
             .collect();
         assert_eq!(found, brute);
+    }
+
+    #[test]
+    fn nearest_matches_brute_force() {
+        let pos: Vec<V2> = (0..900)
+            .map(|i| V2::new(((i * 37) % 97) as f32 - 48.0, ((i * 53) % 89) as f32 - 44.0))
+            .collect();
+        let mut g = Grid::new(50.0, 4.0);
+        g.rebuild(&pos);
+        for q in [
+            V2::new(0.0, 0.0),
+            V2::new(-30.0, 12.5),
+            V2::new(49.0, -49.0),
+        ] {
+            for max in [3.0f32, 10.0, 40.0] {
+                let got = g.nearest(q, max, &pos, |i| i % 3 != 0);
+                let want = (0..pos.len())
+                    .filter(|&i| i % 3 != 0 && pos[i].dist(q) <= max)
+                    .min_by(|&a, &b| pos[a].dist2(q).total_cmp(&pos[b].dist2(q)).then(a.cmp(&b)));
+                assert_eq!(got, want, "q {q:?} max {max}");
+            }
+        }
     }
 }

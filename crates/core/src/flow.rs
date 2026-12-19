@@ -46,15 +46,25 @@ const STEPS: [(i32, i32, f32); 8] = [
 ];
 
 impl FlowField {
-    /// Dijkstra from the goal cells over 8 neighbors. Diagonal steps are
-    /// allowed only when both side cells are open, so paths never cut rock
-    /// corners.
+    /// Field over open terrain only.
     pub fn build(t: &Terrain, goals: &[usize]) -> FlowField {
+        FlowField::build_with(t, &[], goals)
+    }
+
+    /// Dijkstra from the goal cells over 8 neighbors. `extra` (empty, or one
+    /// value per cell) adds a cost in meters for entering a cell; infinity
+    /// makes it impassable. Diagonal steps are allowed only when both side
+    /// cells are open and free of extra cost, so paths never cut corners of
+    /// rock or structures.
+    pub fn build_with(t: &Terrain, extra: &[f32], goals: &[usize]) -> FlowField {
+        let ex = |c: usize| if extra.is_empty() { 0.0 } else { extra[c] };
+        let closed = |c: usize| t.blocked[c] || ex(c) == f32::INFINITY;
+        let corner = |c: usize| t.blocked[c] || ex(c) > 0.0;
         let n = t.n as i32;
         let mut dist = vec![UNREACHABLE; t.n * t.n];
         let mut heap = BinaryHeap::new();
         for &g in goals {
-            if !t.blocked[g] {
+            if !closed(g) {
                 dist[g] = 0.0;
                 heap.push(Item(0.0, g));
             }
@@ -70,17 +80,17 @@ impl FlowField {
                     continue;
                 }
                 let nc = nz as usize * t.n + nx as usize;
-                if t.blocked[nc] {
+                if closed(nc) {
                     continue;
                 }
                 if dx != 0 && dz != 0 {
                     let a = z as usize * t.n + nx as usize;
                     let b = nz as usize * t.n + x as usize;
-                    if t.blocked[a] || t.blocked[b] {
+                    if corner(a) || corner(b) {
                         continue;
                     }
                 }
-                let nd = d + w * t.cell;
+                let nd = d + w * t.cell + ex(nc);
                 if nd < dist[nc] {
                     dist[nc] = nd;
                     heap.push(Item(nd, nc));
@@ -91,7 +101,7 @@ impl FlowField {
         // Direction: down the distance gradient, using the same moves.
         let mut dir = vec![V2::ZERO; t.n * t.n];
         for c in 0..t.n * t.n {
-            if t.blocked[c] || dist[c] == 0.0 || dist[c] == UNREACHABLE {
+            if closed(c) || dist[c] == 0.0 || dist[c] == UNREACHABLE {
                 continue;
             }
             let (x, z) = ((c % t.n) as i32, (c / t.n) as i32);
@@ -102,13 +112,13 @@ impl FlowField {
                     continue;
                 }
                 let nc = nz as usize * t.n + nx as usize;
-                if t.blocked[nc] {
+                if closed(nc) {
                     continue;
                 }
                 if dx != 0 && dz != 0 {
                     let a = z as usize * t.n + nx as usize;
                     let b = nz as usize * t.n + x as usize;
-                    if t.blocked[a] || t.blocked[b] {
+                    if corner(a) || corner(b) {
                         continue;
                     }
                 }
@@ -124,15 +134,22 @@ impl FlowField {
     /// Field toward the open cells within `radius` of `goal` (at least the
     /// nearest open cell).
     pub fn toward(t: &Terrain, goal: V2, radius: f32) -> FlowField {
+        FlowField::toward_with(t, &[], goal, radius)
+    }
+
+    /// As `toward`, with extra cell costs (see `build_with`). Goal cells
+    /// must be open and free of extra cost.
+    pub fn toward_with(t: &Terrain, extra: &[f32], goal: V2, radius: f32) -> FlowField {
+        let free = |c: usize| !t.blocked[c] && (extra.is_empty() || extra[c] == 0.0);
         let mut goals: Vec<usize> = (0..t.n * t.n)
-            .filter(|&c| !t.blocked[c] && t.cell_center(c).dist(goal) <= radius)
+            .filter(|&c| free(c) && t.cell_center(c).dist(goal) <= radius)
             .collect();
         if goals.is_empty() {
             if let Some(c) = t.nearest_open(goal).and_then(|p| t.cell_of(p)) {
                 goals.push(c);
             }
         }
-        FlowField::build(t, &goals)
+        FlowField::build_with(t, extra, &goals)
     }
 
     /// Smoothed direction at `p`: the 4 nearest cell directions blended
