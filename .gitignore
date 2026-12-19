@@ -4,3 +4,6 @@ game/.godot/
 *.png.import
 /shots/
 local.mk
+# Windows reserved device names; a redirect to NUL from a POSIX shell creates a file.
+/NUL
+/nul
