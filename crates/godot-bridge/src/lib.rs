@@ -396,7 +396,7 @@ impl Battle {
         let back = 1.0 - self.tick_alpha();
         let n = s.items.len() / ITEM_FLOATS;
         let mut out = Vec::with_capacity(n * 16);
-        for it in s.items.chunks_exact(ITEM_FLOATS) {
+        for it in s.items.as_chunks::<ITEM_FLOATS>().0 {
             let x = it[0] + it[3] * back;
             let z = it[2] + it[4] * back;
             let c: [f32; 4] = match it[5] as u8 {
