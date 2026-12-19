@@ -145,23 +145,30 @@ import: build ## Import Godot assets headless (first run, or after adding assets
 game/.godot/extension_list.cfg:
 	$(godot_import)
 
-run: release game/.godot/extension_list.cfg ## Build (optimized), then run the game
+# Godot reads class names (class_name) from this cache when the game runs,
+# so re-import whenever a script changes (new classes after a pull).
+CLASS_CACHE := game/.godot/global_script_class_cache.cfg
+$(CLASS_CACHE): $(wildcard game/scripts/*.gd) | game/.godot/extension_list.cfg
+	"$(GODOT)" --headless --path game --import
+	@touch $(CLASS_CACHE)
+
+run: release game/.godot/extension_list.cfg $(CLASS_CACHE) ## Build (optimized), then run the game
 	@$(check_godot)
 	"$(GODOT)" --path game -- $(ARGS)
 
-showcase: build game/.godot/extension_list.cfg ## Model showcase: Gatling gun firing in every damage state
+showcase: build game/.godot/extension_list.cfg $(CLASS_CACHE) ## Model showcase: Gatling gun firing in every damage state
 	@$(check_godot)
 	"$(GODOT)" --path game res://showcase.tscn -- $(ARGS)
 
-edit: build game/.godot/extension_list.cfg ## Build, then open the project in the Godot editor
+edit: build game/.godot/extension_list.cfg $(CLASS_CACHE) ## Build, then open the project in the Godot editor
 	@$(check_godot)
 	"$(GODOT)" --editor --path game
 
-shot: build game/.godot/extension_list.cfg ## Screenshot after 4,000 drones walk for 6 s (shots/shot.png)
+shot: build game/.godot/extension_list.cfg $(CLASS_CACHE) ## Screenshot after 4,000 drones walk for 6 s (shots/shot.png)
 	@mkdir -p shots
 	$(SHOT_PREFIX) "$(GODOT)" --path game $(SHOT_RENDER) -- --wave=4000 --ticks=120 --shot=$(CURDIR)/shots/shot.png $(ARGS)
 
-smoke: build game/.godot/extension_list.cfg ## Run the game headless for 60 ticks with 4,000 drones and print stats
+smoke: build game/.godot/extension_list.cfg $(CLASS_CACHE) ## Run the game headless for 60 ticks with 4,000 drones and print stats
 	"$(GODOT)" --headless --path game -- --smoke --wave=4000 --ticks=60
 
 ci: fmt-check lint test build ## What CI runs

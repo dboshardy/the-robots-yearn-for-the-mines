@@ -4,23 +4,27 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::command::Command;
+use crate::economy::{deposit_for, magazine, plan_belt, Bank, START_ORE};
 use crate::flow::FlowField;
 use crate::grid::Grid;
-use crate::kinds::Team;
+use crate::kinds::{Team, UnitKind};
+use crate::map::{Deposit, MapInfo};
 use crate::math::{mix64, Rng, V2};
+use crate::snapshot::StructView;
 use crate::spawner::{SpawnConfig, Spawner};
 use crate::structures::{
     footprint_cells, wall_cells, PlaceError, StructKind, Structure, WALL_MAX, WALL_MIN,
+    WALL_ORE_PER_M,
 };
 use crate::terrain::Terrain;
 use crate::units::{Order, Units};
 use crate::weapons::{Projectile, WeaponKind};
 
 /// Half the side length of the playable square, meters.
-pub const MAP_HALF: f32 = 160.0;
+pub const MAP_HALF: f32 = 256.0;
 /// Spatial grid cell size, meters. At least twice the largest separation
 /// radius so a 3 x 3 cell query covers every neighbor.
-pub const GRID_CELL: f32 = 4.0;
+pub const GRID_CELL: f32 = 2.0;
 /// The Hive's flow field ends on open cells this close to the Core's center;
 /// from there drones walk straight in and attack it.
 pub const CORE_STANDOFF: f32 = 10.0;
@@ -89,6 +93,22 @@ pub struct World {
     /// The Core was destroyed.
     pub defeated: bool,
     pub core_id: Option<u32>,
+    /// Ore and crystals in the Core's store.
+    pub bank: Bank,
+    /// Debug mode: endless resources, instant construction.
+    pub debug: bool,
+    /// Guns never run dry (tests and the fortress scene).
+    pub infinite_ammo: bool,
+    /// The conveyor network changed; demand masks need a rebuild.
+    pub links_dirty: bool,
+    /// Conveyor id + 1 per navigation cell (the last one laid), 0 for none.
+    pub belt_occ: Arc<Vec<u32>>,
+    /// Landing sites and the Hive area, fixed for the battle.
+    pub map: Arc<MapInfo>,
+    /// Deposits with what is left in them.
+    pub deposits: Vec<Deposit>,
+    /// Site the colony landed at.
+    pub landed: Option<usize>,
     /// Serial generator for spawning. Per-unit randomness inside parallel
     /// stages uses [`crate::math::hash_unit`] instead.
     rng: Rng,
@@ -97,8 +117,8 @@ pub struct World {
 impl World {
     /// A battle on terrain generated from `seed`.
     pub fn new(seed: u64) -> World {
-        let terrain = Terrain::generate(seed, MAP_HALF, V2::ZERO);
-        World::with_terrain(seed, terrain)
+        let (map, terrain) = MapInfo::generate(seed, MAP_HALF);
+        World::with_map(seed, terrain, map)
     }
 
     /// A battle on flat, open ground (tests).
@@ -106,12 +126,34 @@ impl World {
         World::with_terrain(seed, Terrain::flat(MAP_HALF))
     }
 
+    /// One landing site at the origin on the given terrain.
     pub fn with_terrain(seed: u64, terrain: Terrain) -> World {
-        let core_pos = V2::ZERO;
+        World::with_map(seed, terrain, MapInfo::flat(MAP_HALF, V2::ZERO))
+    }
+
+    pub fn with_map(seed: u64, terrain: Terrain, map: MapInfo) -> World {
+        let core_pos = map.sites.first().map_or(V2::ZERO, |s| s.pos);
         let core_field = Arc::new(FlowField::toward(&terrain, core_pos, CORE_STANDOFF));
-        let spawner = Spawner::generate(seed, &terrain, SpawnConfig::hive());
+        let spawner = Spawner::generate(
+            seed,
+            &terrain,
+            SpawnConfig::hive(),
+            map.hive_center,
+            map.hive_radius,
+        );
         let cells = terrain.n * terrain.n;
         World {
+            bank: Bank {
+                ore: START_ORE,
+                crystals: 0.0,
+            },
+            debug: false,
+            infinite_ammo: false,
+            links_dirty: false,
+            belt_occ: Arc::new(vec![0; cells]),
+            deposits: map.deposits.clone(),
+            map: Arc::new(map),
+            landed: None,
             structures: Vec::new(),
             occupant: vec![0; cells],
             cell_kind: Arc::new(vec![NO_STRUCT; cells]),
@@ -159,7 +201,7 @@ impl World {
     }
 
     /// Moves a point off rock onto the nearest open cell center.
-    fn open_point(&self, p: V2) -> V2 {
+    pub(crate) fn open_point(&self, p: V2) -> V2 {
         let p = V2::new(
             p.x.clamp(-MAP_HALF, MAP_HALF),
             p.y.clamp(-MAP_HALF, MAP_HALF),
@@ -243,8 +285,22 @@ impl World {
             Command::Place { kind, a, b, yaw } => {
                 let _ = self.place(*kind, *a, *b, *yaw);
             }
-            Command::Demolish(id) => self.remove_structure(*id, false),
-            Command::StartingBase => self.build_starting_base(),
+            Command::Demolish(id) => {
+                if Some(*id) != self.core_id {
+                    self.remove_structure(*id, false);
+                }
+            }
+            Command::Fortress => self.build_fortress(),
+            Command::Land(site) => self.land(*site),
+            Command::Debug(on) => {
+                self.debug = *on;
+                if !on {
+                    self.bank.ore = self.bank.ore.min(START_ORE * 4.0);
+                    self.bank.crystals = self.bank.crystals.min(1000.0);
+                }
+            }
+            Command::QueueUnit { factory, kind } => self.queue_unit(*factory, *kind),
+            Command::CancelUnit(factory) => self.cancel_unit(*factory),
             Command::SetSpawning(on) => self.spawner.enabled = *on,
             Command::Wave(count) => {
                 for (kind, at, n, spread) in self.spawner.wave_now(*count) {
@@ -289,6 +345,13 @@ impl World {
             o => vec![o; idx.len()],
         };
         for (&i, o) in idx.iter().zip(targets) {
+            if self.units.job[i] != 0 {
+                let j = self.units.job[i] - 1;
+                self.units.job[i] = 0;
+                if let Some(Some(s)) = self.structures.get_mut(j as usize) {
+                    s.eco.claimed = 0;
+                }
+            }
             match (o, queue, self.units.order[i]) {
                 // Shift-click: add a waypoint after the current move.
                 (Order::Move(t), true, Order::Move(_)) => self.units.waypoints[i].push(t),
@@ -312,12 +375,37 @@ impl World {
         a: V2,
         b: V2,
     ) -> Result<(V2, Vec<usize>), PlaceError> {
-        check_place(&self.terrain, &self.cell_kind, kind, a, b)
+        check_place(
+            &self.terrain,
+            &self.cell_kind,
+            &self.belt_occ,
+            &self.deposits,
+            kind,
+            a,
+            b,
+        )
     }
 
-    /// Builds a structure if the spot is valid. Guns placed over wall cells
-    /// take those cells over and stand on the wall.
+    /// Every structure as the front end sees it.
+    pub fn views(&self) -> Vec<StructView> {
+        self.structures
+            .iter()
+            .flatten()
+            .map(|s| StructView::of(s, &self.terrain))
+            .collect()
+    }
+
+    /// Places a construction site if the spot is valid. Guns placed over
+    /// wall cells take those cells over and stand on the wall. Conveyors
+    /// link into the network at their ends.
     pub fn place(&mut self, kind: StructKind, a: V2, b: V2, yaw: f32) -> Result<u32, PlaceError> {
+        if kind == StructKind::Conveyor {
+            let plan = plan_belt(&self.terrain, &self.cell_kind, &self.views(), a, b)?;
+            return Ok(self.add_belt(plan, false));
+        }
+        if kind == StructKind::Core && self.core_id.is_some() {
+            return Err(PlaceError::Occupied);
+        }
         let (center, cells) = self.check_place(kind, a, b)?;
         let id = self.structures.len() as u32;
         let mut on_wall = false;
@@ -331,30 +419,18 @@ impl World {
                 }
             }
         }
-        let (a, b) = if kind == StructKind::Wall {
-            (a, b)
-        } else {
-            (center, center)
-        };
-        let s = Structure {
-            id,
-            kind,
-            pos: if kind == StructKind::Wall {
-                a.lerp(b, 0.5)
-            } else {
-                center
-            },
-            a,
-            b,
-            yaw,
-            aim: yaw,
-            prev_aim: yaw,
-            hp: kind.max_hp(),
-            cells: cells.clone(),
-            on_wall,
-            cooldown: 0.0,
-            target: 0,
-        };
+        let wall = kind == StructKind::Wall;
+        let (a, b) = if wall { (a, b) } else { (center, center) };
+        let pos = if wall { a.lerp(b, 0.5) } else { center };
+        let mut s = Structure::new(id, kind, pos, a, b, yaw, cells.clone());
+        s.on_wall = on_wall;
+        if wall {
+            s.eco.cost = (a.dist(b) * WALL_ORE_PER_M).ceil();
+        }
+        s.eco.deposit = deposit_for(&self.deposits, kind, center);
+        if kind == StructKind::Core {
+            s.finish();
+        }
         self.set_cells(&cells, id + 1, kind as u8, kind.breach_cost());
         self.structures.push(Some(s));
         if kind == StructKind::Core {
@@ -373,7 +449,21 @@ impl World {
             self.structures[e as usize] = None;
         }
         self.fields_dirty = true;
+        self.links_dirty = true;
         Ok(id)
+    }
+
+    /// Places a structure already built, guns with full magazines
+    /// (starting bases and tests).
+    pub fn place_built(&mut self, kind: StructKind, a: V2, b: V2, yaw: f32) -> Option<u32> {
+        let id = self.place(kind, a, b, yaw).ok()?;
+        let s = self.structures[id as usize].as_mut()?;
+        s.finish();
+        if let Some(w) = kind.weapon() {
+            s.eco.mag = magazine(w);
+        }
+        self.links_dirty = true;
+        Some(id)
     }
 
     fn set_cells(&mut self, cells: &[usize], occ: u32, kind: u8, breach: f32) {
@@ -388,13 +478,17 @@ impl World {
     }
 
     /// Removes a structure, freeing its cells. `destroyed` records a death
-    /// event (and defeat for the Core).
+    /// event (and defeat for the Core); otherwise (demolished) half the ore
+    /// spent on it comes back.
     pub fn remove_structure(&mut self, id: u32, destroyed: bool) {
         let Some(s) = self.structures.get_mut(id as usize).and_then(|s| s.take()) else {
             return;
         };
-        self.set_cells(&s.cells, 0, NO_STRUCT, 0.0);
-        self.fields_dirty = true;
+        self.unlink(&s);
+        if s.kind != StructKind::Conveyor {
+            self.set_cells(&s.cells, 0, NO_STRUCT, 0.0);
+            self.fields_dirty = true;
+        }
         if destroyed {
             let y = self.terrain.height_at(s.pos);
             self.events.push(Event::StructureDied {
@@ -402,6 +496,8 @@ impl World {
                 kind: s.kind,
                 at: [s.pos.x, y, s.pos.y],
             });
+        } else {
+            self.bank.ore += s.eco.paid * 0.5;
         }
         if Some(id) == self.core_id {
             self.core_id = None;
@@ -411,22 +507,76 @@ impl World {
         }
     }
 
-    /// Core, production buildings, and a wall ring with four gaps, guns on
-    /// the wall and mortars behind it.
-    pub fn build_starting_base(&mut self) {
+    /// Links two structures with a built conveyor (starting bases).
+    fn belt_built(&mut self, from: u32, to: u32) -> Option<u32> {
+        let a = self.structure(from)?.pos;
+        let b = self.structure(to)?.pos;
+        let plan = plan_belt(&self.terrain, &self.cell_kind, &self.views(), a, b).ok()?;
+        Some(self.add_belt(plan, true))
+    }
+
+    /// Lands the colony at a site: the Core, a large drill on the site's
+    /// deposit, a munitions plant, a small factory, two machine guns, the
+    /// conveyors between them, and the crew. Starts the Hive's countdown.
+    pub fn land(&mut self, site: usize) {
+        if self.landed.is_some() || self.core_id.is_some() {
+            return;
+        }
+        let Some(st) = self.map.sites.get(site).cloned() else {
+            return;
+        };
+        self.landed = Some(site);
+        let c = st.pos;
+        let dep = self.deposits[st.deposit].pos;
+        let fwd = (self.map.hive_center - c).norm();
+        let side = (dep - c).norm();
+        let face = fwd.angle();
+        let core = self.place_built(StructKind::Core, c, c, 0.0);
+        let drill = self.place_built(StructKind::DrillLarge, dep, dep, side.angle());
+        let plant_at = c - side * 16.0;
+        let plant = self.place_built(StructKind::MunitionsPlant, plant_at, plant_at, face);
+        let fac_at = c - fwd * 18.0;
+        let _ = self.place_built(StructKind::Factory, fac_at, fac_at, (-fwd).angle());
+        let g1 = c + fwd * 16.0 - side * 7.0;
+        let g2 = c + fwd * 16.0 + side * 7.0;
+        let mg1 = self.place_built(StructKind::MachineGun, g1, g1, face);
+        let mg2 = self.place_built(StructKind::MachineGun, g2, g2, face);
+        if let (Some(core), Some(drill), Some(plant), Some(mg1), Some(mg2)) =
+            (core, drill, plant, mg1, mg2)
+        {
+            self.belt_built(drill, core);
+            self.belt_built(core, plant);
+            self.belt_built(plant, mg1);
+            self.belt_built(mg1, mg2);
+        }
+        self.recompute_links();
+        self.spawn_group(UnitKind::Crew, c - fwd * 9.0, 6, 3.0);
+        self.spawn_group(UnitKind::Walker, c + fwd * 9.0, 4, 4.0);
+        self.spawner.start(self.tick);
+        self.fields_dirty = true;
+    }
+
+    /// The milestone 2 test base: Core, buildings, and a wall ring with
+    /// four gaps, guns on the wall and mortars behind it, all built. Guns
+    /// never run dry here.
+    pub fn build_fortress(&mut self) {
         use std::f32::consts::{FRAC_PI_2, TAU};
+        self.infinite_ammo = true;
+        if self.landed.is_none() && !self.map.sites.is_empty() {
+            self.landed = Some(0);
+        }
         // Gaps face east, south, west and north.
         let c = self.core_pos;
         let at = |x: f32, z: f32| c + V2::new(x, z);
-        let _ = self.place(StructKind::Core, at(0.0, 0.0), at(0.0, 0.0), 0.0);
-        let _ = self.place(StructKind::Drill, at(18.0, -6.0), at(18.0, -6.0), 0.0);
-        let _ = self.place(
+        let _ = self.place_built(StructKind::Core, at(0.0, 0.0), at(0.0, 0.0), 0.0);
+        let _ = self.place_built(StructKind::DrillLarge, at(18.0, -6.0), at(18.0, -6.0), 0.0);
+        let _ = self.place_built(
             StructKind::MunitionsPlant,
             at(-17.0, -5.0),
             at(-17.0, -5.0),
             0.0,
         );
-        let _ = self.place(
+        let _ = self.place_built(
             StructKind::Factory,
             at(-10.0, 15.0),
             at(-10.0, 15.0),
@@ -442,7 +592,7 @@ impl World {
             for k in 0..pieces {
                 let t0 = a0 + (a1 - a0) * k as f32 / pieces as f32;
                 let t1 = a0 + (a1 - a0) * (k + 1) as f32 / pieces as f32;
-                let _ = self.place(
+                let _ = self.place_built(
                     StructKind::Wall,
                     c + V2::from_angle(t0) * radius,
                     c + V2::from_angle(t1) * radius,
@@ -458,14 +608,15 @@ impl World {
             ] {
                 let a = a0 + (a1 - a0) * f;
                 let p = c + V2::from_angle(a) * radius;
-                let _ = self.place(kind, p, p, a);
+                let _ = self.place_built(kind, p, p, a);
             }
         }
         for k in 0..6 {
             let a = TAU * (k as f32 + 0.5) / 6.0;
             let p = c + V2::from_angle(a) * 26.0;
-            let _ = self.place(StructKind::Mortar, p, p, a);
+            let _ = self.place_built(StructKind::Mortar, p, p, a);
         }
+        self.recompute_links();
     }
 
     /// Builds missing flow fields for every point a unit is ordered to, and
@@ -575,11 +726,14 @@ pub fn formation_slot(k: usize, spacing: f32) -> V2 {
     V2::from_angle(k as f32 * golden) * (spacing * 0.6 * (k as f32).sqrt())
 }
 
-/// Placement check shared by the core and the front end (which holds a copy
-/// of `cell_kind` from the snapshot).
+/// Placement check shared by the core and the front end (which holds
+/// copies of `cell_kind` and `belt_occ` from the snapshot). Conveyors are
+/// checked by [`crate::economy::plan_belt`].
 pub fn check_place(
     t: &Terrain,
     cell_kind: &[u8],
+    belt_occ: &[u32],
+    deposits: &[Deposit],
     kind: StructKind,
     a: V2,
     b: V2,
@@ -627,6 +781,9 @@ pub fn check_place(
     for &c in &cells {
         let k = cell_kind[c];
         if k == NO_STRUCT {
+            if belt_occ.get(c).is_some_and(|&b| b != 0) {
+                return Err(PlaceError::OnConveyor);
+            }
             continue;
         }
         if gun && k == StructKind::Wall as u8 {
@@ -637,6 +794,9 @@ pub fn check_place(
         } else {
             PlaceError::Occupied
         });
+    }
+    if kind.mines().is_some() && deposit_for(deposits, kind, center).is_none() {
+        return Err(PlaceError::NoDeposit);
     }
     Ok((center, cells))
 }

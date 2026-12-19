@@ -37,8 +37,16 @@ pub enum Command {
     },
     /// Remove a structure by id.
     Demolish(u32),
-    /// Lay out the starting base around the Core.
-    StartingBase,
+    /// The milestone 2 test base around the Core: a wall ring with guns.
+    Fortress,
+    /// Land the colony at a site (index into the map's sites).
+    Land(usize),
+    /// Debug mode: endless resources and instant construction.
+    Debug(bool),
+    /// Add a unit to a factory's queue.
+    QueueUnit { factory: u32, kind: UnitKind },
+    /// Remove the last unit from a factory's queue.
+    CancelUnit(u32),
     /// Turn scheduled enemy spawning (trickle and waves) on or off.
     SetSpawning(bool),
     /// Launch a wave of this many units now, split over the spawn nodes.

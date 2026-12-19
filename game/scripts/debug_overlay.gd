@@ -8,7 +8,7 @@ var _label := Label.new()
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	position = Vector2(12, 12)
+	position = Vector2(12, 70)
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0, 0, 0, 0.6)
 	sb.set_content_margin_all(8)
@@ -33,6 +33,8 @@ func _process(_delta: float) -> void:
 		"Worker threads %d" % s.threads,
 		"Units: colony %d   hive %d   structures %d" % [s.colony_units, s.hive_units, s.structures],
 		"Seed %d   spawning %s   next wave %d s" % [battle.seed(), "on" if s.spawning else "off", ceili(s.next_wave_s)],
-		"` console   F3 overlay   F9 wave of 2,000",
-		"1-4 build, X demolish   Drag/click select, double-click kind, Shift add   Right-click move (Shift: waypoint)   H hold",
+		"Ore %d   crystals %d   items on belts %d   debug %s" % [int(s.ore), int(s.crystals), s.items, "on" if s.debug else "off"],
+		"` console   F3 overlay   F8 debug mode   F9 wave of 2,000",
+		"1-0, B build, X demolish, Tab auto/manual   Click a structure to inspect (factory: Q bot, C cancel)",
+		"Drag/click select, double-click kind, Shift add   Right-click move (Shift: waypoint)   H hold",
 	])

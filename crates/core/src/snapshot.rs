@@ -4,8 +4,9 @@
 //! (3D transform, 12 floats, then custom data, 4 floats), so the main thread
 //! only copies one buffer per unit kind to the renderer.
 
+use crate::economy::{magazine, Link, Status, BOT_TIME};
 use crate::kinds::{Team, UnitKind};
-use crate::structures::StructKind;
+use crate::structures::{StructKind, Structure};
 use crate::tick::StageTimes;
 use crate::world::{Event, World};
 use rayon::prelude::*;
@@ -33,7 +34,7 @@ pub struct ColonyUnit {
 }
 
 /// A structure as the front end draws it.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct StructView {
     pub id: u32,
     pub kind: StructKind,
@@ -45,7 +46,76 @@ pub struct StructView {
     pub prev_aim: f32,
     pub hp: f32,
     pub on_wall: bool,
+    pub built: bool,
+    /// Construction progress, 0 to 1.
+    pub progress: f32,
+    pub status: Status,
+    /// Magazine fill, 0 to 1 (guns).
+    pub mag: f32,
+    /// Free conveyor ports.
+    pub free_in: u8,
+    pub free_out: u8,
+    /// Conveyors: nothing feeds the start / the end leads nowhere.
+    pub start_free: bool,
+    pub end_free: bool,
+    pub wants: u8,
+    pub provides: u8,
+    /// Factories: units queued and progress on the first.
+    pub queue: u8,
+    pub queue_t: f32,
+    /// Conveyors: share of the belt's capacity in use.
+    pub load: f32,
 }
+
+impl StructView {
+    pub fn of(s: &Structure, t: &crate::terrain::Terrain) -> StructView {
+        let e = &s.eco;
+        let (pi, po) = s.kind.ports();
+        let (start_free, end_free, load) = match &e.belt {
+            Some(b) => (
+                b.from == Link::None,
+                b.to == Link::None,
+                b.items.len() as f32 / b.capacity() as f32,
+            ),
+            None => (false, false, 0.0),
+        };
+        StructView {
+            id: s.id,
+            kind: s.kind,
+            pos: [s.pos.x, t.height_at(s.pos), s.pos.y],
+            a: [s.a.x, s.a.y],
+            b: [s.b.x, s.b.y],
+            yaw: s.yaw,
+            aim: s.aim,
+            prev_aim: s.prev_aim,
+            hp: (s.hp / s.max_hp()).clamp(0.0, 1.0),
+            on_wall: s.on_wall,
+            built: e.built,
+            progress: e.progress(),
+            status: e.status,
+            mag: s
+                .kind
+                .weapon()
+                .map_or(0.0, |w| (e.mag / magazine(w)).clamp(0.0, 1.0)),
+            free_in: pi.saturating_sub(e.ins.len()) as u8,
+            free_out: po.saturating_sub(e.outs.len()) as u8,
+            start_free,
+            end_free,
+            wants: e.wants,
+            provides: e.provides,
+            queue: e.queue.len() as u8,
+            queue_t: if e.queue_paid {
+                e.queue_t / BOT_TIME
+            } else {
+                0.0
+            },
+            load,
+        }
+    }
+}
+
+/// Floats per item on a belt: x, y, z, previous x - x, previous z - z, kind.
+pub const ITEM_FLOATS: usize = 6;
 
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
@@ -74,6 +144,19 @@ pub struct Snapshot {
     pub spawning: bool,
     /// Seconds to the next scheduled wave.
     pub next_wave_s: f32,
+    /// Conveyor per navigation cell (see `World::belt_occ`).
+    pub belt_occ: Arc<Vec<u32>>,
+    /// Items on belts, `ITEM_FLOATS` each.
+    pub items: Vec<f32>,
+    pub ore: f32,
+    pub crystals: f32,
+    /// Rounds in all magazines, and their capacity.
+    pub ammo: f32,
+    pub ammo_cap: f32,
+    pub landed: Option<usize>,
+    pub debug: bool,
+    /// Waves sent so far by all nodes.
+    pub waves_sent: u32,
 }
 
 /// Model forward is -Z (Godot convention). Our heading `a` points along
@@ -145,6 +228,7 @@ impl Snapshot {
                 }
             })
             .collect();
+        let (ammo, ammo_cap) = world.ammo_totals();
         Snapshot {
             tick: world.tick,
             times,
@@ -154,23 +238,7 @@ impl Snapshot {
             hive_units: world.count_team(Team::Hive),
             batches,
             colony,
-            structures: world
-                .structures
-                .iter()
-                .flatten()
-                .map(|s| StructView {
-                    id: s.id,
-                    kind: s.kind,
-                    pos: [s.pos.x, world.terrain.height_at(s.pos), s.pos.y],
-                    a: [s.a.x, s.a.y],
-                    b: [s.b.x, s.b.y],
-                    yaw: s.yaw,
-                    aim: s.aim,
-                    prev_aim: s.prev_aim,
-                    hp: (s.hp / s.max_hp()).clamp(0.0, 1.0),
-                    on_wall: s.on_wall,
-                })
-                .collect(),
+            structures: world.views(),
             shells: world
                 .projectiles
                 .iter()
@@ -186,8 +254,42 @@ impl Snapshot {
             defeated: world.defeated,
             spawning: world.spawner.enabled,
             next_wave_s: world.spawner.next_wave_in(world.tick).unwrap_or(0.0),
+            belt_occ: world.belt_occ.clone(),
+            items: belt_items(world),
+            ore: world.bank.ore,
+            crystals: world.bank.crystals,
+            ammo,
+            ammo_cap,
+            landed: world.landed,
+            debug: world.debug,
+            waves_sent: world.spawner.nodes.iter().map(|n| n.waves_sent).sum(),
         }
     }
+}
+
+/// Every item on a built belt, as `ITEM_FLOATS` floats.
+fn belt_items(world: &World) -> Vec<f32> {
+    let mut out = Vec::new();
+    for s in world.structures.iter().flatten() {
+        let Some(b) = &s.eco.belt else { continue };
+        if !s.eco.built || b.items.is_empty() {
+            continue;
+        }
+        let d = (s.b - s.a).norm();
+        for it in &b.items {
+            let p = s.a + d * it.pos;
+            let pp = s.a + d * it.prev;
+            out.extend_from_slice(&[
+                p.x,
+                world.terrain.height_at(p),
+                p.y,
+                pp.x - p.x,
+                pp.y - p.y,
+                it.kind as u8 as f32,
+            ]);
+        }
+    }
+    out
 }
 
 #[cfg(test)]

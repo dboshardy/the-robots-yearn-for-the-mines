@@ -7,10 +7,10 @@ extends Node3D
 ## [ and ]. Home resets.
 
 @export var min_distance := 18.0
-@export var max_distance := 260.0
+@export var max_distance := 560.0
 @export var pan_speed := 0.9  # screen-heights per second at any zoom
 @export var edge_margin := 8
-@export var map_half := 160.0
+@export var map_half := 256.0
 
 var yaw := deg_to_rad(-30.0)
 var pitch := deg_to_rad(52.0)
@@ -26,8 +26,12 @@ func _ready() -> void:
 	_apply()
 
 
+## Where Home returns to (the Core once landed).
+var home := Vector3.ZERO
+
+
 func reset_view() -> void:
-	position = Vector3.ZERO
+	position = home
 	yaw = deg_to_rad(-30.0)
 	target_distance = 90.0
 

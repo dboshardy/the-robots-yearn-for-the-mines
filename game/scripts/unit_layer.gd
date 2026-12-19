@@ -9,7 +9,7 @@ const K := preload("res://scripts/model_kit.gd")
 
 ## Half the map size plus a margin; used as a fixed bounding box so Godot
 ## does not recompute bounds from 20,000 instances every tick.
-const BOUNDS_HALF := 200.0
+const BOUNDS_HALF := 280.0
 
 ## Walk cycle per kind: leg height, stride, steps per second (radians), top
 ## speed m/s, body bob. See shaders/walk.gdshaderinc.
@@ -17,6 +17,7 @@ const GAIT := {
 	"drone": [0.3, 0.12, 22.0, 6.0, 0.04],
 	"walker": [1.0, 0.35, 7.0, 3.5, 0.08],
 	"crew": [0.8, 0.16, 11.0, 2.5, 0.04],
+	"builder_bot": [0.3, 0.05, 14.0, 4.0, 0.02],
 }
 
 var _multimeshes: Array[MultiMesh] = []

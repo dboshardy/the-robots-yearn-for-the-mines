@@ -30,6 +30,12 @@ static func parts_of(name: String) -> Array:
 		"munitions_plant": return munitions_plant()
 		"factory_small": return factory_small()
 		"conveyor": return conveyor()
+		"belt": return belt()
+		"hub": return hub()
+		"drill_small": return drill_small()
+		"crystal_drill": return crystal_drill()
+		"builder_bot": return builder_bot()
+		"item": return item()
 		"wall": return wall()
 		"autocannon": return autocannon()
 		"machine_gun": return machine_gun()
@@ -165,6 +171,69 @@ static func conveyor() -> Array:
 	for k in 3:
 		parts.append(K.box(Vector3(0.5, 0.35, 0.5), Vector3(0, 0.6, -1.3 + k * 1.3), P.AMMO))
 	return parts
+
+
+## One meter of conveyor along +X, scaled to length by the structure layer.
+static func belt() -> Array:
+	return [
+		K.box(Vector3(1.0, 0.3, 1.2), Vector3(0, 0.15, 0), P.GUNMETAL_DARK),
+		K.box(Vector3(1.0, 0.16, 0.1), Vector3(0, 0.36, 0.58), P.HAZARD),
+		K.box(Vector3(1.0, 0.16, 0.1), Vector3(0, 0.36, -0.58), P.HAZARD),
+	]
+
+
+## A crate on a belt; tinted per item by instance color.
+static func item() -> Array:
+	return [K.box(Vector3(0.42, 0.32, 0.42), Vector3(0, 0.0, 0), Color.WHITE)]
+
+
+static func hub() -> Array:
+	var parts := [
+		K.box(Vector3(3.8, 0.8, 3.8), Vector3(0, 0.4, 0), P.GUNMETAL),
+		K.cyl(1.3, 1.5, 1.4, Vector3(0, 1.5, 0), P.OLIVE, 8),
+		K.cyl(1.4, 1.4, 0.2, Vector3(0, 2.3, 0), P.ACCENT, 8),
+	]
+	for k in 4:
+		var a := k * PI / 2.0
+		parts.append(K.box(Vector3(0.9, 0.5, 0.9), Vector3(cos(a) * 1.7, 0.9, sin(a) * 1.7), P.HAZARD))
+	return parts
+
+
+static func drill_small() -> Array:
+	var parts := [
+		K.box(Vector3(3.6, 0.8, 3.6), Vector3(0, 0.4, 0), P.GUNMETAL),
+		K.cyl(0.35, 0.15, 2.0, Vector3(0, 1.2, 0), P.GUNMETAL_DARK, 6),
+		K.box(Vector3(1.0, 0.7, 1.0), Vector3(0, 5.2, 0), P.OLIVE),
+		K.box(Vector3(1.4, 1.0, 1.4), Vector3(1.2, 1.3, 1.2), P.ORE),
+	]
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			parts.append(K.box(Vector3(0.22, 5.0, 0.22), Vector3(sx * 0.8, 3.0, sz * 0.8),
+				P.OLIVE_DARK, Vector3(sz * -9.0, 0, sx * 9.0)))
+	return parts
+
+
+static func crystal_drill() -> Array:
+	var parts := [
+		K.box(Vector3(5.6, 1.0, 5.6), Vector3(0, 0.5, 0), P.GUNMETAL),
+		K.cyl(1.6, 2.0, 2.4, Vector3(0, 2.2, 0), P.OLIVE, 6),
+		K.cyl(0.0, 1.2, 3.2, Vector3(0, 5.0, 0), P.CRYSTAL, 6),
+		K.cyl(1.7, 1.7, 0.3, Vector3(0, 3.5, 0), P.ACCENT, 6),
+	]
+	for k in 3:
+		var a := k * TAU / 3.0
+		parts.append(K.box(Vector3(0.4, 2.6, 0.4), Vector3(cos(a) * 2.2, 2.0, sin(a) * 2.2), P.HAZARD))
+	return parts
+
+
+static func builder_bot() -> Array:
+	return [
+		K.box(Vector3(0.7, 0.35, 0.9), Vector3(0, 0.35, 0), P.GUNMETAL_DARK),
+		K.box(Vector3(0.6, 0.45, 0.6), Vector3(0, 0.75, 0.05), P.HAZARD),
+		K.box(Vector3(0.1, 0.1, 0.7), Vector3(0.22, 1.0, -0.35), P.GUNMETAL, Vector3(-30, 0, 0)),
+		K.box(Vector3(0.1, 0.1, 0.7), Vector3(-0.22, 1.0, -0.35), P.GUNMETAL, Vector3(-30, 0, 0)),
+		K.box(Vector3(0.2, 0.1, 0.08), Vector3(0, 0.9, -0.27), P.LAMP),
+	]
 
 
 # --- Walls and defenses --------------------------------------------------

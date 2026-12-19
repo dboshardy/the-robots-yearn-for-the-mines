@@ -7,6 +7,7 @@
 
 use std::time::Instant;
 
+use crate::economy::{ammo_per_shot, is_worker};
 use crate::flow::{FlowField, UNREACHABLE};
 use crate::kinds::Team;
 use crate::math::{angle_diff, hash_unit, turn_toward, V2};
@@ -26,8 +27,10 @@ const ARRIVE: f32 = 1.0;
 const HOLD_LEASH: f32 = 4.0;
 /// Extra gap kept between neighbors, meters.
 const SEPARATION_PAD: f32 = 0.15;
+/// Largest unit radius.
+const MAX_RADIUS: f32 = 1.6;
 /// Largest separation radius any unit uses; bounds grid queries.
-const MAX_SEP_RANGE: f32 = 2.0 * 1.6 + SEPARATION_PAD;
+const MAX_SEP_RANGE: f32 = 2.0 * MAX_RADIUS + SEPARATION_PAD;
 /// Units per parallel work item.
 const CHUNK: usize = 1024;
 /// A gun fires once its aim is within this angle of the target, radians.
@@ -112,6 +115,7 @@ fn decide_fire(
     cooldown: f32,
     target: u64,
     arc: (f32, f32),
+    armed: bool,
 ) -> Fire {
     let ws: &WeaponStats = weapon.stats();
     let u = &w.units;
@@ -159,7 +163,7 @@ fn decide_fire(
     let new_aim = turn_toward(aim, want, ws.turn_rate * TICK_DT);
     let mut shot = None;
     let mut cd = cooldown;
-    if cd <= 0.0 && angle_diff(new_aim, want).abs() <= AIM_TOLERANCE {
+    if armed && cd <= 0.0 && angle_diff(new_aim, want).abs() <= AIM_TOLERANCE {
         let muzzle = p + V2::from_angle(new_aim) * 1.0;
         let to = if ws.speed == 0.0 {
             // Arcing shell: lead the target, with a little scatter.
@@ -190,6 +194,8 @@ pub fn step(world: &mut World) -> StageTimes {
 
     // Stage 1: grid build.
     world.grid.rebuild(&world.units.pos);
+    // Workers take jobs, deliver kits and repair; crew flee (serial, cheap).
+    world.workers_step();
     let t1 = Instant::now();
     times.grid = ms(t0, t1);
 
@@ -256,6 +262,11 @@ pub fn step(world: &mut World) -> StageTimes {
                                         p.dist(next),
                                     ))
                                 }
+                                // Workers stand by for jobs; others hold.
+                                None if is_worker(u.kind[i]) => {
+                                    order = Order::Idle;
+                                    None
+                                }
                                 None => {
                                     order = Order::Hold {
                                         anchor: t,
@@ -292,7 +303,9 @@ pub fn step(world: &mut World) -> StageTimes {
                 let ri = stats.radius;
                 let mut engaged = Strike::None;
                 let mut best = f32::MAX;
-                grid.for_each_near(p, MAX_SEP_RANGE, |j| {
+                // Query only as far as this unit can touch or claw anything.
+                let reach = ri + MAX_RADIUS + if hive { claws.range } else { SEPARATION_PAD };
+                grid.for_each_near(p, reach.min(MAX_SEP_RANGE), |j| {
                     let j = j as usize;
                     if j == i {
                         return;
@@ -342,6 +355,15 @@ pub fn step(world: &mut World) -> StageTimes {
                         if occ != 0 {
                             engaged = Strike::Structure(occ - 1);
                             face = Some(d);
+                        }
+                    }
+                    // Conveyors underfoot get chewed through.
+                    if engaged == Strike::None {
+                        if let Some(c) = terrain.cell_of(p) {
+                            let b = w.belt_occ[c];
+                            if b != 0 && w.structure(b - 1).is_some_and(|s| s.eco.built) {
+                                engaged = Strike::Structure(b - 1);
+                            }
                         }
                     }
                 }
@@ -453,7 +475,8 @@ pub fn step(world: &mut World) -> StageTimes {
     combat(world, &steered);
     times.combat = ms(t3, Instant::now());
 
-    // Stage 5: serial bookkeeping: scheduled spawns.
+    // Stage 5: serial bookkeeping: economy and conveyors, scheduled spawns.
+    world.economy_step();
     world.tick += 1;
     world.run_spawner();
 
@@ -474,8 +497,13 @@ fn combat(world: &mut World, steered: &[Steer]) {
                 world.units.pos[j]
             }
             Strike::Structure(id) => {
+                let tick = world.tick;
                 if let Some(Some(st)) = world.structures.get_mut(id as usize) {
-                    st.hp -= claws.damage * crate::structures::StructKind::CLAW_FACTOR;
+                    let wreck = st.kind == crate::structures::StructKind::Conveyor && !st.eco.built;
+                    if !wreck {
+                        st.hp -= claws.damage * crate::structures::StructKind::CLAW_FACTOR;
+                        st.eco.last_hit = tick;
+                    }
                 }
                 world.units.pos[i]
             }
@@ -491,7 +519,7 @@ fn combat(world: &mut World, steered: &[Steer]) {
 
     // Shooters: armed Colony units, then guns in id order.
     let mut shooters: Vec<Shooter> = (0..world.units.len())
-        .filter(|&i| world.units.team[i] == Team::Colony)
+        .filter(|&i| world.units.team[i] == Team::Colony && world.units.kind[i].weapon().is_some())
         .map(Shooter::Unit)
         .collect();
     shooters.extend(
@@ -499,7 +527,7 @@ fn combat(world: &mut World, steered: &[Steer]) {
             .structures
             .iter()
             .flatten()
-            .filter(|s| s.kind.weapon().is_some())
+            .filter(|s| s.kind.weapon().is_some() && s.eco.built)
             .map(|s| Shooter::Structure(s.id)),
     );
     let fires: Vec<Fire> = {
@@ -510,6 +538,7 @@ fn combat(world: &mut World, steered: &[Steer]) {
                 Shooter::Unit(i) => {
                     let u = &w.units;
                     let k = u.kind[i];
+                    let weapon = k.weapon().expect("listed unit is armed");
                     let muzzle = if k == crate::kinds::UnitKind::Walker {
                         2.3
                     } else {
@@ -518,19 +547,20 @@ fn combat(world: &mut World, steered: &[Steer]) {
                     // Units fire in any direction; the aim is not kept.
                     let mut f = decide_fire(
                         w,
-                        k.weapon(),
+                        weapon,
                         u.pos[i],
                         muzzle,
                         u.heading[i],
                         u.cooldown[i],
                         u.target[i],
                         (0.0, std::f32::consts::PI),
+                        true,
                     );
                     if f.shot.is_none() && f.target != 0 {
                         // Ready and in range: fire without turning.
                         if let Some(j) = u.index_of(UnitId::from_bits(f.target)) {
                             if f.cooldown <= 0.0 {
-                                let ws = k.weapon().stats();
+                                let ws = weapon.stats();
                                 let tp = u.pos[j];
                                 f.shot = Some((u.pos[i], muzzle, tp, f.target));
                                 f.cooldown += 1.0 / ws.rate;
@@ -542,6 +572,7 @@ fn combat(world: &mut World, steered: &[Steer]) {
                 Shooter::Structure(id) => {
                     let s = w.structure(id).expect("listed structure exists");
                     let weapon = s.kind.weapon().expect("listed structure is armed");
+                    let armed = w.infinite_ammo || s.eco.mag >= ammo_per_shot(weapon);
                     decide_fire(
                         w,
                         weapon,
@@ -551,6 +582,7 @@ fn combat(world: &mut World, steered: &[Steer]) {
                         s.cooldown,
                         s.target,
                         (s.yaw, s.half_arc()),
+                        armed,
                     )
                 }
             })
@@ -562,7 +594,7 @@ fn combat(world: &mut World, steered: &[Steer]) {
                 let u = &mut world.units;
                 u.cooldown[i] = f.cooldown;
                 u.target[i] = f.target;
-                u.kind[i].weapon()
+                u.kind[i].weapon().expect("listed unit is armed")
             }
             Shooter::Structure(id) => {
                 let s = world.structures[id as usize]
@@ -572,7 +604,11 @@ fn combat(world: &mut World, steered: &[Steer]) {
                 s.aim = f.aim;
                 s.cooldown = f.cooldown;
                 s.target = f.target;
-                s.kind.weapon().expect("listed structure is armed")
+                let w = s.kind.weapon().expect("listed structure is armed");
+                if f.shot.is_some() && !world.infinite_ammo {
+                    s.eco.mag = (s.eco.mag - ammo_per_shot(w)).max(0.0);
+                }
+                w
             }
         };
         if let Some((from, from_y, to, target)) = f.shot {
@@ -664,11 +700,20 @@ fn combat(world: &mut World, steered: &[Steer]) {
         .structures
         .iter()
         .flatten()
-        .filter(|s| s.hp <= 0.0)
+        .filter(|s| {
+            s.hp <= 0.0 && (s.eco.built || s.kind != crate::structures::StructKind::Conveyor)
+        })
         .map(|s| s.id)
         .collect();
     for id in broken {
-        world.remove_structure(id, true);
+        let belt = world
+            .structure(id)
+            .is_some_and(|s| s.kind == crate::structures::StructKind::Conveyor);
+        if belt {
+            world.wreck_belt(id);
+        } else {
+            world.remove_structure(id, true);
+        }
     }
 }
 
@@ -689,6 +734,7 @@ mod tests {
             .build()
             .unwrap();
         let mut w = World::new(42);
+        w.apply(&Command::Land(0));
         w.apply(&Command::Spawn {
             kind: UnitKind::Drone,
             center: V2::new(100.0, 40.0),
@@ -782,12 +828,14 @@ mod tests {
             let mut w = World::new(seed);
             w.apply(&Command::Wave(300));
             assert_eq!(w.units.len(), 300);
-            // Drones walk 6 m/s; the far corner is under 250 m of path.
-            for _ in 0..1200 {
+            // Drones walk 6 m/s; no site is more than about 600 m of path
+            // from the Hive.
+            for _ in 0..2400 {
                 step(&mut w);
             }
             let u = &w.units;
-            let near = u.pos.iter().filter(|p| p.len() < 30.0).count();
+            let goal = w.core_pos;
+            let near = u.pos.iter().filter(|p| p.dist(goal) < 30.0).count();
             assert!(
                 near * 10 >= u.len() * 9,
                 "seed {seed}: {near} of 300 near the Core"
@@ -876,13 +924,14 @@ mod tests {
             step(&mut w);
         }
         let u = &w.units;
-        assert!(u.order.iter().all(|o| matches!(o, Order::Hold { .. })));
+        // Crew are workers: they stand by (Idle) instead of holding.
+        assert!(u.order.iter().all(|o| matches!(o, Order::Idle)));
         assert!(u.pos.iter().all(|p| p.dist(target) < 6.0));
     }
 
     fn base_world(seed: u64) -> World {
         let mut w = World::flat(seed);
-        w.apply(&Command::StartingBase);
+        w.apply(&Command::Fortress);
         w
     }
 
@@ -1049,19 +1098,29 @@ mod tests {
     fn a_reinforced_funnel_holds_2000_drones() {
         use crate::structures::StructKind;
         let mut w = base_world(4);
-        // Two machine guns and an autocannon inside each gap, as a player
+        // The Hive comes from the east. Two machine guns and an autocannon
+        // inside each gap, and a second row at the east gap, as a player
         // would add.
         for k in 0..4 {
             let a = k as f32 * std::f32::consts::FRAC_PI_2;
             let out = V2::from_angle(a);
             let side = out.perp();
-            for (kind, off) in [
-                (StructKind::MachineGun, side * 9.0),
-                (StructKind::MachineGun, side * -9.0),
-                (StructKind::Autocannon, V2::ZERO),
-            ] {
-                let p = out * 30.0 + off;
-                w.place(kind, p, p, a).expect("open ground inside the gap");
+            let mut guns = vec![
+                (StructKind::MachineGun, out * 30.0 + side * 9.0),
+                (StructKind::MachineGun, out * 30.0 - side * 9.0),
+                (StructKind::Autocannon, out * 30.0),
+            ];
+            if k == 0 {
+                guns.extend([
+                    (StructKind::MachineGun, out * 24.0 + side * 5.0),
+                    (StructKind::MachineGun, out * 24.0 - side * 5.0),
+                    (StructKind::Autocannon, out * 28.0 + side * 16.0),
+                    (StructKind::Autocannon, out * 28.0 - side * 16.0),
+                ]);
+            }
+            for (kind, p) in guns {
+                w.place_built(kind, p, p, a)
+                    .expect("open ground inside the gap");
             }
         }
         let (left, core, kills, shots) = run_wave(w, 2000, 2400);

@@ -74,13 +74,20 @@ Other targets: `make help`. The ones you will use most:
 | Shift + right click | add a waypoint after the current move |
 | H | hold ground where the units stand |
 | Esc | clear the selection |
+| 1-4 or click a marker (before landing) | land at that site |
 | 1 / 2 / 3 / 4 | build mode: wall, machine gun, autocannon, mortar |
-| X | demolish mode |
-| Left drag (wall mode) | draw a wall; snaps to 15 degrees and to wall ends and guns |
-| G / Ctrl (wall mode) | snapping on or off / free angle while held |
-| Left click (gun modes) | place the gun; on a wall it stands on top |
-| R (gun modes) | turn the next gun 45 degrees |
+| 5 / 6 | conveyor, hub |
+| 7 / 8 / 9 / 0 / B | small drill, large drill, crystal drill, munitions plant, robotics factory |
+| X | demolish mode (half the ore spent comes back) |
+| Left drag (wall, conveyor) | draw it; snaps to 15 degrees; wall ends snap to wall ends and guns, conveyor ends to buildings and conveyor ends |
+| G / Ctrl (wall, conveyor) | snapping on or off / free angle while held |
+| Left click (guns, buildings) | place it; a gun on a wall stands on top |
+| Tab (guns, buildings) | Auto (also lays the conveyor to the nearest node) or Manual (node only) |
+| R (guns) | turn the next gun 45 degrees |
 | Esc / right click | leave build mode |
+| Left click a structure | show it in the panel |
+| Q / C (factory shown) | queue a builder bot / cancel the last |
+| F8 | debug mode: endless resources, instant construction |
 | R (after defeat) | restart |
 | `` ` `` | debug console |
 | F3 | performance overlay |
@@ -89,7 +96,10 @@ Other targets: `make help`. The ones you will use most:
 ### Debug console
 
 ```
-spawn <kind> <count> [x z] [spread]   kinds: drone, walker, crew
+spawn <kind> <count> [x z] [spread]   kinds: drone, walker, crew, builder_bot
+land <n>                              land at site n
+debug on|off                          debug mode (F8)
+fortress                              milestone 2 test base: wall ring, guns never run dry
 wave <count>                          a wave of drones now, split over the spawn nodes
 stress <count>                        remove all Hive, then wave <count>
 spawning on|off                       scheduled spawning (trickle and waves)
@@ -103,7 +113,9 @@ threads <n>                           restart with n worker threads (0 = cores -
 Pass after `--` (or through `ARGS=` in make):
 `--seed=N` (default: random each launch; shown in the F3 overlay),
 `--threads=N`, `--wave=N`, `--nospawn` (scheduled spawning off),
-`--nobase` (no starting base),
+`--site=N` (land at site N at once), `--debug` (debug mode),
+`--fortress` (milestone 2 test base), `--pick` (with `--shot`/`--smoke`: stay
+on the site picker; they land at site 1 otherwise),
 `--cam=x,z,distance,yaw_deg`,
 `--shot=PATH --ticks=N` (screenshot and quit), `--smoke --ticks=N` (print
 stats and quit).
