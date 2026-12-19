@@ -1,0 +1,126 @@
+class_name DebugConsole
+extends PanelContainer
+## Admin and debug commands. Toggle with ` (backquote). Type `help`.
+
+signal restart_requested(threads: int)
+
+var battle: Battle
+var _log := RichTextLabel.new()
+var _line := LineEdit.new()
+
+const HELP := """Commands:
+  help                         this list
+  spawn <kind> <count> [x z] [spread]   kinds: drone, walker, crew
+  wave <count>                 drones from all four map edges
+  stress <count>               remove all Hive, then wave <count>
+  kill hive|colony             remove every unit of a side
+  speed 1|2|3                  game speed
+  threads <n>                  restart the battle with n worker threads (0 = default)
+  clear                        clear this log"""
+
+
+func _ready() -> void:
+	visible = false
+	anchor_left = 0.0
+	anchor_right = 1.0
+	offset_left = 12
+	offset_right = -12
+	offset_top = 12
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.02, 0.03, 0.04, 0.85)
+	sb.set_content_margin_all(8)
+	add_theme_stylebox_override("panel", sb)
+	var box := VBoxContainer.new()
+	add_child(box)
+	_log.custom_minimum_size = Vector2(0, 220)
+	_log.scroll_following = true
+	_log.add_theme_font_size_override("normal_font_size", 14)
+	box.add_child(_log)
+	_line.placeholder_text = "type a command, Enter to run, ` to close"
+	_line.text_submitted.connect(_on_submit)
+	box.add_child(_line)
+	print_line("Debug console. Type help.")
+
+
+func toggle() -> void:
+	visible = not visible
+	if visible:
+		_line.grab_focus()
+		_line.clear()
+	else:
+		_line.release_focus()
+
+
+func print_line(text: String) -> void:
+	_log.append_text(text + "\n")
+
+
+func _input(event: InputEvent) -> void:
+	# Close with the same key while the line edit has focus.
+	if visible and event is InputEventKey and event.pressed and event.keycode == KEY_QUOTELEFT:
+		toggle()
+		get_viewport().set_input_as_handled()
+
+
+func _on_submit(text: String) -> void:
+	_line.clear()
+	if text.strip_edges() == "":
+		return
+	print_line("> " + text)
+	print_line(run(text))
+
+
+## Runs one command and returns what to print. Also used by launch arguments.
+func run(text: String) -> String:
+	var a := text.strip_edges().split(" ", false)
+	if a.is_empty():
+		return ""
+	match a[0]:
+		"help":
+			return HELP
+		"clear":
+			_log.clear()
+			return ""
+		"spawn":
+			if a.size() < 3:
+				return "usage: spawn <kind> <count> [x z] [spread]"
+			var x := float(a[3]) if a.size() > 4 else 0.0
+			var z := float(a[4]) if a.size() > 4 else 0.0
+			var spread := float(a[5]) if a.size() > 5 else 4.0 + sqrt(float(a[2]))
+			if not battle.spawn(a[1], x, z, int(a[2]), spread):
+				return "unknown kind %s (drone, walker, crew)" % a[1]
+			return "spawned %d %s" % [int(a[2]), a[1]]
+		"wave":
+			if a.size() < 2:
+				return "usage: wave <count>"
+			wave(int(a[1]))
+			return "wave of %d drones" % int(a[1])
+		"stress":
+			if a.size() < 2:
+				return "usage: stress <count>"
+			battle.kill_team("hive")
+			wave(int(a[1]))
+			return "stress test: %d drones" % int(a[1])
+		"kill":
+			if a.size() < 2 or not battle.kill_team(a[1]):
+				return "usage: kill hive|colony"
+			return "removed %s units" % a[1]
+		"speed":
+			if a.size() < 2:
+				return "usage: speed 1|2|3"
+			battle.set_speed(int(a[1]))
+			return "speed %dx" % clampi(int(a[1]), 1, 3)
+		"threads":
+			var n := int(a[1]) if a.size() > 1 else 0
+			restart_requested.emit(n)
+			return "restarted with %d worker threads" % (n if n > 0 else Battle.default_threads())
+	return "unknown command %s; type help" % a[0]
+
+
+## Drones from the four map edges, split evenly.
+func wave(count: int) -> void:
+	var edge := 140.0
+	var per := count / 4
+	var spread := 10.0 + sqrt(float(per)) * 0.9
+	for c in [Vector2(edge, 0), Vector2(-edge, 0), Vector2(0, edge), Vector2(0, -edge)]:
+		battle.spawn("drone", c.x, c.y, per, spread)

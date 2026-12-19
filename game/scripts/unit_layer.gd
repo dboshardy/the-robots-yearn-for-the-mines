@@ -1,0 +1,50 @@
+class_name UnitLayer
+extends Node3D
+## Draws every unit kind with one MultiMesh, fed straight from the game
+## core's render buffers. The main thread only copies one buffer per kind per
+## tick; the shader interpolates between ticks using the `tick_alpha` global.
+
+const M := preload("res://scripts/models.gd")
+const K := preload("res://scripts/model_kit.gd")
+
+## Half the map size plus a margin; used as a fixed bounding box so Godot
+## does not recompute bounds from 20,000 instances every tick.
+const BOUNDS_HALF := 200.0
+
+var _multimeshes: Array[MultiMesh] = []
+var _capacity: Array[int] = []
+
+
+func setup(battle: Battle) -> void:
+	for k in Battle.kind_count():
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_custom_data = true
+		mm.mesh = M.get_mesh(Battle.kind_name(k))
+		mm.custom_aabb = AABB(Vector3(-BOUNDS_HALF, -5, -BOUNDS_HALF),
+			Vector3(BOUNDS_HALF * 2.0, 30, BOUNDS_HALF * 2.0))
+		mm.instance_count = 0
+		var mi := MultiMeshInstance3D.new()
+		mi.name = "Units_%s" % Battle.kind_name(k)
+		mi.multimesh = mm
+		mi.material_override = K.unit_material()
+		# Thousands of tiny drone shadows cost more than they add.
+		if Battle.kind_name(k) == "drone":
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mi)
+		_multimeshes.append(mm)
+		_capacity.append(0)
+
+
+## Copies the latest render buffers. Call after `battle.poll()` returns true.
+func upload(battle: Battle) -> void:
+	for k in _multimeshes.size():
+		var mm := _multimeshes[k]
+		var count := battle.instance_count(k)
+		if count > _capacity[k] or count < _capacity[k] / 4:
+			# Grow in powers of two; shrink only when far too large.
+			_capacity[k] = 0 if count == 0 else maxi(64, nearest_po2(count))
+			mm.instance_count = _capacity[k]
+		if _capacity[k] > 0:
+			RenderingServer.multimesh_set_buffer(mm.get_rid(), battle.instance_buffer(k, _capacity[k]))
+		mm.visible_instance_count = count

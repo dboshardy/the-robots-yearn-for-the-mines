@@ -1,0 +1,22 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/godot-bridge"]
+
+[workspace.package]
+edition = "2021"
+version = "0.1.0"
+license = "Proprietary"
+
+[workspace.dependencies]
+rayon = "1.10"
+
+# Dependencies are optimized even in debug builds; the game core is too,
+# because a debug tick at 20,000 units is otherwise far too slow to play.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.dev.package.game-core]
+opt-level = 3
+
+[profile.release]
+debug = 1
