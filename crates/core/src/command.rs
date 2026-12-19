@@ -14,8 +14,20 @@ pub enum Command {
         count: u32,
         spread: f32,
     },
-    /// Give every listed unit the same order. Dead ids are ignored.
-    Order { units: Vec<UnitId>, order: Order },
+    /// Give every listed unit the same order. Dead ids are ignored. With
+    /// `queue`, a Move is added as a waypoint after a unit's current Move
+    /// instead of replacing it.
+    Order {
+        units: Vec<UnitId>,
+        order: Order,
+        queue: bool,
+    },
+    /// Hold ground where each unit stands now.
+    HoldHere { units: Vec<UnitId>, leash: f32 },
     /// Remove every unit of a team (debug).
     KillTeam(Team),
+    /// Turn scheduled enemy spawning (trickle and waves) on or off.
+    SetSpawning(bool),
+    /// Launch a wave of this many units now, split over the spawn nodes.
+    Wave(u32),
 }

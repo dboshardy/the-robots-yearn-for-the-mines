@@ -22,6 +22,14 @@ pub struct RenderBatch {
     pub buffer: Vec<f32>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct ColonyUnit {
+    pub id: u64,
+    pub kind: UnitKind,
+    pub pos: [f32; 3],
+    pub prev: [f32; 3],
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
     pub tick: u64,
@@ -33,6 +41,12 @@ pub struct Snapshot {
     pub hive_units: usize,
     /// One batch per [`UnitKind`], indexed by `kind as usize`.
     pub batches: Vec<RenderBatch>,
+    /// Every Colony unit, for selection: id bits, kind, and position this
+    /// tick and last tick as (x, ground height, z).
+    pub colony: Vec<ColonyUnit>,
+    pub spawning: bool,
+    /// Seconds to the next scheduled wave.
+    pub next_wave_s: f32,
 }
 
 /// Model forward is -Z (Godot convention). Our heading `a` points along
@@ -64,6 +78,7 @@ impl Snapshot {
                         let i = i as usize;
                         let p = u.pos[i];
                         let pp = u.prev_pos[i];
+                        let y = world.terrain.height_at(p);
                         let (s, c) = yaw(u.heading[i]).sin_cos();
                         out.copy_from_slice(&[
                             c,
@@ -73,7 +88,7 @@ impl Snapshot {
                             0.0,
                             1.0,
                             0.0,
-                            0.0,
+                            y,
                             -s,
                             0.0,
                             c,
@@ -91,6 +106,18 @@ impl Snapshot {
                 }
             })
             .collect();
+        let colony = (0..u.len())
+            .filter(|&i| u.team[i] == Team::Colony)
+            .map(|i| {
+                let at = |p: crate::math::V2| [p.x, world.terrain.height_at(p), p.y];
+                ColonyUnit {
+                    id: u.id[i].to_bits(),
+                    kind: u.kind[i],
+                    pos: at(u.pos[i]),
+                    prev: at(u.prev_pos[i]),
+                }
+            })
+            .collect();
         Snapshot {
             tick: world.tick,
             times,
@@ -99,6 +126,9 @@ impl Snapshot {
             colony_units: world.count_team(Team::Colony),
             hive_units: world.count_team(Team::Hive),
             batches,
+            colony,
+            spawning: world.spawner.enabled,
+            next_wave_s: world.spawner.next_wave_in(world.tick).unwrap_or(0.0),
         }
     }
 }
@@ -111,7 +141,7 @@ mod tests {
 
     #[test]
     fn transform_points_model_forward_along_heading() {
-        let mut w = World::new(0);
+        let mut w = World::flat(0);
         w.apply(&Command::Spawn {
             kind: UnitKind::Walker,
             center: V2::new(5.0, 7.0),

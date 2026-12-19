@@ -4,6 +4,9 @@
 // damage charring (`char_amount`) and barrel heat glow (`heat`).
 
 global uniform float tick_alpha;
+#ifdef UNIT_INTERP
+#include "res://shaders/walk.gdshaderinc"
+#endif
 varying vec3 v_albedo;
 #ifdef FX
 uniform float char_amount : hint_range(0.0, 1.0) = 0.0;
@@ -33,6 +36,7 @@ void vertex() {
 	v_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 #endif
 #ifdef UNIT_INTERP
+	VERTEX = walk(VERTEX, INSTANCE_CUSTOM, TIME, INSTANCE_ID);
 	// Custom data: (prev x - x, prev z - z, HP fraction, prev heading - heading).
 	float back = 1.0 - tick_alpha;
 	float r = -INSTANCE_CUSTOM.w * back;

@@ -9,11 +9,14 @@
 //! [`runner::Runner`]: commands go in, [`snapshot::Snapshot`]s come out.
 
 pub mod command;
+pub mod flow;
 pub mod grid;
 pub mod kinds;
 pub mod math;
 pub mod runner;
 pub mod snapshot;
+pub mod spawner;
+pub mod terrain;
 pub mod tick;
 pub mod units;
 pub mod world;

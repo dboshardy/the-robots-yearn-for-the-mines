@@ -58,6 +58,13 @@ Other targets: `make help`. The ones you will use most:
 | Ctrl + middle drag | rotate and tilt |
 | `[` / `]` | rotate |
 | Home | reset camera |
+| Left drag | box select Colony units |
+| Left click / double click | select one unit / every unit of that kind on screen |
+| Shift + select | add to the selection |
+| Right click | move the selection there (spread out around the point) |
+| Shift + right click | add a waypoint after the current move |
+| H | hold ground where the units stand |
+| Esc | clear the selection |
 | `` ` `` | debug console |
 | F3 | performance overlay |
 | F9 | wave of 2,000 drones |
@@ -66,8 +73,9 @@ Other targets: `make help`. The ones you will use most:
 
 ```
 spawn <kind> <count> [x z] [spread]   kinds: drone, walker, crew
-wave <count>                          drones from all four map edges
+wave <count>                          a wave of drones now, split over the spawn nodes
 stress <count>                        remove all Hive, then wave <count>
+spawning on|off                       scheduled spawning (trickle and waves)
 kill hive|colony                      remove every unit of a side
 speed 1|2|3                           game speed
 threads <n>                           restart with n worker threads (0 = cores - 1)
@@ -76,6 +84,8 @@ threads <n>                           restart with n worker threads (0 = cores -
 ### Launch arguments
 
 Pass after `--` (or through `ARGS=` in make):
-`--seed=N`, `--threads=N`, `--wave=N`, `--cam=x,z,distance,yaw_deg`,
+`--seed=N` (default: random each launch; shown in the F3 overlay),
+`--threads=N`, `--wave=N`, `--nospawn` (scheduled spawning off),
+`--cam=x,z,distance,yaw_deg`,
 `--shot=PATH --ticks=N` (screenshot and quit), `--smoke --ticks=N` (print
 stats and quit).

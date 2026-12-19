@@ -32,5 +32,7 @@ func _process(_delta: float) -> void:
 		"Snapshot %.2f ms   budget 50 ms" % s.snapshot_ms,
 		"Worker threads %d" % s.threads,
 		"Units: colony %d   hive %d" % [s.colony_units, s.hive_units],
+		"Seed %d   spawning %s   next wave %d s" % [battle.seed(), "on" if s.spawning else "off", ceili(s.next_wave_s)],
 		"` console   F3 overlay   F9 wave of 2,000",
+		"Drag/click select, double-click kind, Shift add   Right-click move (Shift: waypoint)   H hold",
 	])
