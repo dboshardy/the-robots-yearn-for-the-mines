@@ -5,11 +5,36 @@
 #            make run GODOT=/Applications/Godot.app/Contents/MacOS/Godot
 #   PROFILE  debug or release (default: debug)
 #   ARGS     extra game arguments for run/shot, e.g. ARGS="--wave=5000"
+#   CARGO    cargo executable (default: cargo)
+#
+# Windows: run make from Git Bash (installed by `make setup`). Tools installed
+# after the terminal was opened are not on its PATH yet; the defaults below
+# fall back to their usual install folders.
+
+PROFILE ?= debug
+ARGS    ?=
+
+ifeq ($(OS),Windows_NT)
+  # Recipes need a POSIX shell (cp, mkdir -p, test). Without one, make runs
+  # commands directly and fails with "CreateProcess ... cannot find the file".
+  ifneq ($(shell sh -c "echo yes" 2>NUL),yes)
+    $(error No POSIX shell found. Run make from Git Bash, or run tools/setup-windows.ps1 first)
+  endif
+  WIN_HOME  := $(subst \,/,$(USERPROFILE))
+  WIN_LOCAL := $(subst \,/,$(LOCALAPPDATA))
+  CARGO_FALLBACK := $(wildcard $(WIN_HOME)/.cargo/bin/cargo.exe)
+  GODOT_FALLBACK := $(firstword $(wildcard $(WIN_LOCAL)/Microsoft/WinGet/Links/godot.exe) \
+    $(wildcard $(WIN_LOCAL)/Microsoft/WinGet/Packages/GodotEngine.GodotEngine*/Godot_v4*_win64.exe))
+  ifeq ($(shell sh -c "command -v cargo"),)
+    CARGO ?= $(or $(CARGO_FALLBACK),cargo)
+  endif
+  ifeq ($(shell sh -c "command -v godot"),)
+    GODOT ?= $(or $(GODOT_FALLBACK),godot)
+  endif
+endif
 
 GODOT   ?= godot
-PROFILE ?= debug
 CARGO   ?= cargo
-ARGS    ?=
 
 ifeq ($(PROFILE),release)
   CARGO_PROFILE_FLAG := --release
@@ -64,10 +89,11 @@ else
 endif
 
 doctor: ## Check that the required tools are installed
-	@$(CARGO) --version || (echo "Rust not found: install from https://rustup.rs" && exit 1)
-	@$(GODOT) --version || (echo "Godot not found: install Godot 4.7 or pass GODOT=/path/to/godot" && exit 1)
+	@"$(CARGO)" --version || (echo "Rust not found ($(CARGO)). Install it (make setup, or https://rustup.rs), open a new terminal, or pass CARGO=/path/to/cargo" && exit 1)
+	@"$(GODOT)" --version || (echo "Godot not found ($(GODOT)). Install Godot 4.7, open a new terminal, or pass GODOT=/path/to/godot" && exit 1)
 
 build: ## Build the Godot extension and copy it into game/bin
+	@command -v "$(CARGO)" >/dev/null || { echo "cargo not found ($(CARGO)). Run 'make doctor'."; exit 1; }
 	$(CARGO) build -p godot-bridge $(CARGO_PROFILE_FLAG)
 	@mkdir -p game/bin
 	cp $(LIB_SRC) $(LIB_DST)

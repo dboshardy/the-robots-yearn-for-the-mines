@@ -29,6 +29,11 @@ make doctor    # check the tools
 make run       # build the extension (optimized), import, run
 ```
 
+On Windows, run `make` from Git Bash (`make setup` installs it). If a tool
+was installed after the terminal opened, open a new terminal; the Makefile
+also looks for cargo in `%USERPROFILE%\.cargo\bin` and for Godot in the
+winget folders. `make doctor` says which tool is missing.
+
 If Godot is not on PATH as `godot`, pass it:
 `make run GODOT=/Applications/Godot.app/Contents/MacOS/Godot`.
 
