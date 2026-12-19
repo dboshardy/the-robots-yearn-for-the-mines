@@ -89,13 +89,15 @@ static func build(parts: Array) -> ArrayMesh:
 		var xf: Transform3D = p["xform"]
 		var nb := xf.basis.inverse().transposed()
 		var color: Color = p["color"]
+		var lin := color.srgb_to_linear()
 		var start := verts.size()
 		var count := idx.size() if not idx.is_empty() else v.size()
 		for k in count:
 			var i: int = idx[k] if not idx.is_empty() else k
 			verts.append(xf * v[i])
 			normals.append((nb * n[i]).normalized())
-			colors.append_array([color.r, color.g, color.b, color.a])
+			# Palette colors are sRGB; shaders work in linear space.
+			colors.append_array([lin.r, lin.g, lin.b, lin.a])
 		_smooth_normals(verts, normals, start, custom)
 	var out := [] as Array
 	out.resize(Mesh.ARRAY_MAX)

@@ -38,6 +38,7 @@ Other targets: `make help`. The ones you will use most:
 | --- | --- |
 | `make run ARGS="--wave=5000"` | run with launch arguments |
 | `make edit` | open the Godot editor |
+| `make showcase` | model showcase: Gatling gun firing in every damage state |
 | `make test` / `make lint` / `make fmt` | automated tests, clippy, rustfmt |
 | `make bench` | tick time at 5,000 and 20,000 drones, 1 thread vs all |
 | `make smoke` | headless run with 4,000 drones, prints stats |
