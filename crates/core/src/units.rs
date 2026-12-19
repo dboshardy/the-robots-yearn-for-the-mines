@@ -1,0 +1,170 @@
+//! Unit storage: dense struct-of-arrays plus a generation-checked id table.
+//!
+//! Dense arrays are what the tick stages iterate over. Removing a unit
+//! swap-removes it, so dense indices change; [`UnitId`] stays valid for the
+//! unit's whole life and is rejected after it dies.
+
+use crate::kinds::{Team, UnitKind};
+use crate::math::V2;
+
+/// Stable handle to a unit: slot index and generation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct UnitId {
+    pub slot: u32,
+    pub generation: u32,
+}
+
+impl UnitId {
+    pub fn to_bits(self) -> u64 {
+        ((self.generation as u64) << 32) | self.slot as u64
+    }
+    pub fn from_bits(bits: u64) -> UnitId {
+        UnitId {
+            slot: bits as u32,
+            generation: (bits >> 32) as u32,
+        }
+    }
+}
+
+/// What a unit is currently told to do.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Order {
+    /// Stay where it is.
+    Idle,
+    /// Walk to the point, then hold there.
+    Move(V2),
+    /// Stay within `leash` meters of the anchor.
+    Hold { anchor: V2, leash: f32 },
+}
+
+const NO_DENSE: u32 = u32::MAX;
+
+#[derive(Default)]
+pub struct Units {
+    // Dense, parallel arrays. Index i in each refers to the same unit.
+    pub id: Vec<UnitId>,
+    pub kind: Vec<UnitKind>,
+    pub team: Vec<Team>,
+    pub pos: Vec<V2>,
+    pub prev_pos: Vec<V2>,
+    pub vel: Vec<V2>,
+    pub heading: Vec<f32>,
+    pub prev_heading: Vec<f32>,
+    pub hp: Vec<f32>,
+    pub order: Vec<Order>,
+
+    // Id table.
+    slot_dense: Vec<u32>,
+    slot_generation: Vec<u32>,
+    free_slots: Vec<u32>,
+}
+
+impl Units {
+    pub fn len(&self) -> usize {
+        self.id.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.id.is_empty()
+    }
+
+    pub fn spawn(&mut self, kind: UnitKind, pos: V2, heading: f32) -> UnitId {
+        let slot = match self.free_slots.pop() {
+            Some(s) => s,
+            None => {
+                self.slot_dense.push(NO_DENSE);
+                self.slot_generation.push(0);
+                (self.slot_dense.len() - 1) as u32
+            }
+        };
+        let id = UnitId {
+            slot,
+            generation: self.slot_generation[slot as usize],
+        };
+        let stats = kind.stats();
+        self.slot_dense[slot as usize] = self.id.len() as u32;
+        self.id.push(id);
+        self.kind.push(kind);
+        self.team.push(stats.team);
+        self.pos.push(pos);
+        self.prev_pos.push(pos);
+        self.vel.push(V2::ZERO);
+        self.heading.push(heading);
+        self.prev_heading.push(heading);
+        self.hp.push(stats.max_hp);
+        self.order.push(Order::Idle);
+        id
+    }
+
+    /// Dense index of a live unit.
+    pub fn index_of(&self, id: UnitId) -> Option<usize> {
+        let s = id.slot as usize;
+        if s < self.slot_generation.len()
+            && self.slot_generation[s] == id.generation
+            && self.slot_dense[s] != NO_DENSE
+        {
+            Some(self.slot_dense[s] as usize)
+        } else {
+            None
+        }
+    }
+
+    /// Removes the unit at dense index `i` by swapping the last unit into it.
+    pub fn remove_at(&mut self, i: usize) {
+        let dead = self.id[i];
+        let last = self.id.len() - 1;
+        self.id.swap_remove(i);
+        self.kind.swap_remove(i);
+        self.team.swap_remove(i);
+        self.pos.swap_remove(i);
+        self.prev_pos.swap_remove(i);
+        self.vel.swap_remove(i);
+        self.heading.swap_remove(i);
+        self.prev_heading.swap_remove(i);
+        self.hp.swap_remove(i);
+        self.order.swap_remove(i);
+        if i != last {
+            let moved = self.id[i];
+            self.slot_dense[moved.slot as usize] = i as u32;
+        }
+        let s = dead.slot as usize;
+        self.slot_dense[s] = NO_DENSE;
+        self.slot_generation[s] = self.slot_generation[s].wrapping_add(1);
+        self.free_slots.push(dead.slot);
+    }
+
+    /// Removes every unit for which `keep` returns false. Runs in index order,
+    /// so the resulting layout is deterministic.
+    pub fn retain(&mut self, mut keep: impl FnMut(&Units, usize) -> bool) {
+        let mut i = 0;
+        while i < self.len() {
+            if keep(self, i) {
+                i += 1;
+            } else {
+                self.remove_at(i);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_survive_swap_remove_and_reject_dead_units() {
+        let mut u = Units::default();
+        let a = u.spawn(UnitKind::Drone, V2::new(1.0, 0.0), 0.0);
+        let b = u.spawn(UnitKind::Drone, V2::new(2.0, 0.0), 0.0);
+        let c = u.spawn(UnitKind::Walker, V2::new(3.0, 0.0), 0.0);
+        u.remove_at(u.index_of(a).unwrap());
+        assert_eq!(u.index_of(a), None);
+        assert_eq!(u.pos[u.index_of(c).unwrap()], V2::new(3.0, 0.0));
+        assert_eq!(u.pos[u.index_of(b).unwrap()], V2::new(2.0, 0.0));
+        let d = u.spawn(UnitKind::Crew, V2::ZERO, 0.0);
+        assert_eq!(d.slot, a.slot);
+        assert_ne!(d.generation, a.generation);
+        assert_eq!(u.index_of(a), None);
+        assert_eq!(UnitId::from_bits(d.to_bits()), d);
+    }
+}

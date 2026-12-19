@@ -1,0 +1,127 @@
+# The Robots Yearn for the Mines: development tasks. Run `make help`.
+#
+# Variables:
+#   GODOT    Godot 4.7 executable (default: godot). Example on macOS:
+#            make run GODOT=/Applications/Godot.app/Contents/MacOS/Godot
+#   PROFILE  debug or release (default: debug)
+#   ARGS     extra game arguments for run/shot, e.g. ARGS="--wave=5000"
+
+GODOT   ?= godot
+PROFILE ?= debug
+CARGO   ?= cargo
+ARGS    ?=
+
+ifeq ($(PROFILE),release)
+  CARGO_PROFILE_FLAG := --release
+else
+  CARGO_PROFILE_FLAG :=
+endif
+
+ifeq ($(OS),Windows_NT)
+  LIB := godot_bridge.dll
+else
+  UNAME_S := $(shell uname -s)
+  ifeq ($(UNAME_S),Darwin)
+    LIB := libgodot_bridge.dylib
+  else
+    LIB := libgodot_bridge.so
+  endif
+endif
+
+LIB_SRC := target/$(PROFILE)/$(LIB)
+LIB_DST := game/bin/$(LIB)
+
+# Screenshots on a machine without a display (Linux CI, containers) need a
+# virtual X server and the OpenGL renderer.
+ifneq ($(DISPLAY),)
+  SHOT_PREFIX :=
+  SHOT_RENDER :=
+else ifeq ($(UNAME_S),Linux)
+  SHOT_PREFIX := xvfb-run -a -s "-screen 0 1600x900x24"
+  SHOT_RENDER := --rendering-driver opengl3 --rendering-method gl_compatibility
+endif
+
+.DEFAULT_GOAL := help
+.PHONY: help setup doctor build release test lint fmt fmt-check bench import run edit shot smoke ci clean
+
+help: ## List targets
+	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-10s %s\n", $$1, $$2}'
+
+setup: ## Install Rust, Godot and build tools (Windows: winget, macOS: Homebrew)
+ifeq ($(OS),Windows_NT)
+	powershell -ExecutionPolicy Bypass -File tools/setup-windows.ps1
+else ifeq ($(UNAME_S),Darwin)
+	@command -v brew >/dev/null || { echo "Homebrew not found: install from https://brew.sh"; exit 1; }
+	command -v rustup >/dev/null || brew install rustup
+	rustup default stable
+	rustup component add rustfmt clippy
+	brew install --cask godot
+else
+	@command -v rustup >/dev/null || { echo "Install Rust: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"; exit 1; }
+	rustup default stable
+	rustup component add rustfmt clippy
+	@command -v $(GODOT) >/dev/null || echo "Install Godot 4.7 from https://godotengine.org/download/linux/ and put it on PATH as 'godot', or pass GODOT=/path/to/godot"
+endif
+
+doctor: ## Check that the required tools are installed
+	@$(CARGO) --version || (echo "Rust not found: install from https://rustup.rs" && exit 1)
+	@$(GODOT) --version || (echo "Godot not found: install Godot 4.7 or pass GODOT=/path/to/godot" && exit 1)
+
+build: ## Build the Godot extension and copy it into game/bin
+	$(CARGO) build -p godot-bridge $(CARGO_PROFILE_FLAG)
+	@mkdir -p game/bin
+	cp $(LIB_SRC) $(LIB_DST)
+
+release: ## Build the extension with optimizations
+	$(MAKE) build PROFILE=release
+
+test: ## Run the automated tests
+	$(CARGO) test --workspace
+
+lint: ## Run clippy
+	$(CARGO) clippy --workspace --all-targets -- -D warnings
+
+fmt: ## Format Rust code
+	$(CARGO) fmt --all
+
+fmt-check: ## Fail if Rust code is not formatted
+	$(CARGO) fmt --all -- --check
+
+bench: ## Time the game tick at 5k and 20k drones, 1 thread vs all threads
+	$(CARGO) bench -p game-core
+
+# The first headless import crashes on exit with godot-rust after the import
+# has finished. A second import exits cleanly. The leading '-' lets make
+# continue past the first crash.
+define godot_import
+	-$(GODOT) --headless --path game --import
+	@test -f game/.godot/extension_list.cfg || { echo "Godot import failed: game/.godot/extension_list.cfg missing"; exit 1; }
+	$(GODOT) --headless --path game --import
+endef
+
+import: build ## Import Godot assets headless (first run, or after adding assets)
+	$(godot_import)
+
+# Godot registers GDExtensions during import. Without it the game cannot see
+# the Battle class, so import on first run.
+game/.godot/extension_list.cfg:
+	$(godot_import)
+
+run: release game/.godot/extension_list.cfg ## Build (optimized), then run the game
+	$(GODOT) --path game -- $(ARGS)
+
+edit: build game/.godot/extension_list.cfg ## Build, then open the project in the Godot editor
+	$(GODOT) --editor --path game
+
+shot: build game/.godot/extension_list.cfg ## Screenshot after 4,000 drones walk for 6 s (shots/shot.png)
+	@mkdir -p shots
+	$(SHOT_PREFIX) $(GODOT) --path game $(SHOT_RENDER) -- --wave=4000 --ticks=120 --shot=$(CURDIR)/shots/shot.png $(ARGS)
+
+smoke: build game/.godot/extension_list.cfg ## Run the game headless for 60 ticks with 4,000 drones and print stats
+	$(GODOT) --headless --path game -- --smoke --wave=4000 --ticks=60
+
+ci: fmt-check lint test build ## What CI runs
+
+clean: ## Remove build output
+	$(CARGO) clean
+	rm -rf game/bin game/.godot shots

@@ -1,0 +1,12 @@
+[package]
+name = "godot-bridge"
+edition.workspace = true
+version.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+game-core = { path = "../core" }
+godot = "0.5"

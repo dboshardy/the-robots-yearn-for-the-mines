@@ -1,0 +1,24 @@
+//! Game core for The Robots Yearn for the Mines.
+//!
+//! All game state lives here as struct-of-arrays and advances on a fixed
+//! 20 Hz tick. Per-unit work in a tick runs data-parallel on a rayon pool;
+//! each stage reads the previous stage's output and writes its own arrays,
+//! so no stage takes a lock, and results do not depend on the thread count.
+//!
+//! The crate has no Godot types. The front end talks to it through
+//! [`runner::Runner`]: commands go in, [`snapshot::Snapshot`]s come out.
+
+pub mod command;
+pub mod grid;
+pub mod kinds;
+pub mod math;
+pub mod runner;
+pub mod snapshot;
+pub mod tick;
+pub mod units;
+pub mod world;
+
+/// Ticks per second of game time.
+pub const TICK_HZ: u32 = 20;
+/// Seconds of game time per tick.
+pub const TICK_DT: f32 = 1.0 / TICK_HZ as f32;

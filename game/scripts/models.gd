@@ -1,0 +1,239 @@
+class_name Models
+extends RefCounted
+## Placeholder models for the stylized render test. Forward is -Z, up is +Y,
+## the origin sits on the ground at the center of the footprint.
+##
+## Silhouette rules from the design doc: walls long and low; defenses a squat
+## base with the weapon on top, weapon shape showing the weapon; production
+## blocky with one unique roof feature; units on legs, treads or wheels; crew
+## person-sized and bright. Hive shapes are rounded and asymmetric.
+
+const P := preload("res://scripts/palette.gd")
+const K := preload("res://scripts/model_kit.gd")
+
+static var _cache := {}
+
+
+static func get_mesh(name: String) -> ArrayMesh:
+	if not _cache.has(name):
+		_cache[name] = K.build(parts_of(name))
+	return _cache[name]
+
+
+static func parts_of(name: String) -> Array:
+	match name:
+		"drone": return drone()
+		"walker": return walker()
+		"crew": return crew()
+		"core": return core()
+		"drill_large": return drill_large()
+		"munitions_plant": return munitions_plant()
+		"factory_small": return factory_small()
+		"conveyor": return conveyor()
+		"wall": return wall()
+		"autocannon": return autocannon()
+		"machine_gun": return machine_gun()
+		"mortar": return mortar()
+		"ore_deposit": return ore_deposit()
+		"crystal_deposit": return crystal_deposit()
+		"rock": return rock()
+	push_error("Models: unknown model %s" % name)
+	return []
+
+
+# --- Units ---------------------------------------------------------------
+
+static func drone() -> Array:
+	var parts := [
+		K.ball(0.5, Vector3(0, 0.38, 0.28), P.HIVE_CHITIN, Vector3(0.9, 0.6, 1.1), 7, 4),
+		K.ball(0.3, Vector3(0, 0.42, -0.15), P.HIVE_DARK, Vector3.ONE, 6, 4),
+		K.ball(0.2, Vector3(0, 0.36, -0.42), P.HIVE_CHITIN, Vector3(1.1, 0.9, 1.0), 6, 3),
+		K.box(Vector3(0.06, 0.06, 0.25), Vector3(0.1, 0.3, -0.62), P.HIVE_GLOW, Vector3(0, -20, 0)),
+		K.box(Vector3(0.06, 0.06, 0.25), Vector3(-0.1, 0.3, -0.62), P.HIVE_GLOW, Vector3(0, 20, 0)),
+		K.box(Vector3(0.12, 0.05, 0.5), Vector3(0, 0.66, 0.3), P.HIVE_GLOW),
+	]
+	for side in [-1.0, 1.0]:
+		for k in 3:
+			var z := -0.25 + k * 0.28
+			parts.append(K.box(Vector3(0.55, 0.06, 0.06), Vector3(side * 0.38, 0.22, z), P.HIVE_DARK,
+				Vector3(0, (k - 1) * 25.0 * side, side * -35.0)))
+	return parts
+
+
+static func walker() -> Array:
+	var parts := []
+	for side in [-1.0, 1.0]:
+		parts.append(K.box(Vector3(0.45, 1.5, 0.55), Vector3(side * 0.75, 0.85, 0.1), P.GUNMETAL_DARK))
+		parts.append(K.box(Vector3(0.7, 0.25, 1.0), Vector3(side * 0.75, 0.12, -0.05), P.GUNMETAL))
+		parts.append(K.box(Vector3(0.55, 0.5, 0.65), Vector3(side * 0.8, 1.6, 0.1), P.HAZARD))
+	parts.append_array([
+		K.box(Vector3(2.0, 1.1, 2.2), Vector3(0, 2.25, 0.1), P.OLIVE),
+		K.box(Vector3(1.4, 0.5, 0.4), Vector3(0, 2.4, -1.05), P.GLASS),
+		K.box(Vector3(0.45, 0.12, 2.0), Vector3(0, 2.86, 0.1), P.ACCENT),
+		K.box(Vector3(0.6, 0.6, 0.9), Vector3(1.25, 2.3, 0.2), P.GUNMETAL),
+		K.cyl(0.14, 0.14, 1.8, Vector3(1.25, 2.3, -1.0), P.GUNMETAL_DARK, 6, Vector3(90, 0, 0)),
+		K.cyl(0.2, 0.2, 0.3, Vector3(1.25, 2.3, -1.85), P.GUNMETAL_DARK, 6, Vector3(90, 0, 0)),
+		K.box(Vector3(0.5, 0.5, 0.6), Vector3(-1.2, 2.3, 0.5), P.AMMO),
+	])
+	return parts
+
+
+static func crew() -> Array:
+	return [
+		K.box(Vector3(0.18, 0.8, 0.2), Vector3(0.12, 0.4, 0), P.GUNMETAL_DARK),
+		K.box(Vector3(0.18, 0.8, 0.2), Vector3(-0.12, 0.4, 0), P.GUNMETAL_DARK),
+		K.box(Vector3(0.5, 0.6, 0.3), Vector3(0, 1.1, 0), P.SUIT),
+		K.box(Vector3(0.4, 0.5, 0.22), Vector3(0, 1.15, 0.24), P.GUNMETAL),
+		K.ball(0.17, Vector3(0, 1.58, 0), P.HELMET, Vector3.ONE, 8, 5),
+		K.box(Vector3(0.24, 0.1, 0.06), Vector3(0, 1.6, -0.16), P.GLASS),
+		K.box(Vector3(0.08, 0.08, 0.06), Vector3(0, 1.74, -0.12), P.LAMP),
+	]
+
+
+# --- Production and base -------------------------------------------------
+
+static func core() -> Array:
+	return [
+		K.cyl(6.5, 7.0, 1.4, Vector3(0, 0.7, 0), P.GUNMETAL, 6),
+		K.cyl(4.8, 5.2, 3.2, Vector3(0, 3.0, 0), P.OLIVE, 6),
+		K.cyl(4.95, 4.95, 0.35, Vector3(0, 3.9, 0), P.ACCENT, 6),
+		K.cyl(5.25, 5.25, 0.3, Vector3(0, 1.6, 0), P.HAZARD, 6),
+		K.ball(3.4, Vector3(0, 4.6, 0), P.GUNMETAL, Vector3(1, 0.55, 1), 6, 4),
+		K.cyl(0.15, 0.25, 6.0, Vector3(1.6, 8.0, 0.5), P.GUNMETAL_DARK, 5),
+		K.box(Vector3(1.8, 0.3, 0.3), Vector3(1.6, 10.6, 0.5), P.GUNMETAL_DARK),
+		K.box(Vector3(2.4, 2.2, 1.2), Vector3(0, 2.7, -5.0), P.GUNMETAL_DARK),
+		K.box(Vector3(1.8, 0.5, 1.4), Vector3(-3.5, 5.0, 1.5), P.GUNMETAL),
+	]
+
+
+static func drill_large() -> Array:
+	var parts := [
+		K.box(Vector3(6, 1.0, 6), Vector3(0, 0.5, 0), P.GUNMETAL),
+		K.box(Vector3(2.4, 1.8, 2.4), Vector3(2.8, 1.9, 2.8), P.ORE),
+		K.box(Vector3(2.6, 0.3, 2.6), Vector3(2.8, 0.95, 2.8), P.HAZARD),
+		K.cyl(0.5, 0.2, 3.0, Vector3(0, 1.5, 0), P.GUNMETAL_DARK, 6),
+		K.box(Vector3(1.6, 1.0, 1.6), Vector3(0, 9.0, 0), P.OLIVE),
+		K.box(Vector3(0.3, 0.3, 1.7), Vector3(0, 9.6, 0), P.ACCENT),
+	]
+	# Derrick: four legs leaning in to the head.
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			parts.append(K.box(Vector3(0.3, 8.6, 0.3), Vector3(sx * 1.35, 5.0, sz * 1.35),
+				P.OLIVE_DARK, Vector3(sz * -10.0, 0, sx * 10.0)))
+	for y in [3.0, 5.5]:
+		parts.append(K.box(Vector3(3.2 - y * 0.25, 0.2, 0.2), Vector3(0, y, -1.5 + y * 0.12), P.HAZARD))
+	return parts
+
+
+static func munitions_plant() -> Array:
+	return [
+		K.box(Vector3(8, 4, 5.5), Vector3(0, 2, 0), P.GUNMETAL),
+		K.box(Vector3(8.2, 0.4, 5.7), Vector3(0, 4.1, 0), P.OLIVE_DARK),
+		K.cyl(0.7, 0.8, 6.0, Vector3(-2.5, 7.0, 1.0), P.GUNMETAL_DARK, 8),
+		K.cyl(0.7, 0.8, 6.0, Vector3(-0.6, 7.0, 1.0), P.GUNMETAL_DARK, 8),
+		K.cyl(0.82, 0.82, 0.5, Vector3(-2.5, 9.6, 1.0), P.HAZARD, 8),
+		K.cyl(0.82, 0.82, 0.5, Vector3(-0.6, 9.6, 1.0), P.HAZARD, 8),
+		K.box(Vector3(2.4, 1.2, 0.4), Vector3(2.2, 4.6, -1.5), P.ACCENT),
+		K.box(Vector3(1.4, 1.0, 1.4), Vector3(4.6, 0.5, -1.8), P.AMMO),
+		K.box(Vector3(1.4, 1.0, 1.4), Vector3(4.6, 1.5, -1.8), P.AMMO),
+		K.box(Vector3(1.4, 1.0, 1.4), Vector3(4.6, 0.5, -0.2), P.AMMO),
+	]
+
+
+static func factory_small() -> Array:
+	var parts := [
+		K.box(Vector3(7, 3.6, 7), Vector3(0, 1.8, 0), P.OLIVE),
+		K.box(Vector3(3.2, 2.8, 0.3), Vector3(0, 1.4, -3.55), P.GUNMETAL_DARK),
+		K.box(Vector3(3.4, 0.3, 0.35), Vector3(0, 2.95, -3.6), P.HAZARD),
+		K.box(Vector3(7.2, 0.3, 7.2), Vector3(0, 3.75, 0), P.GUNMETAL),
+		K.box(Vector3(7.6, 0.5, 0.5), Vector3(0, 6.6, 0), P.ACCENT),
+		K.box(Vector3(0.6, 0.9, 0.9), Vector3(1.2, 6.0, 0), P.HAZARD),
+	]
+	# Gantry crane: the factory's roof feature.
+	for sx in [-1.0, 1.0]:
+		parts.append(K.box(Vector3(0.4, 3.0, 0.4), Vector3(sx * 3.4, 5.2, 0), P.GUNMETAL_DARK))
+	return parts
+
+
+static func conveyor() -> Array:
+	var parts := [
+		K.box(Vector3(1.2, 0.35, 4.0), Vector3(0, 0.25, 0), P.GUNMETAL_DARK),
+		K.box(Vector3(0.12, 0.2, 4.0), Vector3(0.62, 0.5, 0), P.HAZARD),
+		K.box(Vector3(0.12, 0.2, 4.0), Vector3(-0.62, 0.5, 0), P.HAZARD),
+	]
+	for k in 3:
+		parts.append(K.box(Vector3(0.5, 0.35, 0.5), Vector3(0, 0.6, -1.3 + k * 1.3), P.AMMO))
+	return parts
+
+
+# --- Walls and defenses --------------------------------------------------
+
+## One 8 m wall segment along X, with crenellations and a socket on top.
+static func wall() -> Array:
+	var parts := [
+		K.box(Vector3(8, 3.6, 1.8), Vector3(0, 1.8, 0), P.CONCRETE),
+		K.box(Vector3(8.1, 0.35, 1.9), Vector3(0, 0.9, 0), P.HAZARD),
+		K.cyl(0.6, 0.6, 0.1, Vector3(0, 3.65, 0), P.GUNMETAL_DARK, 8),
+	]
+	for k in 4:
+		parts.append(K.box(Vector3(1.2, 0.9, 0.5), Vector3(-3.3 + k * 2.2, 4.05, -0.65), P.CONCRETE))
+	return parts
+
+
+static func autocannon() -> Array:
+	return [
+		K.cyl(1.3, 1.5, 1.0, Vector3(0, 0.5, 0), P.GUNMETAL, 8),
+		K.box(Vector3(1.6, 1.0, 1.8), Vector3(0, 1.5, 0.1), P.OLIVE),
+		K.box(Vector3(1.65, 0.2, 0.5), Vector3(0, 2.05, 0.6), P.ACCENT),
+		K.cyl(0.22, 0.22, 2.4, Vector3(0, 1.5, -1.8), P.GUNMETAL_DARK, 6, Vector3(90, 0, 0)),
+		K.cyl(0.3, 0.3, 0.4, Vector3(0, 1.5, -3.0), P.GUNMETAL_DARK, 6, Vector3(90, 0, 0)),
+		K.box(Vector3(0.5, 0.6, 0.7), Vector3(0.95, 1.5, 0.3), P.AMMO),
+	]
+
+
+static func machine_gun() -> Array:
+	var parts := [
+		K.cyl(0.9, 1.1, 0.8, Vector3(0, 0.4, 0), P.GUNMETAL, 8),
+		K.box(Vector3(1.0, 0.7, 1.1), Vector3(0, 1.15, 0.1), P.OLIVE),
+		K.cyl(0.16, 0.16, 1.6, Vector3(0, 1.2, -1.2), P.GUNMETAL, 8, Vector3(90, 0, 0)),
+		K.cyl(0.06, 0.06, 0.5, Vector3(0, 1.2, -2.2), P.GUNMETAL_DARK, 6, Vector3(90, 0, 0)),
+		K.box(Vector3(0.35, 0.4, 0.45), Vector3(0.6, 1.1, 0.2), P.AMMO),
+	]
+	# Cooling fins on the water jacket.
+	for k in 3:
+		parts.append(K.cyl(0.24, 0.24, 0.08, Vector3(0, 1.2, -0.7 - k * 0.4), P.GUNMETAL_DARK, 8,
+			Vector3(90, 0, 0)))
+	return parts
+
+
+static func mortar() -> Array:
+	return [
+		K.cyl(1.2, 1.4, 0.7, Vector3(0, 0.35, 0), P.GUNMETAL, 8),
+		K.box(Vector3(0.3, 0.9, 0.3), Vector3(0.5, 1.0, 0.2), P.OLIVE),
+		K.box(Vector3(0.3, 0.9, 0.3), Vector3(-0.5, 1.0, 0.2), P.OLIVE),
+		K.cyl(0.42, 0.5, 1.8, Vector3(0, 1.6, -0.3), P.GUNMETAL_DARK, 8, Vector3(-40, 0, 0)),
+		K.cyl(0.46, 0.46, 0.2, Vector3(0, 2.3, -0.9), P.HAZARD, 8, Vector3(-40, 0, 0)),
+	]
+
+
+# --- Terrain dressing ----------------------------------------------------
+
+static func ore_deposit() -> Array:
+	return [
+		K.ball(1.6, Vector3(0, 0.4, 0), P.ORE, Vector3(1.2, 0.6, 1.0), 6, 3),
+		K.ball(1.1, Vector3(2.2, 0.3, 1.0), P.ORE, Vector3(1.0, 0.7, 1.2), 5, 3),
+		K.ball(0.9, Vector3(-1.8, 0.2, 1.6), P.ORE, Vector3(1.0, 0.8, 1.0), 5, 3),
+	]
+
+
+static func crystal_deposit() -> Array:
+	var parts := []
+	for k in 5:
+		var a := k * 1.3
+		parts.append(K.cyl(0.0, 0.45, 2.4 + (k % 3) * 0.8, Vector3(cos(a) * 1.2, 1.1, sin(a) * 1.2),
+			P.CRYSTAL, 5, Vector3(cos(a) * 18.0, 0, sin(a) * 18.0)))
+	return parts
+
+
+static func rock() -> Array:
+	return [K.ball(2.0, Vector3(0, 0.6, 0), P.ROCK, Vector3(1.3, 0.7, 1.0), 6, 3)]

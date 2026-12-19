@@ -1,0 +1,19 @@
+[package]
+name = "game-core"
+edition.workspace = true
+version.workspace = true
+publish = false
+description = "Game state and the multi-threaded fixed-tick loop. No Godot types."
+
+[lib]
+name = "game_core"
+
+[dependencies]
+rayon.workspace = true
+
+[dev-dependencies]
+criterion = { version = "0.5", default-features = false }
+
+[[bench]]
+name = "tick"
+harness = false
