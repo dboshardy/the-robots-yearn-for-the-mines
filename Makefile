@@ -42,7 +42,7 @@ else ifeq ($(UNAME_S),Linux)
 endif
 
 .DEFAULT_GOAL := help
-.PHONY: help setup doctor build release test lint fmt fmt-check bench import run edit shot smoke ci clean
+.PHONY: help setup doctor build release test lint fmt fmt-check bench import run edit showcase shot smoke ci clean
 
 help: ## List targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-10s %s\n", $$1, $$2}'
@@ -109,6 +109,9 @@ game/.godot/extension_list.cfg:
 
 run: release game/.godot/extension_list.cfg ## Build (optimized), then run the game
 	$(GODOT) --path game -- $(ARGS)
+
+showcase: build game/.godot/extension_list.cfg ## Model showcase: Gatling gun firing in every damage state
+	$(GODOT) --path game res://showcase.tscn -- $(ARGS)
 
 edit: build game/.godot/extension_list.cfg ## Build, then open the project in the Godot editor
 	$(GODOT) --editor --path game
