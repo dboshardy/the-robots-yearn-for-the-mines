@@ -74,6 +74,14 @@ Other targets: `make help`. The ones you will use most:
 | Shift + right click | add a waypoint after the current move |
 | H | hold ground where the units stand |
 | Esc | clear the selection |
+| 1 / 2 / 3 / 4 | build mode: wall, machine gun, autocannon, mortar |
+| X | demolish mode |
+| Left drag (wall mode) | draw a wall; snaps to 15 degrees and to wall ends and guns |
+| G / Ctrl (wall mode) | snapping on or off / free angle while held |
+| Left click (gun modes) | place the gun; on a wall it stands on top |
+| R (gun modes) | turn the next gun 45 degrees |
+| Esc / right click | leave build mode |
+| R (after defeat) | restart |
 | `` ` `` | debug console |
 | F3 | performance overlay |
 | F9 | wave of 2,000 drones |
@@ -95,6 +103,7 @@ threads <n>                           restart with n worker threads (0 = cores -
 Pass after `--` (or through `ARGS=` in make):
 `--seed=N` (default: random each launch; shown in the F3 overlay),
 `--threads=N`, `--wave=N`, `--nospawn` (scheduled spawning off),
+`--nobase` (no starting base),
 `--cam=x,z,distance,yaw_deg`,
 `--shot=PATH --ticks=N` (screenshot and quit), `--smoke --ticks=N` (print
 stats and quit).

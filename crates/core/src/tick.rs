@@ -286,66 +286,28 @@ pub fn step(world: &mut World) -> StageTimes {
                     }
                 };
 
-                // Claws: a Colony unit in reach, else a structure in the way.
-                let mut engaged = Strike::None;
-                let mut face = None;
-                if hive {
-                    let mut best = f32::MAX;
-                    grid.for_each_near(p, MAX_SEP_RANGE, |j| {
-                        let j = j as usize;
-                        if u.team[j] != Team::Colony {
-                            return;
-                        }
-                        let reach = stats.radius + u.kind[j].stats().radius + claws.range;
-                        let d = u.pos[j].dist(p);
-                        if d <= reach && d < best {
-                            best = d;
-                            engaged = Strike::Unit(j);
-                        }
-                    });
-                    if let Strike::Unit(j) = engaged {
-                        face = Some(u.pos[j] - p);
-                    } else if let Some((d, _)) = goal {
-                        let probe = p + d * (stats.radius + claws.range);
-                        if let Some(c) = terrain.cell_of(probe) {
-                            let occ = w.occupant[c];
-                            if occ != 0 {
-                                engaged = Strike::Structure(occ - 1);
-                                face = Some(d);
-                            }
-                        }
-                    }
-                }
-                let mut cooldown = u.cooldown[i];
-                let mut hit = Strike::None;
-                if hive {
-                    cooldown = (cooldown - TICK_DT).max(0.0);
-                    if engaged != Strike::None && cooldown == 0.0 {
-                        hit = engaged;
-                        cooldown = 1.0 / claws.rate;
-                    }
-                }
-
-                // Slow down over the last two meters; stand still to strike.
-                let mut desired = match goal {
-                    Some((d, left)) if engaged == Strike::None => {
-                        d * stats.speed * (left / 2.0).min(1.0)
-                    }
-                    _ => V2::ZERO,
-                };
-
-                // Separation.
+                // Separation, and for drones the nearest Colony unit in
+                // claw reach, in one pass over the neighbors.
                 let mut push = V2::ZERO;
                 let ri = stats.radius;
+                let mut engaged = Strike::None;
+                let mut best = f32::MAX;
                 grid.for_each_near(p, MAX_SEP_RANGE, |j| {
                     let j = j as usize;
                     if j == i {
                         return;
                     }
                     let rj = u.kind[j].stats().radius;
-                    let min = ri + rj + SEPARATION_PAD;
                     let d = p - u.pos[j];
                     let d2 = d.len2();
+                    if hive && u.team[j] == Team::Colony {
+                        let reach = ri + rj + claws.range;
+                        if d2 <= reach * reach && d2 < best {
+                            best = d2;
+                            engaged = Strike::Unit(j);
+                        }
+                    }
+                    let min = ri + rj + SEPARATION_PAD;
                     if d2 >= min * min {
                         return;
                     }
@@ -367,6 +329,40 @@ pub fn step(world: &mut World) -> StageTimes {
                     let share = rj * rj / (ri * ri + rj * rj);
                     push += dir * ((min - dist) * share);
                 });
+
+                // Claws: the Colony unit found above, else a structure in
+                // the way.
+                let mut face = None;
+                if let Strike::Unit(j) = engaged {
+                    face = Some(u.pos[j] - p);
+                } else if let (true, Some((d, _))) = (hive, goal) {
+                    let probe = p + d * (stats.radius + claws.range);
+                    if let Some(c) = terrain.cell_of(probe) {
+                        let occ = w.occupant[c];
+                        if occ != 0 {
+                            engaged = Strike::Structure(occ - 1);
+                            face = Some(d);
+                        }
+                    }
+                }
+                let mut cooldown = u.cooldown[i];
+                let mut hit = Strike::None;
+                if hive {
+                    cooldown = (cooldown - TICK_DT).max(0.0);
+                    if engaged != Strike::None && cooldown == 0.0 {
+                        hit = engaged;
+                        cooldown = 1.0 / claws.rate;
+                    }
+                }
+
+                // Slow down over the last two meters; stand still to strike.
+                let mut desired = match goal {
+                    Some((d, left)) if engaged == Strike::None => {
+                        d * stats.speed * (left / 2.0).min(1.0)
+                    }
+                    _ => V2::ZERO,
+                };
+
                 desired += push * (1.0 / TICK_DT) * 0.5;
 
                 let max = stats.speed * 1.25;
