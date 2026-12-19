@@ -8,6 +8,8 @@ extends Node3D
 ##   F (hold)     fire every turret
 ##   Tab          select the next turret
 ##   1 .. 5       set the selected turret to intact, light, moderate, heavy, destroyed
+##                (a step up plays that step's explosion)
+##   D            demo: one turret firing, stepping from intact to destroyed
 ##   camera       as in the game (wheel, middle drag, Ctrl + middle drag, [ ])
 ##
 ## Launch arguments (after `--`):
@@ -16,6 +18,7 @@ extends Node3D
 ##   --fire                                 all turrets fire from the start
 ##   --nolabels                             hide the labels and key hints
 ##   --only=N                               show only turret N (0..4)
+##   --demo                                 start in demo mode
 ##   --shot=PATH --time=S                   screenshot after S seconds, then quit
 ##   --frames=DIR --start=S --duration=S    save every frame from S for D seconds
 ##                                          (run Godot with --fixed-fps 30), then quit
@@ -25,6 +28,9 @@ const LABELS := ["Intact", "Light damage", "Moderate damage", "Heavy damage", "D
 const SPACING := 9.0
 const FIRE_ON := 3.0
 const FIRE_OFF := 2.2
+const DEMO_TURRET := 2
+const DEMO_STEP := 3.0  # seconds per damage step
+const DEMO_HOLD := 4.5  # seconds destroyed before it resets
 
 var turrets: Array[GatlingTurret] = []
 var labels: Array[Label3D] = []
@@ -35,6 +41,8 @@ var _args := {}
 var _time := 0.0
 var _frame := 0
 var _hint: Label
+var demo := false
+var _demo_clock := 0.0
 
 
 func _ready() -> void:
@@ -68,11 +76,15 @@ func _ready() -> void:
 	_build_camera()
 	_build_ui()
 	_select(0)
+	if _args.has("demo"):
+		_set_demo(true)
 
 
 func _process(delta: float) -> void:
 	_time += delta
-	var hold := Input.is_key_pressed(KEY_F) or _args.has("fire")
+	if demo:
+		_demo_step(delta)
+	var hold := Input.is_key_pressed(KEY_F) or _args.has("fire") or demo
 	for k in turrets.size():
 		var t := turrets[k]
 		var cyc := fmod(_time + k * 0.6, FIRE_ON + FIRE_OFF)
@@ -92,8 +104,44 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_TAB:
 			_select((selected + 1) % turrets.size())
 		KEY_1, KEY_2, KEY_3, KEY_4, KEY_5:
-			turrets[selected].set_damage(key - KEY_1)
+			turrets[selected].set_damage(key - KEY_1, true)
 			labels[selected].text = LABELS[key - KEY_1]
+		KEY_D:
+			_set_demo(not demo)
+
+
+func _set_demo(on: bool) -> void:
+	demo = on
+	_demo_clock = 0.0
+	for k in turrets.size():
+		var show := not on or k == DEMO_TURRET
+		turrets[k].visible = show
+		turrets[k].process_mode = Node.PROCESS_MODE_INHERIT if show else Node.PROCESS_MODE_DISABLED
+		labels[k].visible = show and not _args.has("nolabels")
+	var t := turrets[DEMO_TURRET]
+	t.set_damage(GatlingTurret.Damage.INTACT if on else DEMO_TURRET)
+	labels[DEMO_TURRET].text = LABELS[t.damage]
+	if on and not _args.has("cam"):
+		rig.position = t.position + Vector3(1.3, 0, -1.5)
+		rig.distance = 17.0
+		rig.target_distance = 17.0
+		rig.yaw = deg_to_rad(-40.0)
+
+
+## Demo: fire continuously and step the damage up every DEMO_STEP seconds,
+## then rest destroyed and start again from intact.
+func _demo_step(delta: float) -> void:
+	var t := turrets[DEMO_TURRET]
+	_demo_clock += delta
+	var wait := DEMO_HOLD if t.damage == GatlingTurret.Damage.DESTROYED else DEMO_STEP
+	if _demo_clock < wait:
+		return
+	_demo_clock = 0.0
+	if t.damage == GatlingTurret.Damage.DESTROYED:
+		t.set_damage(GatlingTurret.Damage.INTACT)
+	else:
+		t.set_damage(t.damage + 1, true)
+	labels[DEMO_TURRET].text = LABELS[t.damage]
 
 
 func _select(k: int) -> void:
@@ -207,7 +255,7 @@ func _build_ui() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	_hint = Label.new()
-	_hint.text = "Space: fire cycle on/off   F: fire all   Tab: select   1-5: damage state"
+	_hint.text = "Space: fire cycle on/off   F: fire all   Tab: select   1-5: damage state   D: demo"
 	_hint.position = Vector2(16, 12)
 	_hint.add_theme_font_size_override("font_size", 18)
 	_hint.add_theme_color_override("font_outline_color", Color.BLACK)

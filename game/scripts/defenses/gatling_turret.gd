@@ -344,11 +344,16 @@ func _build_wreck() -> void:
 
 # --- Damage ------------------------------------------------------------------
 
-func set_damage(level: int) -> void:
+## Sets the damage state. With `animate`, a step up plays the explosion for
+## that step (see `_explode_into`); a step down (repair) just swaps parts.
+func set_damage(level: int, animate := false) -> void:
+	var from := damage
 	damage = level as Damage
 	if _yaw == null:
 		return
 	var lv := damage
+	var old_yaw_pos := _yaw.position
+	var old_yaw_rot := _yaw.rotation
 	_show("pocks", lv >= Damage.LIGHT and lv < Damage.DESTROYED)
 	_show("pocks_heavy", lv >= Damage.MODERATE and lv < Damage.DESTROYED)
 	_show("pocks_r", lv == Damage.LIGHT)
@@ -387,6 +392,53 @@ func set_damage(level: int) -> void:
 	else:
 		_yaw.position = Vector3(0, 1.0, 0)
 		_yaw.rotation_degrees = Vector3(0, aim_yaw_deg(), 0)
+	if animate and lv > from:
+		_explode_into(lv)
+		if lv == Damage.DESTROYED:
+			_throw_turret(old_yaw_pos, old_yaw_rot)
+
+
+## Explosion for reaching `level`, placed where that level's damage shows.
+func _explode_into(level: int) -> void:
+	var olive := [P.OLIVE, P.OLIVE_DARK]
+	var metal := [P.GUNMETAL, P.GUNMETAL_DARK]
+	match level:
+		Damage.LIGHT:
+			_blast(Vector3(0, 1.5, -0.8), 0.6, metal)
+		Damage.MODERATE:
+			_blast(Vector3(1.1, 0.9, 0.4), 1.1, olive + [P.HAZARD])
+		Damage.HEAVY:
+			_blast(Vector3(0.2, 1.6, 0.6), 1.6, olive + metal)
+		Damage.DESTROYED:
+			_blast(Vector3(0, 1.0, 0.2), 3.0, olive + metal + [P.HAZARD])
+			# The ammunition drum cooks off a moment later.
+			get_tree().create_timer(0.35).timeout.connect(
+				func(): Explosion.spawn(_wreck, to_global(Vector3(2.4, 0.8, 1.8)), 1.4,
+					[P.AMMO, P.GUNMETAL], global_position.y))
+
+
+## Blast at a point given in turret (yaw) space, so it follows the turret's
+## current facing.
+func _blast(local: Vector3, p: float, colors: Array) -> void:
+	Explosion.spawn(self, _yaw.to_global(local), p, colors, global_position.y)
+
+
+## Destroyed: the turret is thrown up off its ring and lands in the wreck pose.
+func _throw_turret(from_pos: Vector3, from_rot: Vector3) -> void:
+	var to_pos := _yaw.position
+	var to_rot := _yaw.rotation
+	_yaw.position = from_pos
+	_yaw.rotation = from_rot
+	var t := create_tween()
+	t.tween_property(_yaw, "position", to_pos + Vector3(0.4, 1.8, 0.2), 0.32) \
+		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	t.tween_property(_yaw, "position", to_pos, 0.38) \
+		.set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	t.tween_property(_yaw, "position", to_pos + Vector3(0, 0.15, 0), 0.1)
+	t.tween_property(_yaw, "position", to_pos, 0.12)
+	var r := create_tween()
+	r.tween_property(_yaw, "rotation", to_rot + Vector3(0.35, 0.6, -0.3), 0.32)
+	r.tween_property(_yaw, "rotation", to_rot, 0.5)
 
 
 func aim_yaw_deg() -> float:
