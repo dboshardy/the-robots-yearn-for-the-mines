@@ -1,0 +1,166 @@
+//! Weapons: stats, and the projectiles they fire.
+//!
+//! Defenses and Colony units carry a weapon. A shot is a projectile in the
+//! core with a flight time; damage lands when it arrives. Hit shapes:
+//! the machine gun sweeps (its next target is the nearest one beside its aim), the autocannon
+//! hits one target hard, the mortar splashes an area after an arcing flight.
+
+use crate::math::V2;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum WeaponKind {
+    MachineGun = 0,
+    Autocannon = 1,
+    Mortar = 2,
+    /// Walker main gun: a lighter autocannon.
+    WalkerGun = 3,
+    /// Crew rifle.
+    Rifle = 4,
+    /// Hive drone claws (melee; no projectile).
+    Claws = 5,
+}
+
+#[derive(Clone, Debug)]
+pub struct WeaponStats {
+    /// Meters.
+    pub range: f32,
+    /// Targets closer than this cannot be hit (mortar).
+    pub min_range: f32,
+    /// Rounds per second.
+    pub rate: f32,
+    /// Damage per round to the struck target.
+    pub damage: f32,
+    /// Splash radius at the impact point; 0 for none.
+    pub splash: f32,
+    /// Meters per second, or 0 for a fixed `flight` time (arcing shells).
+    pub speed: f32,
+    /// Flight time for arcing shells, seconds.
+    pub flight: f32,
+    /// How fast the gun turns, radians per second.
+    pub turn_rate: f32,
+    /// When its target dies, the gun takes the nearest target within this
+    /// angle of its current aim (radians) before any other, so it walks
+    /// across a crowd. 0: the nearest target anywhere.
+    pub sweep: f32,
+}
+
+impl WeaponKind {
+    pub const COUNT: usize = 6;
+
+    pub fn from_u8(v: u8) -> Option<WeaponKind> {
+        use WeaponKind::*;
+        [MachineGun, Autocannon, Mortar, WalkerGun, Rifle, Claws]
+            .get(v as usize)
+            .copied()
+    }
+
+    pub fn stats(self) -> &'static WeaponStats {
+        &STATS[self as usize]
+    }
+}
+
+const STATS: [WeaponStats; WeaponKind::COUNT] = [
+    // Machine gun: sweep, very high rate, low per hit.
+    WeaponStats {
+        range: 32.0,
+        min_range: 0.0,
+        rate: 15.0,
+        damage: 10.0,
+        splash: 0.0,
+        speed: 260.0,
+        flight: 0.0,
+        turn_rate: 4.0,
+        sweep: 0.35,
+    },
+    // Autocannon: single target, medium rate, high per hit.
+    WeaponStats {
+        range: 38.0,
+        min_range: 0.0,
+        rate: 2.5,
+        damage: 60.0,
+        splash: 0.0,
+        speed: 140.0,
+        flight: 0.0,
+        turn_rate: 2.5,
+        sweep: 0.0,
+    },
+    // Mortar: arcing, splash, minimum range.
+    WeaponStats {
+        range: 64.0,
+        min_range: 12.0,
+        rate: 0.33,
+        damage: 25.0,
+        splash: 2.5,
+        speed: 0.0,
+        flight: 1.6,
+        turn_rate: 1.5,
+        sweep: 0.0,
+    },
+    WeaponStats {
+        range: 26.0,
+        min_range: 0.0,
+        rate: 1.5,
+        damage: 40.0,
+        splash: 0.0,
+        speed: 120.0,
+        flight: 0.0,
+        turn_rate: 3.0,
+        sweep: 0.0,
+    },
+    WeaponStats {
+        range: 16.0,
+        min_range: 0.0,
+        rate: 2.0,
+        damage: 8.0,
+        splash: 0.0,
+        speed: 200.0,
+        flight: 0.0,
+        turn_rate: 6.0,
+        sweep: 0.0,
+    },
+    // Claws: reach is the drone radius plus this range.
+    WeaponStats {
+        range: 0.7,
+        min_range: 0.0,
+        rate: 1.0,
+        damage: 6.0,
+        splash: 0.0,
+        speed: 0.0,
+        flight: 0.0,
+        turn_rate: 10.0,
+        sweep: 0.0,
+    },
+];
+
+/// A round in flight. Damage lands on arrival.
+#[derive(Clone, Copy, Debug)]
+pub struct Projectile {
+    pub weapon: WeaponKind,
+    pub from: V2,
+    /// Height the round left the muzzle at.
+    pub from_y: f32,
+    /// Where it lands.
+    pub to: V2,
+    /// Struck unit (id bits), for direct-hit weapons. 0: none.
+    pub target: u64,
+    /// Seconds in flight so far, and in total.
+    pub t: f32,
+    pub flight: f32,
+}
+
+impl Projectile {
+    /// Position along the flight path (x, height, z) at its current time.
+    /// Arcing shells follow a parabola.
+    pub fn at(&self, ground_y: f32) -> [f32; 3] {
+        let f = (self.t / self.flight).clamp(0.0, 1.0);
+        let p = self.from.lerp(self.to, f);
+        let y0 = self.from_y + (ground_y - self.from_y) * f;
+        let arc = if self.weapon.stats().speed == 0.0 {
+            4.0 * f * (1.0 - f) * self.from.dist(self.to) * 0.45
+        } else {
+            0.0
+        };
+        [p.x, y0 + arc, p.y]
+    }
+}

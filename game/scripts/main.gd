@@ -8,6 +8,7 @@ extends Node3D
 ##                               worker threads (0 = default)
 ##   --wave=N                    launch a wave of N drones from the spawn nodes
 ##   --nospawn                   start with scheduled spawning off
+##   --nobase                    no starting base (empty map with units)
 ##   --ticks=N                   with --shot or --smoke: ticks to wait first
 ##   --shot=PATH                 save a screenshot to PATH and quit
 ##   --smoke                     print stats and quit (exit code 1 on failure)
@@ -19,6 +20,10 @@ const P := preload("res://scripts/palette.gd")
 
 var battle := Battle.new()
 var units: UnitLayer
+var structures: StructureLayer
+var fx: CombatFx
+var hud: Hud
+var build: BuildTool
 var terrain: TerrainLayer
 var selection: Selection
 var rig: CameraRig
@@ -38,6 +43,13 @@ func _ready() -> void:
 	units.name = "Units"
 	add_child(units)
 	units.setup(battle)
+	structures = StructureLayer.new()
+	structures.name = "Structures"
+	structures.battle = battle
+	add_child(structures)
+	fx = CombatFx.new()
+	fx.name = "CombatFx"
+	add_child(fx)
 	_build_camera()
 	_build_ui()
 	_start_battle(int(_args.get("threads", "0")))
@@ -55,7 +67,11 @@ func _exit_tree() -> void:
 
 
 func _start_battle(threads: int) -> void:
+	structures.reset()
+	fx.reset()
 	battle.start(_seed, threads)
+	if not _args.has("nobase"):
+		battle.starting_base()
 	battle.spawn("walker", 14.0, 16.0, 4, 6.0)
 	battle.spawn("crew", -4.0, 8.0, 6, 3.0)
 	battle.set_spawning(not _args.has("nospawn"))
@@ -66,6 +82,8 @@ func _start_battle(threads: int) -> void:
 func _process(_delta: float) -> void:
 	if battle.poll():
 		units.upload(battle)
+		structures.upload(battle)
+	fx.consume(battle)
 	RenderingServer.global_shader_parameter_set("tick_alpha", battle.tick_alpha())
 	if not _done and (_args.has("shot") or _args.has("smoke")):
 		var s := battle.stats()
@@ -161,37 +179,16 @@ static func _facing(a: float) -> float:
 	return -a - PI / 2.0
 
 
+## Scenery that is not yet part of the game core: deposits and conveyors.
+## The Core, buildings, walls and guns come from the core (`starting_base`).
 func _build_base() -> void:
-	_place("core", Vector3.ZERO)
 	_place("ore_deposit", Vector3(21, 0, -9))
-	_place("drill_large", Vector3(18, 0, -6))
-	_place("munitions_plant", Vector3(-17, 0, -5))
-	_place("factory_small", Vector3(-10, 0, 15), PI)
 	_place("crystal_deposit", Vector3(62, 0, 48))
 	# Conveyors: drill to Core, plant to Core.
 	for x in [8.0, 12.0]:
 		_place("conveyor", Vector3(x, 0, -4), PI / 2.0)
 	for x in [-8.0, -12.0]:
 		_place("conveyor", Vector3(x, 0, -2), PI / 2.0)
-
-	# Wall ring with four gaps (north, south, east, west) as funnels.
-	var radius := 38.0
-	var segments := 30
-	for k in segments:
-		var a := TAU * k / segments
-		if k % (segments / 4) == 0:
-			continue
-		var pos := Vector3(cos(a), 0, sin(a)) * radius
-		_place("wall", pos, _facing(a), 1.0)
-		var top := pos + Vector3(0, 3.6, 0)
-		match k % 3:
-			1:
-				_place("autocannon", top, _facing(a))
-			2:
-				_place("machine_gun", top, _facing(a))
-	for k in 6:
-		var a := TAU * (k + 0.5) / 6.0
-		_place("mortar", Vector3(cos(a), 0, sin(a)) * 27.0, _facing(a))
 
 
 func _build_nests() -> void:
@@ -225,6 +222,12 @@ func _build_ui() -> void:
 	console = DebugConsole.new()
 	console.battle = battle
 	console.restart_requested.connect(_start_battle)
+	hud = Hud.new()
+	hud.battle = battle
+	hud.structures = structures
+	hud.restart_requested.connect(func() -> void: _start_battle(int(_args.get("threads", "0"))))
+	layer.add_child(hud)
+	layer.move_child(hud, 0)
 	var box := SelectBox.new()
 	layer.add_child(box)
 	layer.move_child(box, 0)
@@ -235,3 +238,12 @@ func _build_ui() -> void:
 	selection.camera = rig.camera
 	selection.box = box
 	add_child(selection)
+	hud.camera = rig.camera
+	# Added after Selection so it sees clicks first while building.
+	build = BuildTool.new()
+	build.name = "BuildTool"
+	build.battle = battle
+	build.selection = selection
+	build.structures = structures
+	build.hud = hud
+	add_child(build)

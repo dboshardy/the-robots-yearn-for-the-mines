@@ -15,8 +15,11 @@ use crate::math::V2;
 use crate::snapshot::Snapshot;
 use crate::terrain::Terrain;
 use crate::tick::step;
-use crate::world::World;
+use crate::world::{Event, World};
 use crate::TICK_HZ;
+
+/// Events kept for the front end when it falls behind; older ones drop.
+pub const MAX_QUEUED_EVENTS: usize = 20_000;
 
 pub enum Control {
     Command(Command),
@@ -27,6 +30,7 @@ pub enum Control {
 pub struct Runner {
     tx: Sender<Control>,
     latest: Arc<Mutex<Arc<Snapshot>>>,
+    events: Arc<Mutex<Vec<Event>>>,
     stop: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
     threads: usize,
@@ -49,6 +53,7 @@ impl Runner {
         let threads = threads.max(1);
         let (tx, rx) = channel();
         let latest = Arc::new(Mutex::new(Arc::new(Snapshot::default())));
+        let events = Arc::new(Mutex::new(Vec::new()));
         let stop = Arc::new(AtomicBool::new(false));
         // Built here so the front end can read the map before the first tick.
         let world = World::new(seed);
@@ -56,15 +61,17 @@ impl Runner {
         let spawn_nodes = world.spawner.nodes.iter().map(|n| n.pos).collect();
         let handle = {
             let latest = latest.clone();
+            let events = events.clone();
             let stop = stop.clone();
             std::thread::Builder::new()
                 .name("game-core".into())
-                .spawn(move || run(world, threads, rx, latest, stop))
+                .spawn(move || run(world, threads, rx, latest, events, stop))
                 .expect("spawn game core thread")
         };
         Runner {
             tx,
             latest,
+            events,
             stop,
             handle: Some(handle),
             threads,
@@ -97,6 +104,13 @@ impl Runner {
         self.send(Control::Command(c));
     }
 
+    /// Events since the last call, oldest first. Every tick's events are
+    /// kept until taken (up to `MAX_QUEUED_EVENTS`), so effects are not lost
+    /// when the front end draws fewer frames than the core ticks.
+    pub fn take_events(&self) -> Vec<Event> {
+        std::mem::take(&mut *self.events.lock().expect("event lock"))
+    }
+
     /// The most recent snapshot. Cheap: clones an `Arc`.
     pub fn latest(&self) -> Arc<Snapshot> {
         self.latest.lock().expect("snapshot lock").clone()
@@ -117,6 +131,7 @@ fn run(
     threads: usize,
     rx: Receiver<Control>,
     latest: Arc<Mutex<Arc<Snapshot>>>,
+    events: Arc<Mutex<Vec<Event>>>,
     stop: Arc<AtomicBool>,
 ) {
     let pool = rayon::ThreadPoolBuilder::new()
@@ -137,6 +152,14 @@ fn run(
             let times = step(&mut world);
             Snapshot::build(&world, times, threads)
         });
+        {
+            let mut q = events.lock().expect("event lock");
+            q.extend_from_slice(&snap.events);
+            if q.len() > MAX_QUEUED_EVENTS {
+                let extra = q.len() - MAX_QUEUED_EVENTS;
+                q.drain(..extra);
+            }
+        }
         *latest.lock().expect("snapshot lock") = Arc::new(snap);
 
         let interval = Duration::from_secs_f64(1.0 / (TICK_HZ * speed) as f64);

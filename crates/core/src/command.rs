@@ -3,6 +3,7 @@
 
 use crate::kinds::{Team, UnitKind};
 use crate::math::V2;
+use crate::structures::StructKind;
 use crate::units::{Order, UnitId};
 
 #[derive(Clone, Debug)]
@@ -26,6 +27,18 @@ pub enum Command {
     HoldHere { units: Vec<UnitId>, leash: f32 },
     /// Remove every unit of a team (debug).
     KillTeam(Team),
+    /// Build a structure. Walls run from `a` to `b`; other kinds stand at
+    /// `a` facing `yaw`. Invalid placements are ignored.
+    Place {
+        kind: StructKind,
+        a: V2,
+        b: V2,
+        yaw: f32,
+    },
+    /// Remove a structure by id.
+    Demolish(u32),
+    /// Lay out the starting base around the Core.
+    StartingBase,
     /// Turn scheduled enemy spawning (trickle and waves) on or off.
     SetSpawning(bool),
     /// Launch a wave of this many units now, split over the spawn nodes.

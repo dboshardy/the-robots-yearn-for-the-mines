@@ -5,9 +5,11 @@
 //! only copies one buffer per unit kind to the renderer.
 
 use crate::kinds::{Team, UnitKind};
+use crate::structures::StructKind;
 use crate::tick::StageTimes;
-use crate::world::World;
+use crate::world::{Event, World};
 use rayon::prelude::*;
+use std::sync::Arc;
 
 /// Floats per instance: 12 for the transform, 4 for custom data.
 pub const INSTANCE_FLOATS: usize = 16;
@@ -30,6 +32,21 @@ pub struct ColonyUnit {
     pub prev: [f32; 3],
 }
 
+/// A structure as the front end draws it.
+#[derive(Clone, Copy, Debug)]
+pub struct StructView {
+    pub id: u32,
+    pub kind: StructKind,
+    pub pos: [f32; 3],
+    pub a: [f32; 2],
+    pub b: [f32; 2],
+    pub yaw: f32,
+    pub aim: f32,
+    pub prev_aim: f32,
+    pub hp: f32,
+    pub on_wall: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
     pub tick: u64,
@@ -44,6 +61,16 @@ pub struct Snapshot {
     /// Every Colony unit, for selection: id bits, kind, and position this
     /// tick and last tick as (x, ground height, z).
     pub colony: Vec<ColonyUnit>,
+    pub structures: Vec<StructView>,
+    /// Arcing shells in flight, (x, height, z).
+    pub shells: Vec<[f32; 3]>,
+    /// What happened this tick.
+    pub events: Vec<Event>,
+    /// Structure kind per navigation cell (see `World::cell_kind`).
+    pub cell_kind: Arc<Vec<u8>>,
+    /// Core HP fraction; 0 once destroyed.
+    pub core_hp: f32,
+    pub defeated: bool,
     pub spawning: bool,
     /// Seconds to the next scheduled wave.
     pub next_wave_s: f32,
@@ -127,6 +154,36 @@ impl Snapshot {
             hive_units: world.count_team(Team::Hive),
             batches,
             colony,
+            structures: world
+                .structures
+                .iter()
+                .flatten()
+                .map(|s| StructView {
+                    id: s.id,
+                    kind: s.kind,
+                    pos: [s.pos.x, world.terrain.height_at(s.pos), s.pos.y],
+                    a: [s.a.x, s.a.y],
+                    b: [s.b.x, s.b.y],
+                    yaw: s.yaw,
+                    aim: s.aim,
+                    prev_aim: s.prev_aim,
+                    hp: (s.hp / s.max_hp()).clamp(0.0, 1.0),
+                    on_wall: s.on_wall,
+                })
+                .collect(),
+            shells: world
+                .projectiles
+                .iter()
+                .filter(|p| p.weapon.stats().speed == 0.0)
+                .map(|p| p.at(world.terrain.height_at(p.to)))
+                .collect(),
+            events: world.events.clone(),
+            cell_kind: world.cell_kind.clone(),
+            core_hp: world
+                .core_id
+                .and_then(|id| world.structure(id))
+                .map_or(0.0, |c| c.hp / c.max_hp()),
+            defeated: world.defeated,
             spawning: world.spawner.enabled,
             next_wave_s: world.spawner.next_wave_in(world.tick).unwrap_or(0.0),
         }

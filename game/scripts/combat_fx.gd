@@ -1,0 +1,287 @@
+class_name CombatFx
+extends Node3D
+## Effects for the game core's combat events: tracers, muzzle flashes,
+## impacts, mortar shells and blasts, death chunks and corpses.
+##
+## Everything small is drawn from a few pooled MultiMeshes and updated here
+## each frame, so thousands of deaths cost no nodes. Big blasts (mortar
+## impacts, destroyed structures) use the Explosion scene.
+
+const M := preload("res://scripts/models.gd")
+const FX := preload("res://scripts/defenses/fx.gd")
+const P := preload("res://scripts/palette.gd")
+
+const MAX_TRACERS := 800
+const MAX_BITS := 4000
+const MAX_CORPSES := 3000
+const CORPSE_LIFE := 40.0
+
+# Weapon numbers match game_core::weapons::WeaponKind.
+const MG := 0
+const AUTOCANNON := 1
+const MORTAR := 2
+const WALKER_GUN := 3
+const RIFLE := 4
+# Speeds for tracer travel, m/s (rounds in the core use the same).
+const SPEED := {0: 260.0, 1: 140.0, 3: 120.0, 4: 200.0}
+const TRACER_COLOR := {
+	0: Color(1.0, 0.85, 0.35),
+	1: Color(1.0, 0.55, 0.2),
+	3: Color(1.0, 0.6, 0.25),
+	4: Color(1.0, 0.95, 0.6),
+}
+
+var _tracers: Array = []  # [from, to, age, life, color]
+var _bits: Array = []  # [pos, vel, age, life, size, color, gravity]
+var _corpses: Array = []  # [transform, birth time]
+var _corpse_head := 0
+var _clock := 0.0
+var _sink_timer := 0.0
+
+var _tracer_mm := MultiMesh.new()
+var _bit_mm := MultiMesh.new()
+var _corpse_mm := MultiMesh.new()
+var _shell_mm := MultiMesh.new()
+
+
+func _ready() -> void:
+	var box := BoxMesh.new()
+	box.size = Vector3(0.09, 0.09, 1.0)
+	_tracer_mm = _pool("Tracers", box, _glow_material(), MAX_TRACERS)
+
+	var chunk := SphereMesh.new()
+	chunk.radius = 0.5
+	chunk.height = 1.0
+	chunk.radial_segments = 5
+	chunk.rings = 2
+	_bit_mm = _pool("Bits", chunk, FX.particle_material(false), MAX_BITS)
+
+	var corpse_mat := ShaderMaterial.new()
+	corpse_mat.shader = load("res://shaders/toon_fx.gdshader")
+	corpse_mat.set_shader_parameter("char_amount", 0.55)
+	_corpse_mm = _pool("Corpses", M.get_mesh("drone"), corpse_mat, MAX_CORPSES, false)
+
+	var shell := SphereMesh.new()
+	shell.radius = 0.28
+	shell.height = 0.56
+	shell.radial_segments = 6
+	shell.rings = 3
+	_shell_mm = _pool("Shells", shell, FX.flat_material(Color(0.15, 0.15, 0.16)), 256, false)
+
+
+func _pool(n: String, mesh: Mesh, mat: Material, count: int, colors := true) -> MultiMesh:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = colors
+	mm.mesh = mesh
+	mm.instance_count = count
+	mm.visible_instance_count = 0
+	var mi := MultiMeshInstance3D.new()
+	mi.name = n
+	mi.multimesh = mm
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.custom_aabb = AABB(Vector3(-300, -20, -300), Vector3(600, 120, 600))
+	add_child(mi)
+	return mm
+
+
+static func _glow_material() -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.vertex_color_use_as_albedo = true
+	return m
+
+
+func reset() -> void:
+	_tracers.clear()
+	_bits.clear()
+	_corpses.clear()
+	_corpse_head = 0
+	_corpse_mm.visible_instance_count = 0
+	_clock = 0.0
+
+
+## Turns core events into effects. Call every frame.
+func consume(battle: Battle) -> void:
+	var e := battle.take_events()
+	var n := Battle.EVENT_FLOATS
+	for i in range(0, e.size(), n):
+		var type := int(e[i])
+		var sub := int(e[i + 1])
+		var a := Vector3(e[i + 2], e[i + 3], e[i + 4])
+		var b := Vector3(e[i + 5], e[i + 6], e[i + 7])
+		match type:
+			0:
+				_shot(sub, a, b)
+			1:
+				_impact(sub, a)
+			2:
+				_unit_died(sub, a, e[i + 8], int(e[i + 9]))
+			3:
+				_structure_died(Battle.struct_kind_name(sub), a)
+			4:
+				_sparks(a, 2, Color(0.9, 0.5, 0.6), 2.5)
+	var shells := battle.shells()
+	_shell_mm.visible_instance_count = mini(shells.size(), _shell_mm.instance_count)
+	for k in _shell_mm.visible_instance_count:
+		_shell_mm.set_instance_transform(k, Transform3D(Basis(), shells[k]))
+
+
+func _shot(weapon: int, from: Vector3, to: Vector3) -> void:
+	# Muzzle flash: a short bright blob.
+	var flash := Color(1.0, 0.9, 0.5) if weapon != MORTAR else Color(1.0, 0.7, 0.35)
+	_add_bit(from, Vector3.ZERO, 0.06, 0.55 if weapon != RIFLE else 0.3, flash, false)
+	if weapon == MORTAR:
+		for k in 3:
+			_add_bit(from + Vector3(0, 0.6, 0), Vector3(randf_range(-0.5, 0.5), 1.5, randf_range(-0.5, 0.5)),
+				0.9, 0.5, Color(0.55, 0.55, 0.55), false)
+		return
+	if _tracers.size() >= MAX_TRACERS:
+		return
+	var life := maxf(from.distance_to(to) / float(SPEED.get(weapon, 200.0)), 0.04)
+	_tracers.append([from, to, 0.0, life, TRACER_COLOR.get(weapon, Color.WHITE)])
+
+
+func _impact(weapon: int, at: Vector3) -> void:
+	match weapon:
+		MORTAR:
+			Explosion.spawn(self, at + Vector3(0, 0.4, 0), 0.55,
+				[Color(0.33, 0.15, 0.28), Color(0.32, 0.29, 0.26)], at.y)
+		AUTOCANNON, WALKER_GUN:
+			_sparks(at, 4, Color(1.0, 0.7, 0.3), 5.0)
+			_add_bit(at, Vector3(0, 1.0, 0), 0.4, 0.5, Color(0.45, 0.42, 0.4), false)
+		_:
+			_sparks(at, 1, Color(1.0, 0.8, 0.4), 3.0)
+
+
+func _unit_died(kind: int, at: Vector3, heading: float, weapon: int) -> void:
+	var name := Battle.kind_name(kind)
+	if name != "drone":
+		# Colony losses: a small blast and metal chunks.
+		Explosion.spawn(self, at + Vector3(0, 1.0, 0), 0.8 if name == "walker" else 0.35, [], at.y)
+		return
+	var chit := P.HIVE_CHITIN
+	var glow := P.HIVE_GLOW
+	match weapon:
+		MORTAR:
+			# Blown apart.
+			for k in 6:
+				var v := Vector3(randf_range(-1, 1), randf_range(0.8, 1.6), randf_range(-1, 1)) * 6.0
+				_add_bit(at + Vector3(0, 0.4, 0), v, 1.1, 0.22, chit if k % 2 else P.HIVE_DARK, true)
+			_sparks(at, 3, glow, 4.0)
+			return
+		AUTOCANNON, WALKER_GUN:
+			# Torso blown off: one large chunk thrown, legs left behind.
+			var back := Vector3(-cos(heading), 0, -sin(heading))
+			_add_bit(at + Vector3(0, 0.5, 0), back * 5.0 + Vector3(0, 4.0, 0), 1.0, 0.4, chit, true)
+			_sparks(at, 3, glow, 3.0)
+		_:
+			# Cut to pieces.
+			for k in 3:
+				var v := Vector3(randf_range(-1, 1), randf_range(0.5, 1.0), randf_range(-1, 1)) * 3.0
+				_add_bit(at + Vector3(0, 0.4, 0), v, 0.8, 0.18, chit if k else glow, true)
+	_add_corpse(at, heading)
+
+
+func _structure_died(kind: String, at: Vector3) -> void:
+	var power := 1.6
+	match kind:
+		"core":
+			power = 5.0
+		"wall":
+			power = 1.4
+		"drill_large", "munitions_plant", "factory_small":
+			power = 3.0
+	Explosion.spawn(self, at + Vector3(0, 1.5, 0), power, [], at.y)
+
+
+func _sparks(at: Vector3, count: int, color: Color, speed: float) -> void:
+	for k in count:
+		var v := Vector3(randf_range(-1, 1), randf_range(0.3, 1.2), randf_range(-1, 1)).normalized() * speed
+		_add_bit(at, v, 0.25, 0.09, color, true)
+
+
+func _add_bit(pos: Vector3, vel: Vector3, life: float, size: float, color: Color, gravity: bool) -> void:
+	if _bits.size() >= MAX_BITS:
+		return
+	_bits.append([pos, vel, 0.0, life, size, color, gravity])
+
+
+func _add_corpse(at: Vector3, heading: float) -> void:
+	var b := Basis(Vector3.UP, -heading - PI / 2.0).scaled(Vector3(1.0, 0.35, 1.0))
+	var t := Transform3D(b, at + Vector3(0, -0.05, 0))
+	var slot := _corpses.size()
+	if slot < MAX_CORPSES:
+		_corpses.append([t, _clock])
+	else:
+		slot = _corpse_head
+		_corpses[slot] = [t, _clock]
+		_corpse_head = (_corpse_head + 1) % MAX_CORPSES
+	_corpse_mm.visible_instance_count = _corpses.size()
+	_corpse_mm.set_instance_transform(slot, t)
+
+
+func _process(delta: float) -> void:
+	# Tracers: a streak that travels from muzzle to target.
+	var live := 0
+	var k := 0
+	while k < _tracers.size():
+		var t: Array = _tracers[k]
+		t[2] += delta
+		if t[2] >= t[3]:
+			_tracers[k] = _tracers[_tracers.size() - 1]
+			_tracers.pop_back()
+			continue
+		var from: Vector3 = t[0]
+		var to: Vector3 = t[1]
+		var dir := to - from
+		var dist := dir.length()
+		if dist < 0.01:
+			k += 1
+			continue
+		var length := minf(3.0, dist)
+		var head: Vector3 = from + dir * (float(t[2]) / float(t[3]))
+		var basis := Basis.looking_at(dir / dist, Vector3.UP if absf(dir.y) < dist * 0.99 else Vector3.RIGHT)
+		basis = basis.scaled(Vector3(1, 1, length))
+		_tracer_mm.set_instance_transform(live, Transform3D(basis, head - dir / dist * length * 0.5))
+		_tracer_mm.set_instance_color(live, t[4])
+		live += 1
+		k += 1
+	_tracer_mm.visible_instance_count = live
+
+	# Bits: flashes, sparks, chunks and puffs.
+	live = 0
+	k = 0
+	while k < _bits.size():
+		var b: Array = _bits[k]
+		b[2] += delta
+		if b[2] >= b[3]:
+			_bits[k] = _bits[_bits.size() - 1]
+			_bits.pop_back()
+			continue
+		if b[6]:
+			b[1] += Vector3(0, -18.0, 0) * delta
+		b[0] += b[1] * delta
+		var f: float = b[2] / b[3]
+		var s: float = float(b[4]) * (1.0 - f * 0.7)
+		_bit_mm.set_instance_transform(live, Transform3D(Basis().scaled(Vector3.ONE * s), b[0]))
+		_bit_mm.set_instance_color(live, b[5])
+		live += 1
+		k += 1
+	_bit_mm.visible_instance_count = live
+
+	# Corpses: lie still, then sink into the ground. Checked a few times a
+	# second; only old ones move.
+	_clock += delta
+	_sink_timer -= delta
+	if _sink_timer <= 0.0:
+		_sink_timer = 0.25
+		for c in _corpses.size():
+			var e: Array = _corpses[c]
+			var age: float = _clock - e[1]
+			if age < CORPSE_LIFE - 5.0:
+				continue
+			var t: Transform3D = e[0]
+			t.origin.y -= 10.0 if age > CORPSE_LIFE else (age - CORPSE_LIFE + 5.0) / 5.0 * 0.6
+			_corpse_mm.set_instance_transform(c, t)

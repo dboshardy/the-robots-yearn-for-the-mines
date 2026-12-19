@@ -115,7 +115,8 @@ impl Spawner {
             if tick >= n.next_wave {
                 let size = self.config.wave_size as f32
                     * self.config.wave_growth.powi(n.waves_sent as i32);
-                out.push((n.kind, n.pos, size.round() as u32, 10.0));
+                let count = size.round() as u32;
+                out.push((n.kind, n.pos, count, wave_spread(count)));
                 n.waves_sent += 1;
                 let j = self.config.jitter;
                 let gap = self.config.wave_interval_s * (1.0 + self.rng.range(-j, j));
@@ -142,10 +143,16 @@ impl Spawner {
             .enumerate()
             .map(|(i, node)| {
                 let share = count / n + u32::from((i as u32) < count % n);
-                (node.kind, node.pos, share, 10.0)
+                (node.kind, node.pos, share, wave_spread(share))
             })
             .collect()
     }
+}
+
+/// Radius a wave spawns over: grows with its size so drones do not start
+/// packed on top of each other.
+pub fn wave_spread(count: u32) -> f32 {
+    10.0 + (count as f32).sqrt() * 0.9
 }
 
 #[cfg(test)]
