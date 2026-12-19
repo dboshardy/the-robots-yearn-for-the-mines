@@ -3,3 +3,4 @@ game/bin/
 game/.godot/
 *.png.import
 /shots/
+local.mk

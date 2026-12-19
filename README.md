@@ -30,12 +30,21 @@ make run       # build the extension (optimized), import, run
 ```
 
 On Windows, run `make` from Git Bash (`make setup` installs it). If a tool
-was installed after the terminal opened, open a new terminal; the Makefile
-also looks for cargo in `%USERPROFILE%\.cargo\bin` and for Godot in the
-winget folders. `make doctor` says which tool is missing.
+was installed after the terminal opened, open a new terminal. The Makefile
+also looks for cargo in `%USERPROFILE%\.cargo\bin`.
 
-If Godot is not on PATH as `godot`, pass it:
-`make run GODOT=/Applications/Godot.app/Contents/MacOS/Godot`.
+Godot is found by `tools/find-godot.sh`: PATH (`godot`, `godot4`), then
+winget, Scoop, Chocolatey, Program Files and Steam installs, the folder that
+contains this repository, Downloads and Desktop, and `/Applications` on
+macOS. `make doctor` prints the path it uses. If it is not found, set it
+once in a file named `local.mk` in the repository folder (not committed):
+
+```
+GODOT=/e/GameDev/Godot_v4.7-stable_win64.exe
+```
+
+or per command: `make run GODOT="/c/path/to/Godot_v4.7-stable_win64.exe"`.
+In Git Bash, `E:\GameDev\Godot.exe` is written `/e/GameDev/Godot.exe`.
 
 Other targets: `make help`. The ones you will use most:
 

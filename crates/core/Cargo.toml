@@ -2,6 +2,7 @@
 name = "game-core"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
 publish = false
 description = "Game state and the multi-threaded fixed-tick loop. No Godot types."
 

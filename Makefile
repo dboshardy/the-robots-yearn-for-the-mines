@@ -1,8 +1,9 @@
 # The Robots Yearn for the Mines: development tasks. Run `make help`.
 #
 # Variables:
-#   GODOT    Godot 4.7 executable (default: godot). Example on macOS:
-#            make run GODOT=/Applications/Godot.app/Contents/MacOS/Godot
+#   GODOT    Godot 4.7 executable. Default: found by tools/find-godot.sh
+#            (PATH, then the usual install folders). To set it once, put
+#            GODOT=/path/to/godot in a file named local.mk next to this one.
 #   PROFILE  debug or release (default: debug)
 #   ARGS     extra game arguments for run/shot, e.g. ARGS="--wave=5000"
 #   CARGO    cargo executable (default: cargo)
@@ -10,6 +11,9 @@
 # Windows: run make from Git Bash (installed by `make setup`). Tools installed
 # after the terminal was opened are not on its PATH yet; the defaults below
 # fall back to their usual install folders.
+
+# Personal settings (GODOT, CARGO, ...), not committed.
+-include local.mk
 
 PROFILE ?= debug
 ARGS    ?=
@@ -21,19 +25,15 @@ ifeq ($(OS),Windows_NT)
     $(error No POSIX shell found. Run make from Git Bash, or run tools/setup-windows.ps1 first)
   endif
   WIN_HOME  := $(subst \,/,$(USERPROFILE))
-  WIN_LOCAL := $(subst \,/,$(LOCALAPPDATA))
   CARGO_FALLBACK := $(wildcard $(WIN_HOME)/.cargo/bin/cargo.exe)
-  GODOT_FALLBACK := $(firstword $(wildcard $(WIN_LOCAL)/Microsoft/WinGet/Links/godot.exe) \
-    $(wildcard $(WIN_LOCAL)/Microsoft/WinGet/Packages/GodotEngine.GodotEngine*/Godot_v4*_win64.exe))
   ifeq ($(shell sh -c "command -v cargo"),)
     CARGO ?= $(or $(CARGO_FALLBACK),cargo)
   endif
-  ifeq ($(shell sh -c "command -v godot"),)
-    GODOT ?= $(or $(GODOT_FALLBACK),godot)
-  endif
 endif
 
-GODOT   ?= godot
+ifeq ($(origin GODOT),undefined)
+  GODOT := $(or $(shell sh tools/find-godot.sh),godot)
+endif
 CARGO   ?= cargo
 
 ifeq ($(PROFILE),release)
@@ -85,12 +85,14 @@ else
 	@command -v rustup >/dev/null || { echo "Install Rust: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"; exit 1; }
 	rustup default stable
 	rustup component add rustfmt clippy
-	@command -v $(GODOT) >/dev/null || echo "Install Godot 4.7 from https://godotengine.org/download/linux/ and put it on PATH as 'godot', or pass GODOT=/path/to/godot"
+	@command -v "$(GODOT)" >/dev/null || echo "Install Godot 4.7 from https://godotengine.org/download/linux/ and put it on PATH as 'godot', or pass GODOT=/path/to/godot"
 endif
 
 doctor: ## Check that the required tools are installed
 	@"$(CARGO)" --version || (echo "Rust not found ($(CARGO)). Install it (make setup, or https://rustup.rs), open a new terminal, or pass CARGO=/path/to/cargo" && exit 1)
-	@"$(GODOT)" --version || (echo "Godot not found ($(GODOT)). Install Godot 4.7, open a new terminal, or pass GODOT=/path/to/godot" && exit 1)
+	@$(check_godot)
+	@echo "Godot: $(GODOT)"
+	@"$(GODOT)" --version
 
 build: ## Build the Godot extension and copy it into game/bin
 	@command -v "$(CARGO)" >/dev/null || { echo "cargo not found ($(CARGO)). Run 'make doctor'."; exit 1; }
@@ -120,10 +122,20 @@ bench: ## Time the game tick at 5k and 20k drones, 1 thread vs all threads
 # has finished. A second import exits cleanly. The leading '-' lets make
 # continue past the first crash.
 define godot_import
-	-$(GODOT) --headless --path game --import
+	@$(check_godot)
+	-"$(GODOT)" --headless --path game --import
 	@test -f game/.godot/extension_list.cfg || { echo "Godot import failed: game/.godot/extension_list.cfg missing"; exit 1; }
-	$(GODOT) --headless --path game --import
+	"$(GODOT)" --headless --path game --import
 endef
+
+# Stops with instructions when GODOT is not an executable.
+check_godot = test -f "$(GODOT)" || command -v "$(GODOT)" >/dev/null 2>&1 || { \
+	echo "Godot not found (GODOT=$(GODOT))."; \
+	echo "Install Godot 4.7 (make setup), or tell make where it is, either:"; \
+	echo "  make run GODOT=\"/c/path/to/Godot_v4.7-stable_win64.exe\""; \
+	echo "or once, in a file named local.mk in the repository folder:"; \
+	echo "  GODOT=/c/path/to/Godot_v4.7-stable_win64.exe"; \
+	exit 1; }
 
 import: build ## Import Godot assets headless (first run, or after adding assets)
 	$(godot_import)
@@ -134,20 +146,23 @@ game/.godot/extension_list.cfg:
 	$(godot_import)
 
 run: release game/.godot/extension_list.cfg ## Build (optimized), then run the game
-	$(GODOT) --path game -- $(ARGS)
+	@$(check_godot)
+	"$(GODOT)" --path game -- $(ARGS)
 
 showcase: build game/.godot/extension_list.cfg ## Model showcase: Gatling gun firing in every damage state
-	$(GODOT) --path game res://showcase.tscn -- $(ARGS)
+	@$(check_godot)
+	"$(GODOT)" --path game res://showcase.tscn -- $(ARGS)
 
 edit: build game/.godot/extension_list.cfg ## Build, then open the project in the Godot editor
-	$(GODOT) --editor --path game
+	@$(check_godot)
+	"$(GODOT)" --editor --path game
 
 shot: build game/.godot/extension_list.cfg ## Screenshot after 4,000 drones walk for 6 s (shots/shot.png)
 	@mkdir -p shots
-	$(SHOT_PREFIX) $(GODOT) --path game $(SHOT_RENDER) -- --wave=4000 --ticks=120 --shot=$(CURDIR)/shots/shot.png $(ARGS)
+	$(SHOT_PREFIX) "$(GODOT)" --path game $(SHOT_RENDER) -- --wave=4000 --ticks=120 --shot=$(CURDIR)/shots/shot.png $(ARGS)
 
 smoke: build game/.godot/extension_list.cfg ## Run the game headless for 60 ticks with 4,000 drones and print stats
-	$(GODOT) --headless --path game -- --smoke --wave=4000 --ticks=60
+	"$(GODOT)" --headless --path game -- --smoke --wave=4000 --ticks=60
 
 ci: fmt-check lint test build ## What CI runs
 
