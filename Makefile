@@ -21,7 +21,7 @@ ARGS    ?=
 ifeq ($(OS),Windows_NT)
   # Recipes need a POSIX shell (cp, mkdir -p, test). Without one, make runs
   # commands directly and fails with "CreateProcess ... cannot find the file".
-  ifneq ($(shell sh -c "echo yes" 2>NUL),yes)
+  ifneq ($(shell sh -c "echo yes"),yes)
     $(error No POSIX shell found. Run make from Git Bash, or run tools/setup-windows.ps1 first)
   endif
   WIN_HOME  := $(subst \,/,$(USERPROFILE))
