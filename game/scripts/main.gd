@@ -1,11 +1,13 @@
 extends Node3D
-## Milestone 0 scene: starting base as a stylized render test, the game core
-## running on its own threads, units drawn from its buffers, camera, and the
-## debug console and overlay.
+## Battle scene: generated terrain, the starting base, Hive spawn nodes, the
+## game core running on its own threads, units drawn from its buffers,
+## selection and move orders, camera, and the debug console and overlay.
 ##
 ## Launch arguments (after `--`):
-##   --seed=N --threads=N        battle seed, worker threads (0 = default)
-##   --wave=N                    spawn N drones from the map edges at start
+##   --seed=N --threads=N        battle seed (default: random per session),
+##                               worker threads (0 = default)
+##   --wave=N                    launch a wave of N drones from the spawn nodes
+##   --nospawn                   start with scheduled spawning off
 ##   --ticks=N                   with --shot or --smoke: ticks to wait first
 ##   --shot=PATH                 save a screenshot to PATH and quit
 ##   --smoke                     print stats and quit (exit code 1 on failure)
@@ -17,6 +19,8 @@ const P := preload("res://scripts/palette.gd")
 
 var battle := Battle.new()
 var units: UnitLayer
+var terrain: TerrainLayer
+var selection: Selection
 var rig: CameraRig
 var console: DebugConsole
 var overlay: DebugOverlay
@@ -27,10 +31,9 @@ var _done := false
 
 func _ready() -> void:
 	_args = _parse_args()
-	_seed = int(_args.get("seed", "1"))
+	randomize()
+	_seed = int(_args.get("seed", str(randi() % 1000000)))
 	_build_environment()
-	_build_ground()
-	_build_base()
 	units = UnitLayer.new()
 	units.name = "Units"
 	add_child(units)
@@ -38,6 +41,13 @@ func _ready() -> void:
 	_build_camera()
 	_build_ui()
 	_start_battle(int(_args.get("threads", "0")))
+	# The map comes from the core, so it is built after the battle starts.
+	terrain = TerrainLayer.new()
+	terrain.name = "Terrain"
+	add_child(terrain)
+	terrain.build(battle, _seed)
+	_build_base()
+	_build_nests()
 
 
 func _exit_tree() -> void:
@@ -47,9 +57,10 @@ func _exit_tree() -> void:
 func _start_battle(threads: int) -> void:
 	battle.start(_seed, threads)
 	battle.spawn("walker", 14.0, 16.0, 4, 6.0)
-	battle.spawn("crew", -4.0, 8.0, 5, 3.0)
+	battle.spawn("crew", -4.0, 8.0, 6, 3.0)
+	battle.set_spawning(not _args.has("nospawn"))
 	if _args.has("wave"):
-		console.wave(int(_args["wave"]))
+		battle.wave(int(_args["wave"]))
 
 
 func _process(_delta: float) -> void:
@@ -72,7 +83,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_F3:
 			overlay.visible = not overlay.visible
 		KEY_F9:
-			console.wave(2000)
+			battle.wave(2000)
 			console.print_line("wave of 2000 drones")
 
 
@@ -133,32 +144,11 @@ func _build_environment() -> void:
 	add_child(sun)
 
 
-func _build_ground() -> void:
-	var plane := PlaneMesh.new()
-	plane.size = Vector2(420, 420)
-	var noise := FastNoiseLite.new()
-	noise.seed = _seed
-	noise.frequency = 0.02
-	var tex := NoiseTexture2D.new()
-	tex.noise = noise
-	tex.seamless = true
-	tex.width = 256
-	tex.height = 256
-	var mat := ShaderMaterial.new()
-	mat.shader = load("res://shaders/ground.gdshader")
-	mat.set_shader_parameter("noise", tex)
-	var ground := MeshInstance3D.new()
-	ground.name = "Ground"
-	ground.mesh = plane
-	ground.material_override = mat
-	add_child(ground)
-
-
 func _place(model: String, pos: Vector3, yaw_rad := 0.0, scl := 1.0) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = M.get_mesh(model)
 	mi.material_override = K.toon_material()
-	mi.position = pos
+	mi.position = pos + Vector3(0, battle.height_at(pos.x, pos.z), 0)
 	mi.rotation.y = yaw_rad
 	mi.scale = Vector3.ONE * scl
 	add_child(mi)
@@ -203,13 +193,10 @@ func _build_base() -> void:
 		var a := TAU * (k + 0.5) / 6.0
 		_place("mortar", Vector3(cos(a), 0, sin(a)) * 27.0, _facing(a))
 
-	# Rocks, deterministic from the seed.
-	var rng := RandomNumberGenerator.new()
-	rng.seed = _seed
-	for k in 40:
-		var a := rng.randf() * TAU
-		var r := rng.randf_range(60.0, 190.0)
-		_place("rock", Vector3(cos(a) * r, 0, sin(a) * r), rng.randf() * TAU, rng.randf_range(0.6, 2.4))
+
+func _build_nests() -> void:
+	for p in battle.spawn_nodes():
+		_place("nest", Vector3(p.x, 0, p.y), randf() * TAU)
 
 
 func _build_camera() -> void:
@@ -238,4 +225,13 @@ func _build_ui() -> void:
 	console = DebugConsole.new()
 	console.battle = battle
 	console.restart_requested.connect(_start_battle)
+	var box := SelectBox.new()
+	layer.add_child(box)
+	layer.move_child(box, 0)
 	layer.add_child(console)
+	selection = Selection.new()
+	selection.name = "Selection"
+	selection.battle = battle
+	selection.camera = rig.camera
+	selection.box = box
+	add_child(selection)

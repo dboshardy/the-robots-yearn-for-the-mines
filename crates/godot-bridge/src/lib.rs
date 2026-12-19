@@ -12,6 +12,7 @@ use game_core::kinds::{Team, UnitKind};
 use game_core::math::V2;
 use game_core::runner::{default_threads, Control, Runner};
 use game_core::snapshot::{Snapshot, INSTANCE_FLOATS};
+use game_core::units::{Order, UnitId};
 use game_core::TICK_HZ;
 use godot::prelude::*;
 
@@ -28,6 +29,7 @@ pub struct Battle {
     /// When the current snapshot was first seen, for tick interpolation.
     seen_at: Option<Instant>,
     speed: u32,
+    seed: i64,
     base: Base<RefCounted>,
 }
 
@@ -57,6 +59,146 @@ impl Battle {
         self.snap = None;
         self.seen_at = None;
         self.speed = 1;
+        self.seed = seed;
+    }
+
+    /// The seed the running battle was started with.
+    #[func]
+    fn seed(&self) -> i64 {
+        self.seed
+    }
+
+    /// Navigation cells per side of the map.
+    #[func]
+    fn terrain_n(&self) -> i64 {
+        self.runner.as_ref().map_or(0, |r| r.terrain().n as i64)
+    }
+
+    /// Navigation cell size, meters.
+    #[func]
+    fn terrain_cell(&self) -> f32 {
+        self.runner.as_ref().map_or(0.0, |r| r.terrain().cell)
+    }
+
+    /// Half the map side, meters. Cell (x, z) spans
+    /// [-half + x * cell, -half + (x + 1) * cell] on each axis.
+    #[func]
+    fn terrain_half(&self) -> f32 {
+        self.runner.as_ref().map_or(0.0, |r| r.terrain().half)
+    }
+
+    /// Render height of every cell corner, (n + 1)^2 values, row by row in z.
+    /// Rock corners are lifted.
+    #[func]
+    fn terrain_heights(&self) -> PackedFloat32Array {
+        self.runner
+            .as_ref()
+            .map_or_else(PackedFloat32Array::new, |r| {
+                PackedFloat32Array::from(&r.terrain().render[..])
+            })
+    }
+
+    /// 1 for each rock cell, 0 for open ground, n^2 values, row by row in z.
+    #[func]
+    fn terrain_blocked(&self) -> PackedByteArray {
+        self.runner.as_ref().map_or_else(PackedByteArray::new, |r| {
+            r.terrain().blocked.iter().map(|b| u8::from(*b)).collect()
+        })
+    }
+
+    /// Walkable ground height at (x, z).
+    #[func]
+    fn height_at(&self, x: f32, z: f32) -> f32 {
+        self.runner
+            .as_ref()
+            .map_or(0.0, |r| r.terrain().height_at(V2::new(x, z)))
+    }
+
+    /// Enemy spawn node positions as (x, z).
+    #[func]
+    fn spawn_nodes(&self) -> PackedVector2Array {
+        self.runner
+            .as_ref()
+            .map_or_else(PackedVector2Array::new, |r| {
+                r.spawn_nodes()
+                    .iter()
+                    .map(|p| Vector2::new(p.x, p.y))
+                    .collect()
+            })
+    }
+
+    /// Ids of every Colony unit in the current snapshot.
+    #[func]
+    fn colony_ids(&self) -> PackedInt64Array {
+        self.snap.as_ref().map_or_else(PackedInt64Array::new, |s| {
+            s.colony.iter().map(|c| c.id as i64).collect()
+        })
+    }
+
+    /// Kind of every Colony unit (see `kind_name`), same order as `colony_ids`.
+    #[func]
+    fn colony_kinds(&self) -> PackedByteArray {
+        self.snap.as_ref().map_or_else(PackedByteArray::new, |s| {
+            s.colony.iter().map(|c| c.kind as u8).collect()
+        })
+    }
+
+    /// Positions of every Colony unit, same order as `colony_ids`, between
+    /// last tick and this one by `tick_alpha` (matches what is drawn).
+    #[func]
+    fn colony_positions(&self) -> PackedVector3Array {
+        let a = self.tick_alpha();
+        self.snap
+            .as_ref()
+            .map_or_else(PackedVector3Array::new, |s| {
+                s.colony
+                    .iter()
+                    .map(|c| {
+                        let l = |k: usize| c.prev[k] + (c.pos[k] - c.prev[k]) * a;
+                        Vector3::new(l(0), l(1), l(2))
+                    })
+                    .collect()
+            })
+    }
+
+    /// Orders units to walk to (x, z). With `queue`, units already moving add
+    /// it as their next waypoint.
+    #[func]
+    fn order_move(&self, ids: PackedInt64Array, x: f32, z: f32, queue: bool) {
+        if let Some(r) = &self.runner {
+            r.command(Command::Order {
+                units: to_ids(&ids),
+                order: Order::Move(V2::new(x, z)),
+                queue,
+            });
+        }
+    }
+
+    /// Orders units to hold ground where they stand.
+    #[func]
+    fn order_hold(&self, ids: PackedInt64Array) {
+        if let Some(r) = &self.runner {
+            r.command(Command::HoldHere {
+                units: to_ids(&ids),
+                leash: 4.0,
+            });
+        }
+    }
+
+    /// Turns scheduled enemy spawning (trickle and waves) on or off.
+    #[func]
+    fn set_spawning(&self, on: bool) {
+        if let Some(r) = &self.runner {
+            r.command(Command::SetSpawning(on));
+        }
+    }
+
+    /// Launches a wave of `count` units now, split over the spawn nodes.
+    #[func]
+    fn wave(&self, count: i64) {
+        if let Some(r) = &self.runner {
+            r.command(Command::Wave(count.clamp(0, 200_000) as u32));
+        }
     }
 
     #[func]
@@ -148,6 +290,8 @@ impl Battle {
             "colony_units" => s.colony_units as i64,
             "hive_units" => s.hive_units as i64,
             "speed" => self.speed as i64,
+            "spawning" => s.spawning,
+            "next_wave_s" => s.next_wave_s,
         }
     }
 
@@ -189,6 +333,13 @@ impl Battle {
             r.send(Control::SetSpeed(self.speed));
         }
     }
+}
+
+fn to_ids(ids: &PackedInt64Array) -> Vec<UnitId> {
+    ids.as_slice()
+        .iter()
+        .map(|b| UnitId::from_bits(*b as u64))
+        .collect()
 }
 
 impl Battle {

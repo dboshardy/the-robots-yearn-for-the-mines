@@ -11,8 +11,9 @@ var _line := LineEdit.new()
 const HELP := """Commands:
   help                         this list
   spawn <kind> <count> [x z] [spread]   kinds: drone, walker, crew
-  wave <count>                 drones from all four map edges
+  wave <count>                 a wave of drones now, split over the spawn nodes
   stress <count>               remove all Hive, then wave <count>
+  spawning on|off              scheduled spawning (trickle and waves)
   kill hive|colony             remove every unit of a side
   speed 1|2|3                  game speed
   threads <n>                  restart the battle with n worker threads (0 = default)
@@ -93,14 +94,19 @@ func run(text: String) -> String:
 		"wave":
 			if a.size() < 2:
 				return "usage: wave <count>"
-			wave(int(a[1]))
+			battle.wave(int(a[1]))
 			return "wave of %d drones" % int(a[1])
 		"stress":
 			if a.size() < 2:
 				return "usage: stress <count>"
 			battle.kill_team("hive")
-			wave(int(a[1]))
+			battle.wave(int(a[1]))
 			return "stress test: %d drones" % int(a[1])
+		"spawning":
+			if a.size() < 2 or not a[1] in ["on", "off"]:
+				return "usage: spawning on|off"
+			battle.set_spawning(a[1] == "on")
+			return "scheduled spawning %s" % a[1]
 		"kill":
 			if a.size() < 2 or not battle.kill_team(a[1]):
 				return "usage: kill hive|colony"
@@ -115,12 +121,3 @@ func run(text: String) -> String:
 			restart_requested.emit(n)
 			return "restarted with %d worker threads" % (n if n > 0 else Battle.default_threads())
 	return "unknown command %s; type help" % a[0]
-
-
-## Drones from the four map edges, split evenly.
-func wave(count: int) -> void:
-	var edge := 140.0
-	var per := count / 4
-	var spread := 10.0 + sqrt(float(per)) * 0.9
-	for c in [Vector2(edge, 0), Vector2(-edge, 0), Vector2(0, edge), Vector2(0, -edge)]:
-		battle.spawn("drone", c.x, c.y, per, spread)

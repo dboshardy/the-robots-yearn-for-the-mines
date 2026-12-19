@@ -52,6 +52,9 @@ pub struct Units {
     pub prev_heading: Vec<f32>,
     pub hp: Vec<f32>,
     pub order: Vec<Order>,
+    /// Queued Move targets after the current order (Shift-click). Empty for
+    /// almost every unit, so it costs no allocation.
+    pub waypoints: Vec<Vec<V2>>,
 
     // Id table.
     slot_dense: Vec<u32>,
@@ -93,6 +96,7 @@ impl Units {
         self.prev_heading.push(heading);
         self.hp.push(stats.max_hp);
         self.order.push(Order::Idle);
+        self.waypoints.push(Vec::new());
         id
     }
 
@@ -123,6 +127,7 @@ impl Units {
         self.prev_heading.swap_remove(i);
         self.hp.swap_remove(i);
         self.order.swap_remove(i);
+        self.waypoints.swap_remove(i);
         if i != last {
             let moved = self.id[i];
             self.slot_dense[moved.slot as usize] = i as u32;

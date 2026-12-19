@@ -3,12 +3,16 @@
 // distance so it stays readable when zoomed out.
 
 global uniform float tick_alpha;
+#ifdef UNIT_INTERP
+#include "res://shaders/walk.gdshaderinc"
+#endif
 uniform vec4 outline_color : source_color = vec4(0.06, 0.05, 0.06, 1.0);
 uniform float width = 0.06;
 
 void vertex() {
 	vec3 n = CUSTOM0.xyz;
 #ifdef UNIT_INTERP
+	VERTEX = walk(VERTEX, INSTANCE_CUSTOM, TIME, INSTANCE_ID);
 	float back = 1.0 - tick_alpha;
 	float r = -INSTANCE_CUSTOM.w * back;
 	float c = cos(r);

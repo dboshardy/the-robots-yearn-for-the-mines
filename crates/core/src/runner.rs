@@ -11,7 +11,9 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::command::Command;
+use crate::math::V2;
 use crate::snapshot::Snapshot;
+use crate::terrain::Terrain;
 use crate::tick::step;
 use crate::world::World;
 use crate::TICK_HZ;
@@ -28,6 +30,8 @@ pub struct Runner {
     stop: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
     threads: usize,
+    terrain: Arc<Terrain>,
+    spawn_nodes: Vec<V2>,
 }
 
 /// Worker threads to use when none is given: all cores but one, so the
@@ -46,12 +50,16 @@ impl Runner {
         let (tx, rx) = channel();
         let latest = Arc::new(Mutex::new(Arc::new(Snapshot::default())));
         let stop = Arc::new(AtomicBool::new(false));
+        // Built here so the front end can read the map before the first tick.
+        let world = World::new(seed);
+        let terrain = world.terrain.clone();
+        let spawn_nodes = world.spawner.nodes.iter().map(|n| n.pos).collect();
         let handle = {
             let latest = latest.clone();
             let stop = stop.clone();
             std::thread::Builder::new()
                 .name("game-core".into())
-                .spawn(move || run(seed, threads, rx, latest, stop))
+                .spawn(move || run(world, threads, rx, latest, stop))
                 .expect("spawn game core thread")
         };
         Runner {
@@ -60,7 +68,19 @@ impl Runner {
             stop,
             handle: Some(handle),
             threads,
+            terrain,
+            spawn_nodes,
         }
+    }
+
+    /// The battle map. Fixed for the session.
+    pub fn terrain(&self) -> &Terrain {
+        &self.terrain
+    }
+
+    /// Where enemy spawn nodes sit.
+    pub fn spawn_nodes(&self) -> &[V2] {
+        &self.spawn_nodes
     }
 
     pub fn threads(&self) -> usize {
@@ -93,7 +113,7 @@ impl Drop for Runner {
 }
 
 fn run(
-    seed: u64,
+    mut world: World,
     threads: usize,
     rx: Receiver<Control>,
     latest: Arc<Mutex<Arc<Snapshot>>>,
@@ -104,7 +124,6 @@ fn run(
         .thread_name(|i| format!("game-worker-{i}"))
         .build()
         .expect("build worker pool");
-    let mut world = World::new(seed);
     let mut speed = 1u32;
     let mut next = Instant::now();
     while !stop.load(Ordering::Relaxed) {
@@ -137,7 +156,6 @@ fn run(
 mod tests {
     use super::*;
     use crate::kinds::UnitKind;
-    use crate::math::V2;
 
     #[test]
     fn runner_ticks_and_publishes_snapshots() {
