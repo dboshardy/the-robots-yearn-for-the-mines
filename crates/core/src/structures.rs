@@ -26,10 +26,11 @@ pub enum StructKind {
     Hub = 9,
     DrillSmall = 10,
     CrystalDrill = 11,
+    Depot = 12,
 }
 
 impl StructKind {
-    pub const ALL: [StructKind; 12] = [
+    pub const ALL: [StructKind; 13] = [
         StructKind::Core,
         StructKind::Wall,
         StructKind::MachineGun,
@@ -42,6 +43,7 @@ impl StructKind {
         StructKind::Hub,
         StructKind::DrillSmall,
         StructKind::CrystalDrill,
+        StructKind::Depot,
     ];
 
     pub fn from_u8(v: u8) -> Option<StructKind> {
@@ -66,6 +68,7 @@ impl StructKind {
             StructKind::Hub => "hub",
             StructKind::DrillSmall => "drill_small",
             StructKind::CrystalDrill => "crystal_drill",
+            StructKind::Depot => "depot",
         }
     }
 
@@ -82,6 +85,7 @@ impl StructKind {
             StructKind::Hub => 500.0,
             StructKind::DrillSmall => 500.0,
             StructKind::CrystalDrill => 700.0,
+            StructKind::Depot => 1000.0,
         }
     }
 
@@ -100,6 +104,7 @@ impl StructKind {
             StructKind::Hub => 60.0,
             StructKind::DrillSmall => 90.0,
             StructKind::CrystalDrill => 200.0,
+            StructKind::Depot => 150.0,
         }
     }
 
@@ -119,7 +124,10 @@ impl StructKind {
             StructKind::Core => 5,
             StructKind::Wall | StructKind::Conveyor => 0,
             StructKind::MachineGun | StructKind::Autocannon | StructKind::Mortar => 2,
-            StructKind::DrillLarge | StructKind::MunitionsPlant | StructKind::CrystalDrill => 3,
+            StructKind::DrillLarge
+            | StructKind::MunitionsPlant
+            | StructKind::CrystalDrill
+            | StructKind::Depot => 3,
             StructKind::Factory => 4,
             StructKind::Hub | StructKind::DrillSmall => 2,
         }
@@ -133,6 +141,7 @@ impl StructKind {
             StructKind::MachineGun | StructKind::Autocannon | StructKind::Mortar => (2, 2),
             StructKind::Hub => (3, 3),
             StructKind::MunitionsPlant => (2, 2),
+            StructKind::Depot => (2, 2),
             StructKind::DrillLarge => (0, 2),
             StructKind::DrillSmall | StructKind::CrystalDrill => (0, 1),
             StructKind::Wall | StructKind::Conveyor | StructKind::Factory => (0, 0),
@@ -174,6 +183,52 @@ pub const WALL_MIN: f32 = 2.0;
 /// the firing arc is 270 degrees, centered on the facing.
 pub const WALL_GUN_HALF_ARC: f32 = 3.0 * std::f32::consts::FRAC_PI_4;
 
+/// What a gun is told to shoot.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub enum FireOrder {
+    /// Any target in range and arc.
+    #[default]
+    Free,
+    /// Never fire.
+    Hold,
+    /// This unit (id bits) while it lives and is in reach, then free fire.
+    Focus(u64),
+    /// Only targets inside a wedge: edges at `from` and `from + sweep`
+    /// radians (sweep may be negative), out to `range` meters.
+    Field { from: f32, sweep: f32, range: f32 },
+    /// Prefer targets within [`COVER_RADIUS`] of the point.
+    Cover(V2),
+    /// Mortars: shell these points in turn, targets or not.
+    Spot { points: Vec<V2>, next: usize },
+}
+
+/// Cover point: targets this close to the point come first, meters.
+pub const COVER_RADIUS: f32 = 14.0;
+
+impl FireOrder {
+    pub fn code(&self) -> u8 {
+        match self {
+            FireOrder::Free => 0,
+            FireOrder::Hold => 1,
+            FireOrder::Focus(_) => 2,
+            FireOrder::Field { .. } => 3,
+            FireOrder::Cover(_) => 4,
+            FireOrder::Spot { .. } => 5,
+        }
+    }
+
+    pub fn name(&self) -> &'static str {
+        match self {
+            FireOrder::Free => "free fire",
+            FireOrder::Hold => "hold fire",
+            FireOrder::Focus(_) => "focus target",
+            FireOrder::Field { .. } => "field of fire",
+            FireOrder::Cover(_) => "cover point",
+            FireOrder::Spot { .. } => "fire at spot",
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Structure {
     pub id: u32,
@@ -199,6 +254,8 @@ pub struct Structure {
     pub target: u64,
     /// Supply, construction and production state.
     pub eco: crate::economy::Eco,
+    /// Guns: what to shoot.
+    pub fire: FireOrder,
 }
 
 impl Structure {
@@ -217,6 +274,10 @@ impl Structure {
             ..Default::default()
         };
         eco.status = crate::economy::Status::NeedsKit;
+        if kind == StructKind::Depot {
+            eco.target[crate::economy::Item::Ore as usize] = crate::economy::DEPOT_ORE;
+            eco.target[crate::economy::Item::Ammo as usize] = crate::economy::DEPOT_AMMO;
+        }
         Structure {
             id,
             kind,
@@ -232,6 +293,7 @@ impl Structure {
             cooldown: 0.0,
             target: 0,
             eco,
+            fire: FireOrder::Free,
         }
     }
 

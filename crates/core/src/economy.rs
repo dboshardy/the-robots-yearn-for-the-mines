@@ -45,6 +45,7 @@ pub const ITEMS: usize = 3;
 pub const ORE: u8 = 1;
 pub const CRYSTAL: u8 = 2;
 pub const AMMO: u8 = 4;
+pub const ALL_ITEMS: u8 = ORE | CRYSTAL | AMMO;
 
 impl Item {
     pub const ALL: [Item; ITEMS] = [Item::Ore, Item::Crystal, Item::Ammo];
@@ -85,6 +86,97 @@ pub const BOT_ORE: f32 = 60.0;
 pub const BOT_TIME: f32 = 10.0;
 /// Factory queue length.
 pub const QUEUE_MAX: usize = 5;
+/// Sites this close to the Core build from its store, meters.
+pub const CORE_REACH: f32 = 64.0;
+/// Sites this close to a depot build from the depot's stock, and guns this
+/// close draw ammunition from it, meters.
+pub const DEPOT_REACH: f32 = 32.0;
+/// A new depot's target stock: ore, and ammunition crates.
+pub const DEPOT_ORE: u16 = 300;
+pub const DEPOT_AMMO: u16 = 24;
+/// Crates a depot hands out per resupply pass (every half second).
+const RESUPPLY_CRATES: u16 = 2;
+/// Guns below this magazine fill are resupplied by a depot.
+const RESUPPLY_BELOW: f32 = 0.7;
+
+/// What a site's area needs, shown on the Core and on depots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum SiteStatus {
+    #[default]
+    None = 0,
+    /// Built, and ammunition arrives by conveyor.
+    SelfSustaining = 1,
+    /// Guns or the depot run low with no line bringing ammunition.
+    NeedsSupply = 2,
+    /// Sites in the area are still being built.
+    UnderConstruction = 3,
+}
+
+impl SiteStatus {
+    pub fn name(self) -> &'static str {
+        match self {
+            SiteStatus::None => "",
+            SiteStatus::SelfSustaining => "self-sustaining",
+            SiteStatus::NeedsSupply => "needs supply",
+            SiteStatus::UnderConstruction => "under construction",
+        }
+    }
+}
+
+/// Where a site draws construction ore from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Source {
+    /// The Core's store.
+    Bank,
+    /// A depot's stock.
+    Depot(u32),
+}
+
+/// Production over the last minute, by second.
+#[derive(Clone, Debug, Default)]
+pub struct Prod {
+    /// Ore mined, crystals mined, rounds made, rounds fired, ore spent on
+    /// construction and repair, this second.
+    pub now: [f32; PROD_STATS],
+    pub hist: VecDeque<[f32; PROD_STATS]>,
+    /// Since landing.
+    pub total: [f32; PROD_STATS],
+}
+
+pub const PROD_STATS: usize = 5;
+pub const P_ORE: usize = 0;
+pub const P_CRYSTAL: usize = 1;
+pub const P_AMMO_MADE: usize = 2;
+pub const P_AMMO_USED: usize = 3;
+pub const P_ORE_SPENT: usize = 4;
+
+impl Prod {
+    pub fn add(&mut self, k: usize, v: f32) {
+        self.now[k] += v;
+        self.total[k] += v;
+    }
+
+    /// Closes a second.
+    pub fn roll(&mut self) {
+        self.hist.push_back(self.now);
+        if self.hist.len() > 60 {
+            self.hist.pop_front();
+        }
+        self.now = [0.0; PROD_STATS];
+    }
+
+    /// Totals over the last minute.
+    pub fn last_minute(&self) -> [f32; PROD_STATS] {
+        let mut out = self.now;
+        for h in &self.hist {
+            for k in 0..PROD_STATS {
+                out[k] += h[k];
+            }
+        }
+        out
+    }
+}
 
 /// Ore per second from a drill at richness 1.
 pub fn drill_rate(kind: StructKind) -> f32 {
@@ -142,6 +234,8 @@ pub enum Status {
     Depleted = 10,
     /// A conveyor or building with no line where it needs one.
     Unlinked = 11,
+    /// A site with neither the Core nor a depot in reach to build from.
+    OutOfReach = 12,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -220,6 +314,18 @@ pub struct Eco {
     pub deposit: Option<usize>,
     /// Seconds without input (plant).
     pub starved_t: f32,
+    /// Item bits this hub or conveyor does not let through.
+    pub block: u8,
+    /// Hubs: fill outputs in order instead of splitting evenly.
+    pub priority: bool,
+    /// Depots: ore in stock, and target stock per item kind (ore, unused,
+    /// ammunition crates). Crates in stock are `store[Ammo]`.
+    pub ore: f32,
+    pub target: [u16; ITEMS],
+    /// Depots: item bits wanted now (below target).
+    pub hungry: u8,
+    /// Core and depots: the state of their area.
+    pub site: SiteStatus,
 }
 
 impl Eco {
@@ -255,7 +361,26 @@ fn produces(kind: StructKind) -> u8 {
 
 /// Nodes that pass on what they do not use.
 fn forwards(kind: StructKind) -> bool {
-    matches!(kind, StructKind::Core | StructKind::Hub) || kind.weapon().is_some()
+    matches!(kind, StructKind::Core | StructKind::Hub | StructKind::Depot)
+        || kind.weapon().is_some()
+}
+
+/// Depot wants with some slack, so a full depot does not flip on and off
+/// with every item.
+fn hunger(e: &Eco) -> u8 {
+    let mut h = 0;
+    let want = |have: f32, target: u16, on: bool| {
+        let t = target as f32;
+        have < t * 0.8 || (on && have < t)
+    };
+    if want(e.ore, e.target[Item::Ore as usize], e.hungry & ORE != 0) {
+        h |= ORE;
+    }
+    let crates = e.store[Item::Ammo as usize] as f32;
+    if want(crates, e.target[Item::Ammo as usize], e.hungry & AMMO != 0) {
+        h |= AMMO;
+    }
+    h
 }
 
 pub fn is_worker(kind: UnitKind) -> bool {
@@ -440,6 +565,7 @@ pub fn plan_link(
         Some(match kind {
             StructKind::MunitionsPlant => ORE,
             StructKind::Hub => ORE | AMMO | CRYSTAL,
+            StructKind::Depot => ORE | AMMO,
             _ => AMMO,
         })
     };
@@ -508,9 +634,16 @@ impl World {
                 let (w, p) = if !e.built {
                     (0, 0)
                 } else if let Some(b) = &e.belt {
-                    (link_bits(b.to, &wants), link_bits(b.from, &prov))
+                    (
+                        link_bits(b.to, &wants) & !e.block,
+                        link_bits(b.from, &prov) & !e.block,
+                    )
                 } else {
-                    let mut w = consumes(s.kind);
+                    let mut w = if s.kind == StructKind::Depot {
+                        e.hungry
+                    } else {
+                        consumes(s.kind)
+                    };
                     let mut p = produces(s.kind);
                     if forwards(s.kind) {
                         for &o in &e.outs {
@@ -520,7 +653,7 @@ impl World {
                             p |= prov[i as usize];
                         }
                     }
-                    (w, p)
+                    (w & !e.block, p & !e.block)
                 };
                 if w != wants[id] || p != prov[id] {
                     wants[id] = w;
@@ -747,7 +880,21 @@ impl World {
                     false
                 }
             }
-            StructKind::Hub => forward(e),
+            StructKind::Hub => item.bit() & e.block == 0 && forward(e),
+            // Depots stop asking for an item at its target, but take what
+            // is already on the way, up to twice the target, so a belt is
+            // never left blocked by items sent before a rule changed.
+            StructKind::Depot => match item {
+                Item::Ore if e.ore < (e.target[k] as f32 * 2.0).max(1.0) => {
+                    e.ore += 1.0;
+                    true
+                }
+                Item::Ammo if e.store[k] < e.target[k].saturating_mul(2).max(1) => {
+                    e.store[k] += 1;
+                    true
+                }
+                _ => forward(e),
+            },
             kind if kind.weapon().is_some() => {
                 let cap = magazine(kind.weapon().expect("armed"));
                 if item == Item::Ammo && (e.mag + AMMO_PER_CRATE <= cap || infinite) {
@@ -781,38 +928,120 @@ impl World {
             self.bank.ore = self.bank.ore.max(1_000_000.0);
             self.bank.crystals = self.bank.crystals.max(1_000_000.0);
         }
+        // Checked before anything is spent this tick.
+        if self.landed.is_some()
+            && !self.defeated
+            && !self.debug
+            && self.bank.ore >= self.extraction_target
+        {
+            self.won = true;
+        }
+        let mut hungry_changed = false;
+        for s in self.structures.iter_mut().flatten() {
+            if s.kind == StructKind::Depot {
+                let h = hunger(&s.eco);
+                if h != s.eco.hungry {
+                    s.eco.hungry = h;
+                    hungry_changed = true;
+                }
+            }
+        }
+        if hungry_changed {
+            self.recompute_links();
+        }
         self.construct();
         self.produce();
         self.move_belts();
         self.emit();
         self.factories();
+        if self.tick.is_multiple_of(10) {
+            self.resupply();
+        }
+
+        if self.tick.is_multiple_of(crate::TICK_HZ as u64) && self.landed.is_some() {
+            self.prod.roll();
+        }
         if self.links_dirty {
             self.recompute_links();
         }
         self.statuses();
     }
 
+    /// Where a site of `kind` at `p` draws ore from. Conveyors and depots
+    /// build from the Core's store anywhere: they are how the colony
+    /// reaches out. Everything else needs the Core or a built depot in
+    /// reach; of several depots, the best stocked.
+    pub fn source_for(&self, kind: StructKind, p: V2) -> Option<Source> {
+        if matches!(kind, StructKind::Conveyor | StructKind::Depot) || self.debug {
+            return Some(Source::Bank);
+        }
+        if self.core_id.is_some() && p.dist(self.core_pos) <= CORE_REACH {
+            return Some(Source::Bank);
+        }
+        self.structures
+            .iter()
+            .flatten()
+            .filter(|d| d.kind == StructKind::Depot && d.eco.built)
+            .filter(|d| d.pos.dist(p) <= DEPOT_REACH)
+            .max_by(|a, b| a.eco.ore.total_cmp(&b.eco.ore).then(b.id.cmp(&a.id)))
+            .map(|d| Source::Depot(d.id))
+    }
+
+    /// Ore available at a source.
+    fn source_ore(&self, src: Source) -> f32 {
+        match src {
+            Source::Bank => self.bank.ore.max(0.0),
+            Source::Depot(id) => self.eco(id).map_or(0.0, |e| e.ore.max(0.0)),
+        }
+    }
+
+    fn spend(&mut self, src: Source, ore: f32) {
+        match src {
+            Source::Bank => self.bank.ore -= ore,
+            Source::Depot(id) => {
+                if let Some(e) = self.eco_mut(id) {
+                    e.ore -= ore;
+                }
+            }
+        }
+        self.prod.add(P_ORE_SPENT, ore);
+    }
+
     fn construct(&mut self) {
         let debug = self.debug;
         let mut finished = false;
-        for s in self.structures.iter_mut().flatten() {
-            if s.eco.built {
-                continue;
-            }
+        for id in 0..self.structures.len() as u32 {
+            let (kind, pos) = match self.structure(id) {
+                Some(s) if !s.eco.built => (s.kind, s.pos),
+                _ => continue,
+            };
             if debug {
+                let s = self.structures[id as usize].as_mut().expect("site exists");
                 self.bank.ore -= (s.eco.cost - s.eco.paid).max(0.0).min(self.bank.ore);
                 s.finish();
                 finished = true;
                 continue;
             }
+            let src = self.source_for(kind, pos);
+            let s = self.structures[id as usize].as_ref().expect("site exists");
             if !s.eco.kit {
-                s.eco.status = Status::NeedsKit;
+                let st = if src.is_none() {
+                    Status::OutOfReach
+                } else {
+                    Status::NeedsKit
+                };
+                self.eco_mut(id).expect("site exists").status = st;
                 continue;
             }
+            let Some(src) = src else {
+                self.eco_mut(id).expect("site exists").status = Status::OutOfReach;
+                continue;
+            };
             let left = (s.eco.cost - s.eco.paid).max(0.0);
-            let spend = (BUILD_RATE * TICK_DT).min(left).min(self.bank.ore.max(0.0));
+            let spend = (BUILD_RATE * TICK_DT).min(left).min(self.source_ore(src));
+            self.spend(src, spend);
+            let s = self.structures[id as usize].as_mut().expect("site exists");
             s.eco.paid += spend;
-            self.bank.ore -= spend;
             s.hp = (s.hp + s.max_hp() * 0.9 * spend / s.eco.cost.max(1.0)).min(s.max_hp());
             if s.eco.paid >= s.eco.cost - 1e-3 {
                 s.finish();
@@ -831,7 +1060,52 @@ impl World {
         }
     }
 
+    /// Depots hand ammunition crates to guns in reach that run low.
+    fn resupply(&mut self) {
+        if self.infinite_ammo {
+            return;
+        }
+        let depots: Vec<(u32, V2)> = self
+            .structures
+            .iter()
+            .flatten()
+            .filter(|d| d.kind == StructKind::Depot && d.eco.built)
+            .filter(|d| d.eco.store[Item::Ammo as usize] > 0)
+            .map(|d| (d.id, d.pos))
+            .collect();
+        for (did, dp) in depots {
+            let mut left = RESUPPLY_CRATES;
+            let mut guns: Vec<(f32, u32)> = self
+                .structures
+                .iter()
+                .flatten()
+                .filter(|g| g.eco.built && g.pos.dist(dp) <= DEPOT_REACH)
+                .filter_map(|g| {
+                    let w = g.kind.weapon()?;
+                    let fill = g.eco.mag / magazine(w);
+                    (fill < RESUPPLY_BELOW).then_some((fill, g.id))
+                })
+                .collect();
+            guns.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            for (_, gid) in guns {
+                let have = self.eco(did).map_or(0, |e| e.store[Item::Ammo as usize]);
+                if left == 0 || have == 0 {
+                    break;
+                }
+                if let Some(e) = self.eco_mut(gid) {
+                    e.mag += AMMO_PER_CRATE;
+                }
+                if let Some(e) = self.eco_mut(did) {
+                    e.store[Item::Ammo as usize] -= 1;
+                }
+                left -= 1;
+            }
+        }
+    }
+
     fn produce(&mut self) {
+        let mut mined = [0.0f32; ITEMS];
+        let mut made = 0.0;
         for i in 0..self.structures.len() {
             let Some(s) = self.structures[i].as_mut() else {
                 continue;
@@ -856,6 +1130,7 @@ impl World {
                             s.eco.timer -= 1.0;
                             s.eco.out[k] += 1;
                             d.amount -= 1.0;
+                            mined[k] += 1.0;
                         }
                     }
                 }
@@ -868,6 +1143,7 @@ impl World {
                             s.eco.timer -= 1.0;
                             s.eco.store[o] -= 1;
                             s.eco.out[a] += 1;
+                            made += AMMO_PER_CRATE;
                         }
                     } else if s.eco.store[o] == 0 {
                         s.eco.starved_t += TICK_DT;
@@ -876,6 +1152,9 @@ impl World {
                 _ => {}
             }
         }
+        self.prod.add(P_ORE, mined[Item::Ore as usize]);
+        self.prod.add(P_CRYSTAL, mined[Item::Crystal as usize]);
+        self.prod.add(P_AMMO_MADE, made);
     }
 
     fn move_belts(&mut self) {
@@ -914,7 +1193,9 @@ impl World {
         for id in 0..self.structures.len() as u32 {
             let (outs, rr, kind) = match self.structure(id) {
                 Some(s) if s.eco.built && !s.eco.outs.is_empty() => {
-                    (s.eco.outs.clone(), s.eco.rr, s.kind)
+                    // Priority: always offer to the first output first.
+                    let rr = if s.eco.priority { 0 } else { s.eco.rr };
+                    (s.eco.outs.clone(), rr, s.kind)
                 }
                 _ => continue,
             };
@@ -998,10 +1279,20 @@ impl World {
 
     fn statuses(&mut self) {
         let infinite = self.infinite_ammo;
+        // Depots with crates in stock: guns in their reach are supplied.
+        let stocked: Vec<V2> = self
+            .structures
+            .iter()
+            .flatten()
+            .filter(|d| d.kind == StructKind::Depot && d.eco.built)
+            .filter(|d| d.eco.store[Item::Ammo as usize] > 0)
+            .map(|d| d.pos)
+            .collect();
         for s in self.structures.iter_mut().flatten() {
+            let depot_near = stocked.iter().any(|d| d.dist(s.pos) <= DEPOT_REACH);
             let e = &mut s.eco;
             if !e.built {
-                if !e.kit && e.status != Status::NeedsKit {
+                if !e.kit && !matches!(e.status, Status::NeedsKit | Status::OutOfReach) {
                     e.status = Status::NeedsKit;
                 }
                 continue;
@@ -1049,7 +1340,7 @@ impl World {
                         Status::Ok
                     } else if e.mag < ammo_per_shot(w) {
                         Status::NoAmmo
-                    } else if e.provides & AMMO == 0 {
+                    } else if e.provides & AMMO == 0 && !depot_near {
                         Status::NoSupply
                     } else if e.mag < magazine(w) * 0.3 {
                         Status::LowAmmo
@@ -1066,6 +1357,66 @@ impl World {
                 }
                 _ => Status::Ok,
             };
+        }
+        self.site_statuses();
+    }
+
+    /// The state of the area around the Core and each depot.
+    fn site_statuses(&mut self) {
+        let hubs: Vec<(u32, V2, f32)> = self
+            .structures
+            .iter()
+            .flatten()
+            .filter(|s| s.kind == StructKind::Core || s.kind == StructKind::Depot)
+            .map(|s| {
+                let r = if s.kind == StructKind::Core {
+                    CORE_REACH
+                } else {
+                    DEPOT_REACH
+                };
+                (s.id, s.pos, r)
+            })
+            .collect();
+        for (id, at, r) in hubs {
+            let mut building = false;
+            let mut short = false;
+            for s in self.structures.iter().flatten() {
+                if s.pos.dist(at) > r {
+                    continue;
+                }
+                if !s.eco.built {
+                    building = true;
+                }
+                if s.kind.weapon().is_some()
+                    && s.eco.built
+                    && matches!(s.eco.status, Status::NoAmmo | Status::NoSupply)
+                {
+                    short = true;
+                }
+            }
+            let me = self.structure(id).expect("listed");
+            if me.kind == StructKind::Depot {
+                let e = &me.eco;
+                let crates = e.store[Item::Ammo as usize];
+                let target = e.target[Item::Ammo as usize];
+                // A depot is self-sustaining only with a line that brings
+                // ammunition, or a full stock.
+                if !e.built {
+                    building = true;
+                } else if e.provides & AMMO == 0 && crates < target {
+                    short = true;
+                }
+            }
+            let site = if building {
+                SiteStatus::UnderConstruction
+            } else if short {
+                SiteStatus::NeedsSupply
+            } else {
+                SiteStatus::SelfSustaining
+            };
+            if let Some(e) = self.eco_mut(id) {
+                e.site = site;
+            }
         }
     }
 
@@ -1137,6 +1488,10 @@ impl World {
                 continue;
             }
             let id = job - 1;
+            let src = self
+                .structure(id)
+                .and_then(|s| self.source_for(s.kind, s.pos));
+            let src_ore = src.map_or(0.0, |x| self.source_ore(x));
             let at = self.units.job_at[i];
             let near = self.units.pos[i].dist(at) <= WORK_REACH;
             let Some(s) = self
@@ -1161,13 +1516,16 @@ impl World {
                 let mut heal = REPAIR_RATE * TICK_DT;
                 heal = heal.min(s.max_hp() - s.hp);
                 if !debug {
-                    heal = heal.min(self.bank.ore.max(0.0) / REPAIR_ORE_PER_HP);
-                    self.bank.ore -= heal * REPAIR_ORE_PER_HP;
+                    heal = heal.min(src_ore / REPAIR_ORE_PER_HP);
                 }
                 s.hp += heal;
-                if s.hp >= s.max_hp() - 1e-3 || heal <= 0.0 {
+                let done = s.hp >= s.max_hp() - 1e-3 || heal <= 0.0;
+                if done {
                     s.eco.claimed = 0;
                     self.units.job[i] = 0;
+                }
+                if let (false, Some(src)) = (debug, src) {
+                    self.spend(src, heal * REPAIR_ORE_PER_HP);
                 }
             } else {
                 s.eco.claimed = 0;
@@ -1510,5 +1868,175 @@ mod tests {
         assert!(!s.eco.built);
         run(&mut w, 30.0);
         assert!(w.structure(line).unwrap().eco.built, "wreck not rebuilt");
+    }
+
+    /// Places a structure and fails the test if it is refused.
+    fn put(w: &mut World, kind: StructKind, a: V2, b: V2) -> u32 {
+        w.place(kind, a, b, 0.0)
+            .unwrap_or_else(|e| panic!("{kind:?} at {a:?}: {e:?}"))
+    }
+
+    #[test]
+    fn an_outpost_is_built_supplied_and_held() {
+        let mut w = landed();
+        w.apply(&Command::SetSpawning(false));
+        let plant = ids(&w, StructKind::MunitionsPlant)[0];
+        let core = w.core_id.unwrap();
+        // A second ore deposit 140 m out, past the Core's reach.
+        w.deposits.push(crate::map::Deposit {
+            kind: Resource::Ore,
+            pos: V2::new(10.0, -140.0),
+            radius: 6.0,
+            amount: 5000.0,
+            richness: 1.0,
+        });
+        let hub_at = V2::new(-12.0, -28.0);
+        let hub = put(&mut w, StructKind::Hub, hub_at, hub_at);
+        w.structures[hub as usize].as_mut().unwrap().finish();
+        w.links_dirty = true;
+        put(&mut w, StructKind::Conveyor, V2::ZERO, hub_at);
+        put(&mut w, StructKind::Conveyor, V2::new(0.0, -16.0), hub_at);
+        let depot_at = V2::new(-12.0, -140.0);
+        let depot = put(&mut w, StructKind::Depot, depot_at, depot_at);
+        put(&mut w, StructKind::Conveyor, hub_at, V2::new(-12.0, -70.0));
+        put(
+            &mut w,
+            StructKind::Conveyor,
+            V2::new(-12.0, -70.0),
+            V2::new(-12.0, -110.0),
+        );
+        put(
+            &mut w,
+            StructKind::Conveyor,
+            V2::new(-12.0, -110.0),
+            depot_at,
+        );
+        let g1 = put(
+            &mut w,
+            StructKind::MachineGun,
+            V2::new(-2.0, -152.0),
+            V2::ZERO,
+        );
+        let g2 = put(
+            &mut w,
+            StructKind::MachineGun,
+            V2::new(-22.0, -152.0),
+            V2::ZERO,
+        );
+        put(
+            &mut w,
+            StructKind::Wall,
+            V2::new(-34.0, -162.0),
+            V2::new(8.0, -162.0),
+        );
+        let drill_at = V2::new(10.0, -140.0);
+        let drill = put(&mut w, StructKind::DrillSmall, drill_at, drill_at);
+        put(&mut w, StructKind::Conveyor, drill_at, depot_at);
+        let _ = (core, plant);
+
+        // Guard the depot while it is built.
+        let walkers: Vec<_> = (0..w.units.len())
+            .filter(|&i| w.units.kind[i] == UnitKind::Walker)
+            .map(|i| w.units.id[i])
+            .collect();
+        w.apply(&Command::Order {
+            units: walkers.clone(),
+            order: Order::Guard {
+                id: depot,
+                at: V2::ZERO,
+            },
+            queue: false,
+        });
+        run(&mut w, 2.0);
+        // The guns wait: nothing in reach to build them from yet.
+        assert_eq!(w.structure(g1).unwrap().eco.status, Status::OutOfReach);
+        assert_eq!(
+            w.structure(depot).unwrap().eco.site,
+            SiteStatus::UnderConstruction
+        );
+
+        // A wave arrives while the outpost is going up.
+        run(&mut w, 60.0);
+        w.apply(&Command::Spawn {
+            kind: UnitKind::Drone,
+            center: V2::new(-12.0, -200.0),
+            count: 60,
+            spread: 6.0,
+        });
+        let mut all_built = false;
+        for _ in 0..12 {
+            run(&mut w, 20.0);
+            all_built = w.structures.iter().flatten().all(|s| s.eco.built);
+            if all_built {
+                break;
+            }
+        }
+        assert!(all_built, "outpost not finished");
+        assert!(w.structure(depot).is_some(), "depot lost");
+        let near_depot = (0..w.units.len())
+            .filter(|&i| w.units.kind[i] == UnitKind::Walker)
+            .filter(|&i| w.units.pos[i].dist(depot_at) < 30.0)
+            .count();
+        assert!(near_depot >= 3, "walkers did not guard: {near_depot}");
+        assert_eq!(w.count_team(crate::kinds::Team::Hive), 0);
+
+        // Switch the branch to ammunition.
+        w.apply(&Command::HubRule {
+            id: hub,
+            filter: AMMO,
+            priority: false,
+        });
+        run(&mut w, 120.0);
+        let d = w.structure(depot).unwrap();
+        // Only ammunition comes down the branch now; ore comes from the
+        // outpost's own drill.
+        let branch = d.eco.ins[0];
+        assert_eq!(w.structure(branch).unwrap().eco.provides, AMMO);
+        for g in [g1, g2] {
+            let st = w.structure(g).unwrap().eco.status;
+            assert!(
+                matches!(st, Status::Ok | Status::LowAmmo),
+                "gun {g}: {st:?}"
+            );
+        }
+        assert_eq!(d.eco.site, SiteStatus::SelfSustaining);
+        assert!(w.structure(drill).unwrap().eco.built);
+    }
+
+    #[test]
+    fn hub_rules_filter_and_prioritize() {
+        let mut w = landed();
+        w.apply(&Command::SetSpawning(false));
+        w.apply(&Command::Debug(true));
+        let hub_at = V2::new(-12.0, -28.0);
+        let hub = put(&mut w, StructKind::Hub, hub_at, hub_at);
+        run(&mut w, 0.1);
+        put(&mut w, StructKind::Conveyor, V2::ZERO, hub_at);
+        let da_at = V2::new(-12.0, -64.0);
+        let db_at = V2::new(-44.0, -28.0);
+        let da = put(&mut w, StructKind::Depot, da_at, da_at);
+        let db = put(&mut w, StructKind::Depot, db_at, db_at);
+        put(&mut w, StructKind::Conveyor, hub_at, da_at);
+        put(&mut w, StructKind::Conveyor, hub_at, db_at);
+        run(&mut w, 0.1);
+        w.apply(&Command::HubRule {
+            id: hub,
+            filter: ALL_ITEMS,
+            priority: true,
+        });
+        run(&mut w, 50.0);
+        let ore = |w: &World, id: u32| w.structure(id).unwrap().eco.ore;
+        // Priority: the first output takes what it can before the second.
+        assert!(ore(&w, da) > ore(&w, db), "{} {}", ore(&w, da), ore(&w, db));
+        // Ammunition only: no more ore through the hub.
+        w.apply(&Command::HubRule {
+            id: hub,
+            filter: AMMO,
+            priority: false,
+        });
+        run(&mut w, 30.0);
+        let (oa, ob) = (ore(&w, da), ore(&w, db));
+        run(&mut w, 10.0);
+        assert_eq!((ore(&w, da), ore(&w, db)), (oa, ob));
     }
 }

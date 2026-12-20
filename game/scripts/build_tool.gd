@@ -2,9 +2,14 @@ class_name BuildTool
 extends Node3D
 ## Placing walls, conveyors, guns and buildings.
 ##
-## 1 wall, 2 machine gun, 3 autocannon, 4 mortar, 5 conveyor, 6 hub,
-## 7 small drill, 8 large drill, 9 crystal drill, 0 munitions plant,
-## B robotics factory, X demolish. Esc or right click leaves build mode.
+## B opens the build menu; then 1 wall, 2 machine gun, 3 autocannon,
+## 4 mortar, 5 conveyor, 6 hub, 7 small drill, 8 large drill, 9 crystal
+## drill, 0 munitions plant, F robotics factory, D depot. X demolish. Esc or
+## right click leaves build mode. With the menu closed, the number keys are
+## control groups.
+## Sites build from the Core's store within 64 m of the Core, or from a
+## built depot's stock within 32 m of it; elsewhere the ghost says "out of
+## supply reach" and shows those rings. Conveyors and depots build anywhere.
 ## Walls and conveyors: left-drag from start to end. Angles snap to 15
 ## degrees (G toggles snapping, hold Ctrl for a free angle). Wall ends snap
 ## to nearby wall ends and guns. Conveyors start on a building with a free
@@ -20,6 +25,8 @@ extends Node3D
 
 const M := preload("res://scripts/models.gd")
 const MODES := {
+	KEY_F: "factory_small",
+	KEY_D: "depot",
 	KEY_1: "wall",
 	KEY_2: "machine_gun",
 	KEY_3: "autocannon",
@@ -30,8 +37,6 @@ const MODES := {
 	KEY_8: "drill_large",
 	KEY_9: "crystal_drill",
 	KEY_0: "munitions_plant",
-	KEY_B: "factory_small",
-	KEY_X: "demolish",
 }
 const LABELS := {
 	"wall": "Wall",
@@ -45,6 +50,8 @@ const LABELS := {
 	"crystal_drill": "Crystal drill",
 	"munitions_plant": "Munitions plant",
 	"factory_small": "Robotics factory",
+	"depot": "Depot",
+	"menu": "Build",
 	"demolish": "Demolish",
 	"core": "Core",
 }
@@ -74,6 +81,7 @@ var _link_mat := _ghost_material(Color(0.3, 0.9, 1.0, 0.5))
 var _manual_mat := _ghost_material(Color(0.85, 0.55, 1.0, 0.4))
 var _ring_mat := _ghost_material(Color(1.0, 1.0, 1.0, 0.35))
 var _other_ring_mat := _ghost_material(Color(0.6, 0.8, 1.0, 0.18))
+var _reach_mat := _ghost_material(Color(1.0, 0.85, 0.3, 0.3))
 
 
 func _ready() -> void:
@@ -107,7 +115,9 @@ func _update_bar() -> void:
 		hud.build_text = ""
 		return
 	if mode == "":
-		hud.build_text = "Build: 1 wall  2 MG  3 autocannon  4 mortar  5 conveyor  6 hub  7 small drill  8 large drill  9 crystal drill  0 plant  B factory  X demolish"
+		hud.build_text = "B build   X demolish"
+	elif mode == "menu":
+		hud.build_text = "Build: 1 wall  2 MG  3 autocannon  4 mortar  5 conveyor  6 hub  7 small drill  8 large drill  9 crystal drill  0 plant  F factory  D depot   Esc close"
 	else:
 		var extra := ""
 		match mode:
@@ -125,8 +135,16 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		var k := (event as InputEventKey).keycode
-		if MODES.has(k):
-			_set_mode("" if mode == MODES[k] else MODES[k])
+		if k == KEY_B:
+			_set_mode("" if mode != "" else "menu")
+			get_viewport().set_input_as_handled()
+			return
+		if k == KEY_X:
+			_set_mode("" if mode == "demolish" else "demolish")
+			get_viewport().set_input_as_handled()
+			return
+		if mode != "" and MODES.has(k):
+			_set_mode("menu" if mode == MODES[k] else MODES[k])
 			get_viewport().set_input_as_handled()
 			return
 		if mode == "":
@@ -146,7 +164,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 		get_viewport().set_input_as_handled()
 		return
-	if mode == "":
+	if mode == "" or mode == "menu":
 		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
@@ -193,8 +211,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
+## True while a placement or demolish tool takes clicks.
+func placing() -> bool:
+	return mode != "" and mode != "menu"
+
+
 func _process(_delta: float) -> void:
-	if not enabled or mode == "" or battle == null:
+	if not enabled or not placing() or battle == null:
+		_clear_ghost()
 		return
 	var vp := get_viewport()
 	var hit = selection.ground_hit(vp.get_mouse_position())
@@ -229,6 +253,21 @@ func _process(_delta: float) -> void:
 				_label.position = r.pos + Vector3(0, 6, 0)
 		_:
 			_node_ghost(p)
+	if mode != "conveyor" and mode != "demolish" and mode != "depot" and not battle.in_reach(mode, p.x, p.y):
+		_label.text += "\nout of supply reach: build within %d m of the Core or %d m of a depot" % [
+			int(Battle.supply_reach().x), int(Battle.supply_reach().y)]
+		_label.modulate = Color(1, 0.8, 0.35)
+		_show_reach()
+
+
+## Rings around the Core and each depot: where sites can draw ore.
+func _show_reach() -> void:
+	var reach := Battle.supply_reach()
+	for id in structures.records:
+		var s: Dictionary = structures.records[id]
+		if s.kind == "core" or (s.kind == "depot" and s.built):
+			var r: float = reach.x if s.kind == "core" else reach.y
+			_add_ring(Vector3(s.pos.x, s.pos.y + 0.2, s.pos.z), r, _reach_mat)
 
 
 ## Wall end snapping: to a nearby wall end or gun, else to the 2 m grid.

@@ -8,13 +8,13 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use game_core::command::Command;
-use game_core::economy::{plan_belt, plan_link, Link};
+use game_core::economy::{plan_belt, plan_link, Link, SiteStatus, CORE_REACH, DEPOT_REACH};
 use game_core::kinds::{Team, UnitKind};
 use game_core::map::Resource;
 use game_core::math::V2;
 use game_core::runner::{default_threads, Control, Runner};
 use game_core::snapshot::{Snapshot, INSTANCE_FLOATS, ITEM_FLOATS};
-use game_core::structures::{StructKind, BELT_ORE_PER_M, WALL_ORE_PER_M};
+use game_core::structures::{FireOrder, StructKind, BELT_ORE_PER_M, WALL_ORE_PER_M};
 use game_core::units::{Order, UnitId};
 use game_core::world::{check_place, Event};
 use game_core::TICK_HZ;
@@ -44,7 +44,7 @@ impl Battle {
     const INSTANCE_FLOATS: i64 = INSTANCE_FLOATS as i64;
     /// Floats per structure in `structures`.
     #[constant]
-    const STRUCT_FLOATS: i64 = 24;
+    const STRUCT_FLOATS: i64 = 32;
     /// Floats per item in `items_buffer` (transform 12 + color 4).
     #[constant]
     const ITEM_FLOATS: i64 = 16;
@@ -450,7 +450,10 @@ impl Battle {
     /// progress, status (see `status_name`), magazine fill, free input
     /// ports, free output ports, units queued, queue progress, conveyor
     /// load, conveyor ends (1 nothing feeds the start + 2 the end leads
-    /// nowhere).
+    /// nowhere), fire order (see `fire_order`), site status (see
+    /// `site_name`), item bits let through (1 ore, 2 crystals, 4
+    /// ammunition), 1 if a hub fills its outputs in order, depot ore and
+    /// crates in stock, depot ore and crate targets.
     #[func]
     fn structures(&self) -> PackedFloat32Array {
         let Some(s) = &self.snap else {
@@ -483,6 +486,14 @@ impl Battle {
                 v.queue_t,
                 v.load,
                 (u8::from(v.start_free) + 2 * u8::from(v.end_free)) as f32,
+                v.fire as f32,
+                v.site as u8 as f32,
+                v.filter as f32,
+                if v.priority { 1.0 } else { 0.0 },
+                v.stock_ore,
+                v.stock_ammo as f32,
+                v.target_ore as f32,
+                v.target_ammo as f32,
             ]);
         }
         PackedFloat32Array::from(&out[..])
@@ -765,7 +776,228 @@ impl Battle {
             "debug" => s.debug,
             "waves_sent" => s.waves_sent as i64,
             "items" => (s.items.len() / ITEM_FLOATS) as i64,
+            "won" => s.won,
+            "extraction_target" => s.extraction_target,
+            "prod_minute" => &PackedFloat32Array::from(&s.prod_minute[..]).to_variant(),
+            "prod_total" => &PackedFloat32Array::from(&s.prod_total[..]).to_variant(),
         }
+    }
+
+    /// Site status names, indexed by the site status in `structures`.
+    #[func]
+    fn site_name(status: i64) -> GString {
+        u8::try_from(status)
+            .ok()
+            .map_or("", |v| match v {
+                1 => SiteStatus::SelfSustaining.name(),
+                2 => SiteStatus::NeedsSupply.name(),
+                3 => SiteStatus::UnderConstruction.name(),
+                _ => "",
+            })
+            .into()
+    }
+
+    /// A gun's fire order: code (0 free fire, 1 hold fire, 2 focus target,
+    /// 3 field of fire, 4 cover point, 5 fire at spot), name, and for a
+    /// field: from, sweep (radians) and range; for cover: point; for spot:
+    /// points.
+    #[func]
+    fn fire_order(&self, id: i64) -> VarDictionary {
+        let order = self
+            .snap
+            .as_ref()
+            .and_then(|s| s.fire_orders.iter().find(|(i, _)| *i as i64 == id))
+            .map_or(FireOrder::Free, |(_, o)| o.clone());
+        let mut d = vdict! {
+            "code" => order.code() as i64,
+            "name" => order.name(),
+        };
+        match order {
+            FireOrder::Field { from, sweep, range } => {
+                d.set("from", from);
+                d.set("sweep", sweep);
+                d.set("range", range);
+            }
+            FireOrder::Cover(p) => d.set("point", Vector2::new(p.x, p.y)),
+            FireOrder::Spot { points, next } => {
+                let pts: PackedVector2Array =
+                    points.iter().map(|p| Vector2::new(p.x, p.y)).collect();
+                d.set("points", &pts.to_variant());
+                d.set("next", next as i64);
+            }
+            _ => {}
+        }
+        d
+    }
+
+    fn fire(&self, id: i64, order: FireOrder) {
+        if let Some(r) = &self.runner {
+            r.command(Command::FireOrder {
+                id: id as u32,
+                order,
+            });
+        }
+    }
+
+    /// Fire at any target in range.
+    #[func]
+    fn fire_free(&self, id: i64) {
+        self.fire(id, FireOrder::Free);
+    }
+
+    /// Never fire.
+    #[func]
+    fn fire_hold(&self, id: i64) {
+        self.fire(id, FireOrder::Hold);
+    }
+
+    /// Focus on the Hive unit nearest (x, z), within 6 m.
+    #[func]
+    fn fire_focus_at(&self, id: i64, x: f32, z: f32) {
+        if let Some(r) = &self.runner {
+            r.command(Command::FocusAt {
+                id: id as u32,
+                at: V2::new(x, z),
+            });
+        }
+    }
+
+    /// Only fire inside the wedge from angle `from` sweeping `sweep`
+    /// radians, out to `range` meters. Angles follow unit headings:
+    /// atan2(z, x).
+    #[func]
+    fn fire_field(&self, id: i64, from: f32, sweep: f32, range: f32) {
+        self.fire(id, FireOrder::Field { from, sweep, range });
+    }
+
+    /// Prefer targets near (x, z).
+    #[func]
+    fn fire_cover(&self, id: i64, x: f32, z: f32) {
+        self.fire(id, FireOrder::Cover(V2::new(x, z)));
+    }
+
+    /// Mortars: shell these points in turn.
+    #[func]
+    fn fire_spot(&self, id: i64, points: PackedVector2Array) {
+        let points: Vec<V2> = points
+            .as_slice()
+            .iter()
+            .map(|p| V2::new(p.x, p.y))
+            .collect();
+        self.fire(id, FireOrder::Spot { points, next: 0 });
+    }
+
+    /// Hub rule: item bits let through (1 ore, 2 crystals, 4 ammunition),
+    /// and whether outputs fill in order instead of evenly.
+    #[func]
+    fn hub_rule(&self, id: i64, filter: i64, priority: bool) {
+        if let Some(r) = &self.runner {
+            r.command(Command::HubRule {
+                id: id as u32,
+                filter: filter as u8,
+                priority,
+            });
+        }
+    }
+
+    /// What a conveyor carries (item bits, as for `hub_rule`).
+    #[func]
+    fn belt_filter(&self, id: i64, filter: i64) {
+        if let Some(r) = &self.runner {
+            r.command(Command::BeltFilter {
+                id: id as u32,
+                filter: filter as u8,
+            });
+        }
+    }
+
+    /// A depot's target stock: ore, and ammunition crates.
+    #[func]
+    fn depot_target(&self, id: i64, ore: i64, crates: i64) {
+        if let Some(r) = &self.runner {
+            r.command(Command::DepotTarget {
+                id: id as u32,
+                ore: ore.clamp(0, u16::MAX as i64) as u16,
+                ammo: crates.clamp(0, u16::MAX as i64) as u16,
+            });
+        }
+    }
+
+    /// Reach of the Core and of a depot, meters: sites within it build
+    /// from their store.
+    #[func]
+    fn supply_reach() -> Vector2 {
+        Vector2::new(CORE_REACH, DEPOT_REACH)
+    }
+
+    /// Whether a site of `kind` at (x, z) has the Core or a built depot in
+    /// reach to build from.
+    #[func]
+    fn in_reach(&self, kind: GString, x: f32, z: f32) -> bool {
+        let Some(s) = &self.snap else {
+            return false;
+        };
+        if s.debug || matches!(kind.to_string().as_str(), "conveyor" | "depot") {
+            return true;
+        }
+        let p = V2::new(x, z);
+        s.structures.iter().any(|v| {
+            let at = V2::new(v.pos[0], v.pos[2]);
+            match v.kind {
+                StructKind::Core => at.dist(p) <= CORE_REACH,
+                StructKind::Depot => v.built && at.dist(p) <= DEPOT_REACH,
+                _ => false,
+            }
+        })
+    }
+
+    /// Patrol between where each unit stands and (x, z).
+    #[func]
+    fn order_patrol(&self, ids: PackedInt64Array, x: f32, z: f32) {
+        if let Some(r) = &self.runner {
+            let p = V2::new(x, z);
+            r.command(Command::Order {
+                units: to_ids(&ids),
+                order: Order::Patrol {
+                    a: p,
+                    b: p,
+                    back: false,
+                },
+                queue: false,
+            });
+        }
+    }
+
+    /// Guard a structure.
+    #[func]
+    fn order_guard(&self, ids: PackedInt64Array, structure: i64) {
+        if let Some(r) = &self.runner {
+            r.command(Command::Order {
+                units: to_ids(&ids),
+                order: Order::Guard {
+                    id: structure as u32,
+                    at: V2::ZERO,
+                },
+                queue: false,
+            });
+        }
+    }
+
+    /// Walk back to the Core.
+    #[func]
+    fn order_retreat(&self, ids: PackedInt64Array) {
+        if let Some(r) = &self.runner {
+            r.command(Command::Retreat(to_ids(&ids)));
+        }
+    }
+
+    /// Each Colony unit's order: 0 idle, 1 move, 2 hold, 3 patrol, 4 guard,
+    /// in the order of `colony_ids`.
+    #[func]
+    fn colony_orders(&self) -> PackedByteArray {
+        self.snap.as_ref().map_or_else(PackedByteArray::new, |s| {
+            s.colony.iter().map(|c| c.order).collect()
+        })
     }
 
     /// Status names, indexed by status number (see `structures`).
@@ -784,6 +1016,7 @@ impl Battle {
             9 => "backed up",
             10 => "depleted",
             11 => "not connected",
+            12 => "out of supply reach",
             _ => "",
         }
         .into()

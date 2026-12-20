@@ -34,6 +34,7 @@ var structures: StructureLayer
 var items: ItemLayer
 var map_layer: MapLayer
 var inspector: Inspector
+var orders: OrderTool
 var fx: CombatFx
 var hud: Hud
 var build: BuildTool
@@ -186,6 +187,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			console.toggle()
 		KEY_F3:
 			overlay.visible = not overlay.visible
+		KEY_P:
+			hud.show_prod = not hud.show_prod
 		KEY_F9:
 			battle.wave(2000)
 			console.print_line("wave of 2000 drones")
@@ -310,4 +313,15 @@ func _build_ui() -> void:
 	inspector.hud = hud
 	inspector.build = build
 	add_child(inspector)
+	# After Inspector: pending orders take clicks before it picks structures.
+	orders = OrderTool.new()
+	orders.name = "Orders"
+	orders.battle = battle
+	orders.selection = selection
+	orders.structures = structures
+	orders.hud = hud
+	orders.build = build
+	orders.rig = rig
+	add_child(orders)
+	hud.selection = selection
 	add_child(build)

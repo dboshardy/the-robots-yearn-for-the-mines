@@ -58,6 +58,21 @@ Other targets: `make help`. The ones you will use most:
 | `make smoke` | headless run with 4,000 drones, prints stats |
 | `make shot` | screenshot to `shots/shot.png` |
 
+## Rules
+
+- Win: hold 10,000 ore in the Core's store at once (`EXTRACTION_TARGET` in
+  `crates/core/src/map.rs`). Each landing site's major vein holds three
+  times that. Ore spent on building does not count.
+- Lose: the Core is destroyed.
+- Supply reach: a site builds from the Core's store within 64 m of the Core,
+  or from a built depot's ore stock within 32 m of the depot. Conveyors and
+  depots build from the Core's store anywhere. Sites with neither show OUT OF
+  REACH.
+- Depots fill from conveyors up to a target stock of ore and ammunition
+  crates, and hand crates to guns within 32 m that fall below 70%.
+- A depot's area shows UNDER CONSTRUCTION, NEEDS SUPPLY, or SELF-SUSTAINING
+  (built, and ammunition arrives by conveyor or the stock is full).
+
 ## Controls
 
 | Input | Action |
@@ -73,11 +88,19 @@ Other targets: `make help`. The ones you will use most:
 | Right click | move the selection there (spread out around the point) |
 | Shift + right click | add a waypoint after the current move |
 | H | hold ground where the units stand |
-| Esc | clear the selection |
+| T then left click | patrol between where each unit stands and that point |
+| G then left click a structure | guard it: stand by it, go after Hive units within 24 m of it |
+| R (units selected) | retreat to the Core |
+| M then left click | move there |
+| Ctrl + number | make a control group of the selection (Shift + number adds to it) |
+| Number | select that control group; press twice quickly to center the camera on it |
+| Esc | clear the selection, or cancel an order waiting for a click |
 | 1-4 or click a marker (before landing) | land at that site |
-| 1 / 2 / 3 / 4 | build mode: wall, machine gun, autocannon, mortar |
+| B | open the build menu; then: |
+| 1 / 2 / 3 / 4 | wall, machine gun, autocannon, mortar |
 | 5 / 6 | conveyor, hub |
-| 7 / 8 / 9 / 0 / B | small drill, large drill, crystal drill, munitions plant, robotics factory |
+| 7 / 8 / 9 / 0 | small drill, large drill, crystal drill, munitions plant |
+| F / D | robotics factory, depot |
 | X | demolish mode (half the ore spent comes back) |
 | Left drag (wall, conveyor) | draw it; snaps to 15 degrees; wall ends snap to wall ends and guns, conveyor ends to buildings and conveyor ends |
 | G / Ctrl (wall, conveyor) | snapping on or off / free angle while held |
@@ -85,10 +108,19 @@ Other targets: `make help`. The ones you will use most:
 | Tab (guns, buildings) | Auto (also lays the conveyor to the nearest node) or Manual (node only) |
 | R (guns) | turn the next gun 45 degrees |
 | Esc / right click | leave build mode |
-| Left click a structure | show it in the panel |
+| Left click a structure | show it in the panel; its orders are on the command card below it (click a button or press its key; hover for what it does) |
+| F / H (gun shown) | free fire / hold fire |
+| A then drag around the gun (gun shown) | field of fire: the arc from where the drag starts to where it ends, out to the farthest point dragged |
+| C then left click (gun shown) | cover point: targets near it come first |
+| T then left click a Hive unit (gun shown) | focus target |
+| S then left click (mortar shown) | fire at that spot, targets or not; Shift-click adds spots, Enter finishes |
+| F / O (hub shown) | what passes (anything, ore only, ammunition only) / split evenly or fill outputs in order |
+| F (conveyor shown) | what it carries |
+| Q / W, E / R (depot shown) | ore target -/+ 50, crate target -/+ 4 |
 | Q / C (factory shown) | queue a builder bot / cancel the last |
+| P | production statistics: last minute and since landing |
 | F8 | debug mode: endless resources, instant construction |
-| R (after defeat) | restart |
+| R (after defeat or victory) | restart |
 | `` ` `` | debug console |
 | F3 | performance overlay |
 | F9 | wave of 2,000 drones |

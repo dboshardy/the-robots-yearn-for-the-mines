@@ -35,6 +35,28 @@ pub enum Order {
     Move(V2),
     /// Stay within `leash` meters of the anchor.
     Hold { anchor: V2, leash: f32 },
+    /// Walk back and forth between `a` and `b`; `back` is true while
+    /// heading for `a`. Units fire at anything in range on the way.
+    Patrol { a: V2, b: V2, back: bool },
+    /// Stand by structure `id` at `at`; go for Hive units that come within
+    /// [`GUARD_RANGE`] of it, then return. Becomes Hold if it is destroyed.
+    Guard { id: u32, at: V2 },
+}
+
+/// How far from a guarded structure guards go after the Hive, meters.
+pub const GUARD_RANGE: f32 = 24.0;
+
+impl Order {
+    /// The point the order walks toward or stays near, if any.
+    pub fn goal(self) -> Option<V2> {
+        match self {
+            Order::Idle => None,
+            Order::Move(t) => Some(t),
+            Order::Hold { anchor, .. } => Some(anchor),
+            Order::Patrol { a, b, back } => Some(if back { a } else { b }),
+            Order::Guard { at, .. } => Some(at),
+        }
+    }
 }
 
 const NO_DENSE: u32 = u32::MAX;

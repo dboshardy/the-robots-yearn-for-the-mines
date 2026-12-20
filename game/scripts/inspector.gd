@@ -12,7 +12,7 @@ var build: BuildTool
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if build.mode != "":
+	if build.placing():
 		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
@@ -54,6 +54,9 @@ func structure_at(p: Vector2) -> int:
 			d = p.distance_to(Geometry2D.get_closest_point_to_segment(p, r.a, r.b))
 			if d > (1.6 if r.kind == "wall" else 1.0):
 				continue
+			# Conveyors end at node centers: a click on a node picks the node.
+			if r.kind == "conveyor":
+				d += 2.0
 		else:
 			var h := Battle.footprint(r.kind) * 0.5 + 0.5
 			var c := Vector2(r.pos.x, r.pos.z)
