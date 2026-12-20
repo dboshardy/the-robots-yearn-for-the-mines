@@ -46,13 +46,19 @@ const SITE_TAGS := {
 	3: ["UNDER CONSTRUCTION", Color(0.3, 0.9, 1.0)],
 }
 const ORDER_NAMES := ["idle", "moving", "holding", "patrolling", "guarding"]
-const UNIT_NAMES := {"walker": "Walker", "crew": "Crew", "builder_bot": "Builder bot"}
+## Units that carry a magazine (game_core::kinds::UnitKind::magazine).
+const ARMED_UNITS := ["walker", "anti_swarm", "heavy_walker"]
+const UNIT_NAMES := {
+	"walker": "Walker", "crew": "Crew", "builder_bot": "Builder bot", "scout": "Scout",
+	"anti_swarm": "Anti-swarm unit", "heavy_walker": "Heavy walker",
+}
 const NAMES := {
 	"core": "Core", "wall": "Wall", "machine_gun": "Machine gun", "autocannon": "Autocannon",
 	"mortar": "Mortar", "drill_large": "Large drill", "drill_small": "Small drill",
 	"crystal_drill": "Crystal drill", "munitions_plant": "Munitions plant",
 	"factory_small": "Small robotics factory", "conveyor": "Conveyor", "hub": "Hub",
-	"depot": "Depot",
+	"depot": "Depot", "factory_medium": "Medium robotics factory",
+	"factory_large": "Large robotics factory",
 }
 
 var _defeat: PanelContainer
@@ -264,8 +270,39 @@ func _draw_panel(font: Font) -> void:
 			lines.append("End leads nowhere")
 	elif int(r.free_in) + int(r.free_out) > 0 or r.kind != "wall":
 		lines.append("Free ports: %d in, %d out" % [r.free_in, r.free_out])
-	if r.kind == "factory_small":
+	if r.kind.begins_with("factory"):
 		lines.append("Queue %d/5   %d%%" % [r.queue, roundi(float(r.queue_t) * 100.0)])
+	match r.kind:
+		"machine_gun", "autocannon", "mortar", "wall":
+			if int(r.level) > 0:
+				lines.append("Upgrade level %d/3" % int(r.level))
+		"hub":
+			lines.append("Level %d/3" % (int(r.level) + 1))
+		"conveyor":
+			lines.append("Lines %d/4   Speed %d/3" % [int(r.level) + 1, int(r.speed_level)])
+	if int(r.addon) > 0:
+		var add := "Add-on: %s" % Battle.addon_name(int(r.addon)).capitalize()
+		if int(r.mines) > 0:
+			add += "   mines armed %d/%d" % [int(r.mines_armed), int(r.mines)]
+		lines.append(add)
+	if int(r.upgrading) != 0:
+		var what: String = ["", "level", "speed", Battle.addon_name(int(r.up_addon))][int(r.upgrading)]
+		if r.up_kit:
+			lines.append("Upgrading %s %d%%" % [what, roundi(float(r.up_progress) * 100.0)])
+		else:
+			lines.append("Upgrading %s: waiting for a builder" % what)
+	if r.kind == "core":
+		var rs: Dictionary = battle.research_state()
+		if not rs.is_empty():
+			var lv: PackedInt32Array = rs.levels
+			var parts: PackedStringArray = []
+			for i in lv.size():
+				parts.append("%s %d" % [String(OrderTool.RESEARCH_KEYS[i][2]).to_lower(), lv[i]])
+			lines.append("Research levels (of 3):")
+			lines.append("  " + ", ".join(parts.slice(0, 3)))
+			lines.append("  " + ", ".join(parts.slice(3)))
+			if int(rs.active) >= 0:
+				lines.append("Researching %s: %d s left" % [Battle.research_name(int(rs.active)), ceili(float(rs.left))])
 	if r.kind in ["machine_gun", "autocannon", "mortar"] and r.built:
 		lines.append("Orders: %s" % battle.fire_order(inspect_id).name)
 	if r.kind == "hub":
@@ -332,18 +369,28 @@ func _draw_selection(font: Font) -> void:
 	var ids := battle.colony_ids()
 	var kinds := battle.colony_kinds()
 	var orders := battle.colony_orders()
+	var ammo := battle.colony_ammo()
 	var counts := {}
+	var ammo_sum := {}
+	var armed := {}
 	for k in ids.size():
 		if not selection.selected.has(ids[k]):
 			continue
-		var name: String = UNIT_NAMES.get(Battle.kind_name(kinds[k]), Battle.kind_name(kinds[k]))
+		var kind := Battle.kind_name(kinds[k])
+		var name: String = UNIT_NAMES.get(kind, kind)
 		var o: String = ORDER_NAMES[orders[k]] if k < orders.size() else ""
 		var key := "%s|%s" % [name, o]
 		counts[key] = counts.get(key, 0) + 1
+		if kind in ARMED_UNITS and k < ammo.size():
+			ammo_sum[key] = float(ammo_sum.get(key, 0.0)) + ammo[k]
+			armed[key] = true
 	var lines: Array[String] = ["Selected: %d" % selection.selected.size()]
 	for key in counts:
 		var parts: PackedStringArray = (key as String).split("|")
-		lines.append("%s x%d   %s" % [parts[0], counts[key], parts[1]])
+		var line := "%s x%d   %s" % [parts[0], counts[key], parts[1]]
+		if armed.has(key):
+			line += "   ammo %d%%" % roundi(float(ammo_sum[key]) / int(counts[key]) * 100.0)
+		lines.append(line)
 	var w := 280.0
 	var h := 12.0 + lines.size() * 20.0
 	var box := Rect2(Vector2(10, size.y - h - 46), Vector2(w, h))

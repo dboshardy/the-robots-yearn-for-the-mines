@@ -24,7 +24,19 @@ pub enum Command {
         queue: bool,
     },
     /// Hold ground where each unit stands now.
-    HoldHere { units: Vec<UnitId>, leash: f32 },
+    HoldHere {
+        units: Vec<UnitId>,
+        leash: f32,
+    },
+    /// Research a topic at the Core.
+    Research(crate::upgrades::Research),
+    CancelResearch,
+    /// Upgrade a structure, or fit a wall add-on.
+    Upgrade {
+        id: u32,
+        what: crate::upgrades::UpKind,
+    },
+    CancelUpgrade(u32),
     /// Walk back to the Core.
     Retreat(Vec<UnitId>),
     /// Set a gun's fire order.
@@ -33,13 +45,27 @@ pub enum Command {
         order: crate::structures::FireOrder,
     },
     /// Focus a gun on the Hive unit nearest `at` (within 6 m).
-    FocusAt { id: u32, at: V2 },
+    FocusAt {
+        id: u32,
+        at: V2,
+    },
     /// Hub routing: what passes, and whether outputs fill in order.
-    HubRule { id: u32, filter: u8, priority: bool },
+    HubRule {
+        id: u32,
+        filter: u8,
+        priority: bool,
+    },
     /// What a conveyor carries (item bits; all bits for anything).
-    BeltFilter { id: u32, filter: u8 },
+    BeltFilter {
+        id: u32,
+        filter: u8,
+    },
     /// A depot's target stock: ore, and ammunition crates.
-    DepotTarget { id: u32, ore: u16, ammo: u16 },
+    DepotTarget {
+        id: u32,
+        ore: u16,
+        ammo: u16,
+    },
     /// Remove every unit of a team (debug).
     KillTeam(Team),
     /// Build a structure. Walls run from `a` to `b`; other kinds stand at
@@ -59,7 +85,10 @@ pub enum Command {
     /// Debug mode: endless resources and instant construction.
     Debug(bool),
     /// Add a unit to a factory's queue.
-    QueueUnit { factory: u32, kind: UnitKind },
+    QueueUnit {
+        factory: u32,
+        kind: UnitKind,
+    },
     /// Remove the last unit from a factory's queue.
     CancelUnit(u32),
     /// Turn scheduled enemy spawning (trickle and waves) on or off.

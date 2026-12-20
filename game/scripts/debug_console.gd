@@ -10,7 +10,7 @@ var _line := LineEdit.new()
 
 const HELP := """Commands:
   help                         this list
-  spawn <kind> <count> [x z] [spread]   kinds: drone, walker, crew, builder_bot
+  spawn <kind> <count> [x z] [spread]   kinds: drone, walker, crew, builder_bot, scout, anti_swarm, heavy_walker
   land <n>                     land at site n (1-based)
   debug on|off                 debug mode: endless resources, instant builds (F8)
   fortress                     milestone 2 test base: wall ring, guns never run dry
@@ -92,7 +92,7 @@ func run(text: String) -> String:
 			var z := float(a[4]) if a.size() > 4 else 0.0
 			var spread := float(a[5]) if a.size() > 5 else 4.0 + sqrt(float(a[2]))
 			if not battle.spawn(a[1], x, z, int(a[2]), spread):
-				return "unknown kind %s (drone, walker, crew, builder_bot)" % a[1]
+				return "unknown kind %s (drone, walker, crew, builder_bot, scout, anti_swarm, heavy_walker)" % a[1]
 			return "spawned %d %s" % [int(a[2]), a[1]]
 		"land":
 			if a.size() < 2:

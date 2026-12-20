@@ -70,6 +70,22 @@ Other targets: `make help`. The ones you will use most:
   REACH.
 - Depots fill from conveyors up to a target stock of ore and ammunition
   crates, and hand crates to guns within 32 m that fall below 70%.
+- Upgrades: guns and walls go to level 3, hubs to level 3 (5 then 8 ports
+  each way), conveyors to 4 parallel lines and speed 3. Each level adds
+  15%, 40%, then 65% to the stats it raises. Crystals are paid when the
+  upgrade is ordered; a builder carries the kit in, then the ore is drawn
+  like a construction site's.
+- Research at the Core, one topic at a time, levels 1 to 3 at 150, 300 and
+  500 crystals (30, 60 and 90 s). Research bonuses add to every structure's
+  upgrade bonus.
+- Wall add-ons (one per wall): concertina wire slows the Hive by half and
+  cuts it; obstacles slow it most and it paths around them; claymores fire
+  outward once and bouncing betties burst once, and crew rearm them for 5
+  ore each once the wall is quiet; an electrified wall shocks whatever
+  strikes it.
+- Walkers, anti-swarm units and heavy walkers carry ammunition. Below half,
+  they take a crate from a depot within 32 m, or rounds from a gun within
+  10 m.
 - A depot's area shows UNDER CONSTRUCTION, NEEDS SUPPLY, or SELF-SUSTAINING
   (built, and ammunition arrives by conveyor or the stock is full).
 
@@ -100,7 +116,8 @@ Other targets: `make help`. The ones you will use most:
 | 1 / 2 / 3 / 4 | wall, machine gun, autocannon, mortar |
 | 5 / 6 | conveyor, hub |
 | 7 / 8 / 9 / 0 | small drill, large drill, crystal drill, munitions plant |
-| F / D | robotics factory, depot |
+| F / M / L | small, medium, large robotics factory (the large one also costs 200 crystals) |
+| D | depot |
 | X | demolish mode (half the ore spent comes back) |
 | Left drag (wall, conveyor) | draw it; snaps to 15 degrees; wall ends snap to wall ends and guns, conveyor ends to buildings and conveyor ends |
 | G / Ctrl (wall, conveyor) | snapping on or off / free angle while held |
@@ -117,7 +134,14 @@ Other targets: `make help`. The ones you will use most:
 | F / O (hub shown) | what passes (anything, ore only, ammunition only) / split evenly or fill outputs in order |
 | F (conveyor shown) | what it carries |
 | Q / W, E / R (depot shown) | ore target -/+ 50, crate target -/+ 4 |
-| Q / C (factory shown) | queue a builder bot / cancel the last |
+| Q / W / E (factory shown) | queue a unit: small factory builder bot, scout, anti-swarm unit; medium walker; large heavy walker |
+| C (factory shown) | cancel the last queued unit (its cost comes back) |
+| U (gun, wall or hub shown) | upgrade one level |
+| U / V (conveyor shown) | add a parallel line / raise its speed |
+| W / O / C / V / Z (wall shown) | add-on: concertina wire, obstacles, claymores, bouncing betties, electrified |
+| Backspace (structure shown) | cancel the upgrade in progress (its cost comes back) |
+| R / D / A / W / S / E (Core shown) | research turret range, turret damage, turret health and armor, wall durability, conveyor speed, conveyor durability |
+| Backspace (Core shown) | cancel the research in progress |
 | P | production statistics: last minute and since landing |
 | F8 | debug mode: endless resources, instant construction |
 | R (after defeat or victory) | restart |

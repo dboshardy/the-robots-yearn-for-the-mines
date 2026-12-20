@@ -6,7 +6,9 @@ extends Node3D
 ## unit of that kind on screen. Shift adds to the selection. Right-click: move
 ## there (Shift: add a waypoint). H: hold ground. Esc: clear.
 
-const RING_SIZE := {"walker": 1.9, "crew": 0.6, "drone": 0.8}
+const RING_SIZE := {
+	"walker": 1.9, "crew": 0.6, "drone": 0.8, "scout": 0.8, "anti_swarm": 1.3, "heavy_walker": 2.6,
+}
 const CLICK_PX := 24.0
 const DRAG_PX := 6.0
 const MOVE_COLOR := Color(0.35, 1.0, 0.45)

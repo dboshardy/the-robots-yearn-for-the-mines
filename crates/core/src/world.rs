@@ -98,6 +98,15 @@ pub struct World {
     pub extraction_target: f32,
     /// Production over the last minute.
     pub prod: crate::economy::Prod,
+    /// Colony research.
+    pub research: crate::upgrades::ResearchState,
+    /// Upgrades or research changed: stat multipliers need a refresh.
+    pub mods_dirty: bool,
+    /// Wall add-ons changed: wire and obstacle cells need a rebuild.
+    pub traps_dirty: bool,
+    /// Per navigation cell: 1 wire, 2 obstacles, 0 neither.
+    pub slow: Arc<Vec<u8>>,
+    pub any_wire: bool,
     pub core_id: Option<u32>,
     /// Ore and crystals in the Core's store.
     pub bank: Bank,
@@ -172,6 +181,11 @@ impl World {
             won: false,
             extraction_target: crate::map::EXTRACTION_TARGET,
             prod: Default::default(),
+            research: Default::default(),
+            mods_dirty: false,
+            traps_dirty: false,
+            slow: Arc::new(vec![0; cells]),
+            any_wire: false,
             core_id: None,
             seed,
             tick: 0,
@@ -327,6 +341,10 @@ impl World {
                     }
                 }
             }
+            Command::Research(r) => self.start_research(*r),
+            Command::CancelResearch => self.cancel_research(),
+            Command::Upgrade { id, what } => self.order_upgrade(*id, *what),
+            Command::CancelUpgrade(id) => self.cancel_upgrade(*id),
             Command::Retreat(units) => {
                 let home = self.retreat_point();
                 self.order(units, Order::Move(home), false);
@@ -528,6 +546,13 @@ impl World {
             return Err(PlaceError::Occupied);
         }
         let (center, cells) = self.check_place(kind, a, b)?;
+        let crystals = kind.crystal_cost();
+        if crystals > 0.0 && !self.debug {
+            if self.bank.crystals < crystals {
+                return Err(PlaceError::NoCrystals);
+            }
+            self.bank.crystals -= crystals;
+        }
         let id = self.structures.len() as u32;
         let mut on_wall = false;
         for &c in &cells {
@@ -571,6 +596,7 @@ impl World {
         }
         self.fields_dirty = true;
         self.links_dirty = true;
+        self.mods_dirty = true;
         Ok(id)
     }
 
@@ -619,6 +645,10 @@ impl World {
             });
         } else {
             self.bank.ore += s.eco.paid * 0.5;
+            self.bank.crystals += s.kind.crystal_cost() * 0.5;
+        }
+        if s.kind == StructKind::Wall && s.addon != crate::upgrades::Addon::None {
+            self.traps_dirty = true;
         }
         if Some(id) == self.core_id {
             self.core_id = None;

@@ -263,15 +263,19 @@ pub struct Belt {
     pub items: VecDeque<BeltItem>,
     /// The front item is at the end and was not taken.
     pub stalled: bool,
+    /// Meters per second, and the gap between items (smaller with
+    /// parallel lines).
+    pub speed: f32,
+    pub gap: f32,
 }
 
 impl Belt {
     pub fn capacity(&self) -> usize {
-        (self.len / ITEM_GAP).floor() as usize + 1
+        (self.len / self.gap).floor() as usize + 1
     }
 
     fn can_insert(&self) -> bool {
-        self.items.back().is_none_or(|it| it.pos >= ITEM_GAP)
+        self.items.back().is_none_or(|it| it.pos >= self.gap)
     }
 }
 
@@ -683,6 +687,8 @@ impl World {
             len: plan.len,
             items: VecDeque::new(),
             stalled: false,
+            speed: BELT_SPEED,
+            gap: ITEM_GAP,
         };
         let mut s = Structure::new(
             id,
@@ -730,6 +736,7 @@ impl World {
             occ[c] = id + 1;
         }
         self.links_dirty = true;
+        self.mods_dirty = true;
         id
     }
 
@@ -956,7 +963,9 @@ impl World {
         self.factories();
         if self.tick.is_multiple_of(10) {
             self.resupply();
+            self.refill_units();
         }
+        self.upgrade_step();
 
         if self.tick.is_multiple_of(crate::TICK_HZ as u64) && self.landed.is_some() {
             self.prod.roll();
@@ -988,14 +997,14 @@ impl World {
     }
 
     /// Ore available at a source.
-    fn source_ore(&self, src: Source) -> f32 {
+    pub(crate) fn source_ore(&self, src: Source) -> f32 {
         match src {
             Source::Bank => self.bank.ore.max(0.0),
             Source::Depot(id) => self.eco(id).map_or(0.0, |e| e.ore.max(0.0)),
         }
     }
 
-    fn spend(&mut self, src: Source, ore: f32) {
+    pub(crate) fn spend(&mut self, src: Source, ore: f32) {
         match src {
             Source::Bank => self.bank.ore -= ore,
             Source::Depot(id) => {
@@ -1158,7 +1167,6 @@ impl World {
     }
 
     fn move_belts(&mut self) {
-        let step = BELT_SPEED * TICK_DT;
         for id in 0..self.structures.len() {
             let belt = match self.structures[id].as_mut() {
                 Some(s) if s.eco.built && s.eco.belt.is_some() => s.eco.belt.take(),
@@ -1166,11 +1174,13 @@ impl World {
             };
             let Some(mut belt) = belt else { continue };
             let len = belt.len;
+            let step = belt.speed * TICK_DT;
+            let gap = belt.gap;
             let mut limit = len;
             for it in belt.items.iter_mut() {
                 it.prev = it.pos;
                 it.pos = (it.pos + step).min(limit).max(it.pos);
-                limit = it.pos - ITEM_GAP;
+                limit = it.pos - gap;
             }
             belt.stalled = false;
             if let Some(front) = belt.items.front().copied() {
@@ -1250,12 +1260,14 @@ impl World {
         let debug = self.debug;
         let mut spawns: Vec<(UnitKind, V2, f32)> = Vec::new();
         for s in self.structures.iter_mut().flatten() {
-            if s.kind != StructKind::Factory || !s.eco.built || s.eco.queue.is_empty() {
+            if s.kind.builds().is_empty() || !s.eco.built || s.eco.queue.is_empty() {
                 continue;
             }
+            let (ore, crystals, secs) = s.eco.queue[0].build_cost();
             if !s.eco.queue_paid {
-                if self.bank.ore >= BOT_ORE {
-                    self.bank.ore -= BOT_ORE;
+                if self.bank.ore >= ore && self.bank.crystals >= crystals {
+                    self.bank.ore -= ore;
+                    self.bank.crystals -= crystals;
                     s.eco.queue_paid = true;
                 } else {
                     s.eco.status = Status::NoOre;
@@ -1263,7 +1275,7 @@ impl World {
                 }
             }
             s.eco.queue_t += TICK_DT * if debug { 10.0 } else { 1.0 };
-            if s.eco.queue_t >= BOT_TIME {
+            if s.eco.queue_t >= secs {
                 let kind = s.eco.queue.remove(0);
                 s.eco.queue_paid = false;
                 s.eco.queue_t = 0.0;
@@ -1333,7 +1345,9 @@ impl World {
                         Status::Ok
                     }
                 }
-                StructKind::Factory if !e.queue.is_empty() && !e.queue_paid => Status::NoOre,
+                k if !k.builds().is_empty() && !e.queue.is_empty() && !e.queue_paid => {
+                    Status::NoOre
+                }
                 kind if kind.weapon().is_some() => {
                     let w = kind.weapon().expect("armed");
                     if infinite {
@@ -1512,6 +1526,10 @@ impl World {
                 s.eco.kit = true;
                 s.eco.claimed = 0;
                 self.units.job[i] = 0;
+            } else if let Some(u) = s.upgrade.as_mut().filter(|u| !u.kit) {
+                u.kit = true;
+                s.eco.claimed = 0;
+                self.units.job[i] = 0;
             } else if s.hp < s.max_hp() {
                 let mut heal = REPAIR_RATE * TICK_DT;
                 heal = heal.min(s.max_hp() - s.hp);
@@ -1530,6 +1548,9 @@ impl World {
             } else {
                 s.eco.claimed = 0;
                 self.units.job[i] = 0;
+                if s.mines.contains(&false) {
+                    self.rearm(id, src);
+                }
             }
         }
 
@@ -1547,9 +1568,24 @@ impl World {
                 if !s.eco.kit && !debug {
                     jobs.push((if belt { 0 } else { 1 }, s.id));
                 }
+            } else if s.upgrade.is_some_and(|u| !u.kit) {
+                jobs.push((1, s.id));
             } else if s.hp < s.max_hp() * 0.95 && tick.saturating_sub(s.eco.last_hit) > REPAIR_DELAY
             {
                 jobs.push((if belt { 2 } else { 3 }, s.id));
+            } else if s.mines.contains(&false) && tick.saturating_sub(s.eco.last_hit) > REPAIR_DELAY
+            {
+                // Spent mines: rearm once the Hive has moved off.
+                let u = &self.units;
+                let quiet = self
+                    .grid
+                    .nearest(s.pos, 15.0, &u.pos, |j| {
+                        j < u.len() && u.team[j] == crate::kinds::Team::Hive
+                    })
+                    .is_none();
+                if quiet && (debug || self.source_for(s.kind, s.pos).is_some()) {
+                    jobs.push((4, s.id));
+                }
             }
         }
         if jobs.is_empty() {
@@ -1590,7 +1626,7 @@ impl World {
     /// Queue a unit at a factory.
     pub fn queue_unit(&mut self, factory: u32, kind: UnitKind) {
         if let Some(Some(s)) = self.structures.get_mut(factory as usize) {
-            if s.kind == StructKind::Factory && s.eco.queue.len() < QUEUE_MAX {
+            if s.kind.builds().contains(&kind) && s.eco.queue.len() < QUEUE_MAX {
                 s.eco.queue.push(kind);
             }
         }
@@ -1599,12 +1635,14 @@ impl World {
     /// Remove the last queued unit; refunds it if it was paid for.
     pub fn cancel_unit(&mut self, factory: u32) {
         if let Some(Some(s)) = self.structures.get_mut(factory as usize) {
-            if s.kind == StructKind::Factory && !s.eco.queue.is_empty() {
-                s.eco.queue.pop();
+            if !s.kind.builds().is_empty() && !s.eco.queue.is_empty() {
+                let last = s.eco.queue.pop().expect("not empty");
                 if s.eco.queue.is_empty() && s.eco.queue_paid {
                     s.eco.queue_paid = false;
                     s.eco.queue_t = 0.0;
-                    self.bank.ore += BOT_ORE;
+                    let (ore, crystals, _) = last.build_cost();
+                    self.bank.ore += ore;
+                    self.bank.crystals += crystals;
                 }
             }
         }

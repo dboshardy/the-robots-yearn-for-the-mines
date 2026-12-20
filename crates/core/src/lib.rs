@@ -22,6 +22,7 @@ pub mod structures;
 pub mod terrain;
 pub mod tick;
 pub mod units;
+pub mod upgrades;
 pub mod weapons;
 pub mod world;
 

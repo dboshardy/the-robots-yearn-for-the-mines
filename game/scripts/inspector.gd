@@ -1,8 +1,7 @@
 class_name Inspector
 extends Node
 ## Click a structure (with no build tool active) to show it in the HUD
-## panel. With a factory shown, Q queues a builder bot and C cancels the
-## last one. Esc clears.
+## panel. Esc clears. Orders for the structure shown are in OrderTool.
 
 var battle: Battle
 var selection: Selection
@@ -30,16 +29,6 @@ func _unhandled_input(event: InputEvent) -> void:
 		var k := (event as InputEventKey).keycode
 		if k == KEY_ESCAPE:
 			hud.inspect_id = -1
-			return
-		var r: Dictionary = structures.records.get(hud.inspect_id, {})
-		if r.is_empty() or r.kind != "factory_small":
-			return
-		if k == KEY_Q:
-			battle.queue_bot(hud.inspect_id)
-			get_viewport().set_input_as_handled()
-		elif k == KEY_C:
-			battle.cancel_unit(hud.inspect_id)
-			get_viewport().set_input_as_handled()
 
 
 ## The structure under a ground point: inside a footprint, or on a wall or

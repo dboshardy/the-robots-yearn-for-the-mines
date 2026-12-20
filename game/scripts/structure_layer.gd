@@ -10,14 +10,26 @@ const M := preload("res://scripts/models.gd")
 const K := preload("res://scripts/model_kit.gd")
 const WALL_PIECE := 8.0  # length of the wall model, meters
 const WALL_HEIGHT := 3.6
+const LANE_GAP := 1.3  # meters between parallel conveyor lines
+# Add-on numbers match game_core::upgrades::Addon.
+const ADDON_CONCERTINA := 1
+const ADDON_OBSTACLES := 2
+const ADDON_CLAYMORE := 3
+const ADDON_BETTY := 4
+const ADDON_ELECTRIC := 5
+# Matches game_core::upgrades: trap strips 3 m and 4.5 m out, mines 1.5 m.
+const STRIP_OFFSETS := [3.0, 4.5]
+const MINE_OFFSET := 1.5
+const MINE_SPACING := {ADDON_CLAYMORE: 6.0, ADDON_BETTY: 5.0}
 
 var battle: Battle
 ## Latest structure records by id: {kind, pos, a, b, yaw, aim, prev_aim, hp,
 ## on_wall, built, progress, status, mag, free_in, free_out, queue, queue_t,
 ## load, start_free, end_free, fire, site, filter, priority, stock_ore,
-## stock_ammo, target_ore, target_ammo}.
+## stock_ammo, target_ore, target_ammo, level, speed_level, addon,
+## mines_armed, mines, upgrading, up_addon, up_progress, up_kit}.
 var records := {}
-var _built := {}  # id -> built state the node was made for
+var _built := {}  # id -> look the node was made for (built, level, add-on)
 static var _blueprint: StandardMaterial3D
 var _nodes := {}  # id -> Node3D
 var _guns := {}  # id -> Node3D that turns
@@ -68,16 +80,26 @@ func upload(battle: Battle) -> void:
 			"stock_ammo": int(f[i + 29]),
 			"target_ore": int(f[i + 30]),
 			"target_ammo": int(f[i + 31]),
+			"level": int(f[i + 32]),
+			"speed_level": int(f[i + 33]),
+			"addon": int(f[i + 34]),
+			"mines_armed": int(f[i + 35]),
+			"mines": int(f[i + 36]),
+			"upgrading": int(f[i + 37]),
+			"up_addon": int(f[i + 38]),
+			"up_progress": f[i + 39],
+			"up_kit": f[i + 40] > 0.5,
 		}
 		records[id] = r
 		seen[id] = true
-		if _nodes.has(id) and _built[id] != r.built:
+		var look := _look(r)
+		if _nodes.has(id) and _built[id] != look:
 			_nodes[id].queue_free()
 			_nodes.erase(id)
 			_guns.erase(id)
 		if not _nodes.has(id):
 			_create(id, r, battle)
-			_built[id] = r.built
+			_built[id] = look
 		if not r.built:
 			var h: float = 0.12 + 0.88 * float(r.progress)
 			(_nodes[id] as Node3D).scale = Vector3(1, h, 1)
@@ -111,18 +133,13 @@ func _create(id: int, r: Dictionary, battle: Battle) -> void:
 			var d := b - a
 			var length := d.length()
 			var steps := maxi(1, ceili(length / 4.0))
-			# Follow the ground in pieces of up to 4 m.
-			for k in steps:
-				var p0 := a + d * (float(k) / steps)
-				var p1 := a + d * (float(k + 1) / steps)
-				var c := (p0 + p1) * 0.5
-				var y0 := battle.height_at(p0.x, p0.y)
-				var y1 := battle.height_at(p1.x, p1.y)
-				var mi := _mesh("belt", mat)
-				mi.position = Vector3(c.x, (y0 + y1) * 0.5, c.y)
-				mi.rotation = Vector3(0, -atan2(d.y, d.x), atan2(y1 - y0, length / steps))
-				mi.scale = Vector3(length / steps + 0.05, 1, 1)
-				root.add_child(mi)
+			# One belt per line, side by side; follow the ground in pieces of
+			# up to 4 m.
+			var lanes := 1 + int(r.level)
+			var side := Vector2(-d.y, d.x).normalized() * LANE_GAP
+			for lane in lanes:
+				var off := side * (lane - (lanes - 1) * 0.5)
+				_belt_run(root, a + off, b + off, steps, mat, battle, int(r.speed_level))
 		"wall":
 			var a: Vector2 = r.a
 			var b: Vector2 = r.b
@@ -130,13 +147,23 @@ func _create(id: int, r: Dictionary, battle: Battle) -> void:
 			var pieces := maxi(1, ceili(length / WALL_PIECE - 0.15))
 			var d := (b - a) / pieces
 			var yaw := -atan2(d.y, d.x)
+			# Upgraded walls are thicker.
+			var thick := 1.0 + 0.15 * int(r.level)
 			for k in pieces:
 				var c := a + d * (k + 0.5)
 				var mi := _mesh("wall", mat)
 				mi.position = Vector3(c.x, battle.height_at(c.x, c.y), c.y)
 				mi.rotation.y = yaw
-				mi.scale = Vector3(d.length() / WALL_PIECE * 1.02, 1, 1)
+				mi.scale = Vector3(d.length() / WALL_PIECE * 1.02, 1, thick)
 				root.add_child(mi)
+				if r.built and int(r.addon) == ADDON_ELECTRIC:
+					var e := _mesh("electric", mat)
+					e.position = mi.position + Vector3(0, WALL_HEIGHT, 0)
+					e.rotation.y = yaw
+					e.scale = Vector3(d.length() / WALL_PIECE * 1.02, 1, 1)
+					root.add_child(e)
+			if r.built and int(r.addon) > 0:
+				_addon(root, r, mat, battle)
 		_:
 			var pos: Vector3 = r.pos
 			if r.on_wall:
@@ -144,11 +171,98 @@ func _create(id: int, r: Dictionary, battle: Battle) -> void:
 			root.position = pos
 			var mi := _mesh(r.kind, mat)
 			root.add_child(mi)
+			# One pip per upgrade level on guns and hubs.
+			for k in int(r.level):
+				var pip := _mesh("level_pip", mat)
+				pip.position = Vector3(-0.9 + k * 0.6, 0.1, 1.7 if r.kind != "hub" else 2.0)
+				root.add_child(pip)
 			if Battle.weapon_range(r.kind).y > 0.0:
 				_guns[id] = mi
 				mi.rotation.y = -float(r.aim) - PI / 2.0
 			else:
 				mi.rotation.y = -float(r.yaw) - PI / 2.0 if r.kind != "core" else 0.0
+
+
+## What a structure's node shows: rebuilt when any of this changes.
+static func _look(r: Dictionary) -> String:
+	return "%s|%d|%d|%d|%d" % [r.built, r.level, r.speed_level, r.addon, r.mines_armed]
+
+
+func _belt_run(root: Node3D, a: Vector2, b: Vector2, steps: int, mat: Material, battle: Battle,
+		speed: int) -> void:
+	var d := b - a
+	var length := d.length()
+	for k in steps:
+		var p0 := a + d * (float(k) / steps)
+		var p1 := a + d * (float(k + 1) / steps)
+		var c := (p0 + p1) * 0.5
+		var y0 := battle.height_at(p0.x, p0.y)
+		var y1 := battle.height_at(p1.x, p1.y)
+		# Faster belts carry a chevron stripe per speed level.
+		var mi := _mesh("belt" if speed == 0 else "belt_fast", mat)
+		mi.position = Vector3(c.x, (y0 + y1) * 0.5, c.y)
+		mi.rotation = Vector3(0, -atan2(d.y, d.x), atan2(y1 - y0, length / steps))
+		mi.scale = Vector3(length / steps + 0.05, 1, 1)
+		root.add_child(mi)
+
+
+## The side of a wall away from the Core, as a unit vector on the ground.
+func _wall_out(r: Dictionary) -> Vector2:
+	var a: Vector2 = r.a
+	var b: Vector2 = r.b
+	var n := (b - a).normalized()
+	n = Vector2(-n.y, n.x)
+	var core := Vector2.ZERO
+	for id in records:
+		if records[id].kind == "core":
+			core = Vector2(records[id].pos.x, records[id].pos.z)
+	return n if ((a + b) * 0.5 - core).dot(n) >= 0.0 else -n
+
+
+## Wire, obstacles or mines outside a wall.
+func _addon(root: Node3D, r: Dictionary, mat: Material, battle: Battle) -> void:
+	var a: Vector2 = r.a
+	var b: Vector2 = r.b
+	var length := a.distance_to(b)
+	var out := _wall_out(r)
+	var yaw := -atan2(b.y - a.y, b.x - a.x)
+	var addon := int(r.addon)
+	match addon:
+		ADDON_CONCERTINA:
+			for off in STRIP_OFFSETS:
+				var n := maxi(1, ceili(length / 2.0))
+				for k in n:
+					var c := a.lerp(b, (k + 0.5) / n) + out * float(off)
+					_place(root, "wire", mat, battle, c, yaw, Vector3(length / n, 1, 1))
+		ADDON_OBSTACLES:
+			for j in STRIP_OFFSETS.size():
+				var n := maxi(1, floori(length / 3.0))
+				for k in n:
+					# Staggered rows.
+					var t := (k + 0.5 + 0.5 * j) / (n + 0.5)
+					var c := a.lerp(b, t) + out * float(STRIP_OFFSETS[j])
+					_place(root, "hedgehog", mat, battle, c, yaw + k * 0.7, Vector3.ONE)
+		ADDON_CLAYMORE, ADDON_BETTY:
+			var n := int(r.mines) if int(r.mines) > 0 else maxi(1, floori(length / float(MINE_SPACING[addon])))
+			var armed := int(r.mines_armed)
+			# Models face -Z: turn that toward the outside.
+			var face := atan2(-out.x, -out.y)
+			for k in n:
+				if k >= armed:
+					break
+				var c := a.lerp(b, (k + 0.5) / n) + out * MINE_OFFSET
+				_place(root, "claymore" if addon == ADDON_CLAYMORE else "betty", mat, battle, c, face,
+					Vector3.ONE)
+
+
+func _place(root: Node3D, model: String, mat: Material, battle: Battle, c: Vector2, yaw: float,
+		scale: Vector3) -> void:
+	var mi := _mesh(model, mat)
+	# The root sits at the origin for walls.
+	mi.position = Vector3(c.x, battle.height_at(c.x, c.y), c.y) - root.position
+	mi.rotation.y = yaw
+	mi.scale = scale
+	root.add_child(mi)
 
 
 func _mesh(model: String, mat: Material) -> MeshInstance3D:

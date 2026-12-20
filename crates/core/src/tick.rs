@@ -14,6 +14,7 @@ use crate::math::{angle_diff, hash_unit, turn_toward, V2};
 use crate::structures::{FireOrder, COVER_RADIUS};
 use crate::terrain::Terrain;
 use crate::units::{Order, UnitId, GUARD_RANGE};
+use crate::upgrades::{Addon, Mods, OBSTACLE_SLOW, WIRE_SLOW};
 use crate::weapons::{Projectile, WeaponKind, WeaponStats};
 use crate::world::{Event, World, CORE_STANDOFF};
 use crate::TICK_DT;
@@ -29,7 +30,7 @@ const HOLD_LEASH: f32 = 4.0;
 /// Extra gap kept between neighbors, meters.
 const SEPARATION_PAD: f32 = 0.15;
 /// Largest unit radius.
-const MAX_RADIUS: f32 = 1.6;
+const MAX_RADIUS: f32 = 2.2;
 /// Largest separation radius any unit uses; bounds grid queries.
 const MAX_SEP_RANGE: f32 = 2.0 * MAX_RADIUS + SEPARATION_PAD;
 /// Units per parallel work item.
@@ -120,8 +121,11 @@ fn decide_fire(
     arc: (f32, f32),
     armed: bool,
     rule: &FireOrder,
+    mods: Mods,
 ) -> Fire {
     let ws: &WeaponStats = weapon.stats();
+    let max_range = ws.range * mods.range;
+    let rate = ws.rate * mods.rate;
     let u = &w.units;
     // The cooldown may go below zero by part of a tick, so a gun keeps its
     // exact rate of fire instead of rounding up to whole ticks; it does not
@@ -138,9 +142,9 @@ fn decide_fire(
     let (wedge, reach) = match *rule {
         FireOrder::Field { from, sweep, range } => (
             Some((from + sweep * 0.5, sweep.abs() * 0.5)),
-            range.min(ws.range),
+            range.min(max_range),
         ),
-        _ => (None, ws.range),
+        _ => (None, max_range),
     };
     match rule {
         FireOrder::Hold => return idle(aim),
@@ -148,7 +152,7 @@ fn decide_fire(
             let at = points[*next % points.len()];
             let d = at - p;
             let dist = d.len();
-            if dist < ws.min_range || dist > ws.range || angle_diff(d.angle(), arc.0).abs() > arc.1
+            if dist < ws.min_range || dist > max_range || angle_diff(d.angle(), arc.0).abs() > arc.1
             {
                 return Fire {
                     advance: true,
@@ -164,7 +168,7 @@ fn decide_fire(
                 let r = hash_unit(w.seed, w.tick, at.y.to_bits() as u64 ^ 0x5b08) * SPOT_SCATTER;
                 let muzzle = p + V2::from_angle(new_aim) * 1.0;
                 f.shot = Some((muzzle, muzzle_y, at + V2::from_angle(s) * r, 0));
-                f.cooldown = cooldown + 1.0 / ws.rate;
+                f.cooldown = cooldown + 1.0 / rate;
                 f.advance = true;
             }
             return f;
@@ -205,7 +209,7 @@ fn decide_fire(
     if pick.is_none() && ws.sweep > 0.0 {
         // Sweep: the next target is the nearest one close to the current
         // aim, so the gun walks across a crowd instead of jumping around.
-        pick = w.grid.nearest(p, ws.range, &u.pos, |j| {
+        pick = w.grid.nearest(p, max_range, &u.pos, |j| {
             ok(j) && angle_diff((u.pos[j] - p).angle(), aim).abs() <= ws.sweep
         });
     }
@@ -235,7 +239,7 @@ fn decide_fire(
             tp
         };
         shot = Some((muzzle, muzzle_y, to, u.id[j].to_bits()));
-        cd += 1.0 / ws.rate;
+        cd += 1.0 / rate;
     }
     Fire {
         aim: new_aim,
@@ -243,6 +247,15 @@ fn decide_fire(
         target: u.id[j].to_bits(),
         shot,
         advance: false,
+    }
+}
+
+/// Rounds a unit uses per shot.
+fn unit_ammo_per_shot(w: WeaponKind) -> f32 {
+    if w == WeaponKind::Lance {
+        2.0
+    } else {
+        1.0
     }
 }
 
@@ -486,7 +499,18 @@ pub fn step(world: &mut World) -> StageTimes {
 
                 desired += push * (1.0 / TICK_DT) * 0.5;
 
-                let max = stats.speed * 1.25;
+                // Wire and obstacles in front of walls slow the Hive.
+                let slow = if hive {
+                    match terrain.cell_of(p).map(|c| w.slow[c]) {
+                        Some(1) => WIRE_SLOW,
+                        Some(2) => OBSTACLE_SLOW,
+                        _ => 1.0,
+                    }
+                } else {
+                    1.0
+                };
+                desired = desired * slow;
+                let max = stats.speed * 1.25 * slow;
                 let vel = (u.vel[i] + (desired - u.vel[i]) * 0.5).clamp_len(max);
                 let heading = match face {
                     Some(f) if f.len2() > 1e-6 => {
@@ -597,12 +621,20 @@ fn combat(world: &mut World, steered: &[Steer]) {
             }
             Strike::Structure(id) => {
                 let tick = world.tick;
+                let mut shock = false;
                 if let Some(Some(st)) = world.structures.get_mut(id as usize) {
                     let wreck = st.kind == crate::structures::StructKind::Conveyor && !st.eco.built;
                     if !wreck {
-                        st.hp -= claws.damage * crate::structures::StructKind::CLAW_FACTOR;
+                        st.hp -= claws.damage * crate::structures::StructKind::CLAW_FACTOR
+                            / st.mods.armor;
                         st.eco.last_hit = tick;
                     }
+                    shock = st.addon == Addon::Electric && st.eco.built;
+                }
+                // An electrified wall shocks what strikes it.
+                if shock {
+                    world.units.hp[i] -= WeaponKind::Shock.stats().damage;
+                    world.units.last_hit[i] = WeaponKind::Shock;
                 }
                 world.units.pos[i]
             }
@@ -638,11 +670,15 @@ fn combat(world: &mut World, steered: &[Steer]) {
                     let u = &w.units;
                     let k = u.kind[i];
                     let weapon = k.weapon().expect("listed unit is armed");
-                    let muzzle = if k == crate::kinds::UnitKind::Walker {
-                        2.3
-                    } else {
-                        1.2
+                    let muzzle = match k {
+                        crate::kinds::UnitKind::Walker => 2.3,
+                        crate::kinds::UnitKind::HeavyWalker => 3.2,
+                        crate::kinds::UnitKind::AntiSwarm => 1.5,
+                        _ => 1.2,
                     };
+                    let armed = k
+                        .magazine()
+                        .is_none_or(|_| u.ammo[i] >= unit_ammo_per_shot(weapon));
                     // Units fire in any direction; the aim is not kept.
                     let mut f = decide_fire(
                         w,
@@ -653,10 +689,11 @@ fn combat(world: &mut World, steered: &[Steer]) {
                         u.cooldown[i],
                         u.target[i],
                         (0.0, std::f32::consts::PI),
-                        true,
+                        armed,
                         &FireOrder::Free,
+                        Mods::default(),
                     );
-                    if f.shot.is_none() && f.target != 0 {
+                    if armed && f.shot.is_none() && f.target != 0 {
                         // Ready and in range: fire without turning.
                         if let Some(j) = u.index_of(UnitId::from_bits(f.target)) {
                             if f.cooldown <= 0.0 {
@@ -684,6 +721,7 @@ fn combat(world: &mut World, steered: &[Steer]) {
                         (s.yaw, s.half_arc()),
                         armed,
                         &s.fire,
+                        s.mods,
                     )
                 }
             })
@@ -695,7 +733,11 @@ fn combat(world: &mut World, steered: &[Steer]) {
                 let u = &mut world.units;
                 u.cooldown[i] = f.cooldown;
                 u.target[i] = f.target;
-                u.kind[i].weapon().expect("listed unit is armed")
+                let w = u.kind[i].weapon().expect("listed unit is armed");
+                if f.shot.is_some() && u.kind[i].magazine().is_some() && !world.infinite_ammo {
+                    u.ammo[i] = (u.ammo[i] - unit_ammo_per_shot(w)).max(0.0);
+                }
+                (w, 1.0)
             }
             Shooter::Structure(id) => {
                 let s = world.structures[id as usize]
@@ -724,9 +766,10 @@ fn combat(world: &mut World, steered: &[Steer]) {
                     }
                     _ => {}
                 }
-                w
+                (w, s.mods.damage)
             }
         };
+        let (weapon, dmg) = weapon;
         if let Some((from, from_y, to, target)) = f.shot {
             let ws = weapon.stats();
             let flight = if ws.speed > 0.0 {
@@ -748,6 +791,7 @@ fn combat(world: &mut World, steered: &[Steer]) {
                 target: if ws.splash > 0.0 { 0 } else { target },
                 t: 0.0,
                 flight,
+                damage: ws.damage * dmg,
             });
         }
     }
@@ -781,11 +825,11 @@ fn combat(world: &mut World, steered: &[Steer]) {
                 }
             });
             for j in hit {
-                u.hp[j] -= ws.damage;
+                u.hp[j] -= p.damage;
                 u.last_hit[j] = p.weapon;
             }
         } else if let Some(j) = u.index_of(UnitId::from_bits(p.target)) {
-            u.hp[j] -= ws.damage;
+            u.hp[j] -= p.damage;
             u.last_hit[j] = p.weapon;
         }
         let y = world.terrain.height_at(p.to) + if ws.splash > 0.0 { 0.0 } else { 0.5 };
@@ -794,6 +838,9 @@ fn combat(world: &mut World, steered: &[Steer]) {
             at: [p.to.x, y, p.to.y],
         });
     }
+
+    // Wall add-ons: wire cuts, mines go off.
+    world.traps_step();
 
     // Deaths, highest index first so swap-removal keeps the rest valid.
     let mut dead: Vec<usize> = (0..world.units.len())
@@ -1180,7 +1227,16 @@ mod tests {
 
     /// Runs a wave against a world and returns (hive left, Core HP fraction,
     /// kills and shots per weapon).
-    fn run_wave(mut w: World, count: u32, ticks: usize) -> (usize, f32, [usize; 6], [usize; 6]) {
+    fn run_wave(
+        mut w: World,
+        count: u32,
+        ticks: usize,
+    ) -> (
+        usize,
+        f32,
+        [usize; WeaponKind::COUNT],
+        [usize; WeaponKind::COUNT],
+    ) {
         w.spawner.enabled = false;
         w.apply(&Command::Wave(count));
         let mut killed_by = [0usize; crate::weapons::WeaponKind::COUNT];
