@@ -19,6 +19,16 @@ pub enum WeaponKind {
     Rifle = 4,
     /// Hive drone claws (melee; no projectile).
     Claws = 5,
+    /// Light anti-swarm unit: short-range scatter gun, small splash.
+    Scatter = 6,
+    /// Heavy walker: slow, very heavy round.
+    Lance = 7,
+    /// Wall add-ons. They fire no projectile; these name the cause of
+    /// death for effects.
+    Claymore = 8,
+    Betty = 9,
+    Shock = 10,
+    Wire = 11,
 }
 
 #[derive(Clone, Debug)]
@@ -46,13 +56,16 @@ pub struct WeaponStats {
 }
 
 impl WeaponKind {
-    pub const COUNT: usize = 6;
+    pub const COUNT: usize = 12;
 
     pub fn from_u8(v: u8) -> Option<WeaponKind> {
         use WeaponKind::*;
-        [MachineGun, Autocannon, Mortar, WalkerGun, Rifle, Claws]
-            .get(v as usize)
-            .copied()
+        [
+            MachineGun, Autocannon, Mortar, WalkerGun, Rifle, Claws, Scatter, Lance, Claymore,
+            Betty, Shock, Wire,
+        ]
+        .get(v as usize)
+        .copied()
     }
 
     pub fn stats(self) -> &'static WeaponStats {
@@ -131,6 +144,78 @@ const STATS: [WeaponStats; WeaponKind::COUNT] = [
         turn_rate: 10.0,
         sweep: 0.0,
     },
+    // Scatter: line across, short range; each shot bursts over a small area.
+    WeaponStats {
+        range: 16.0,
+        min_range: 0.0,
+        rate: 3.0,
+        damage: 16.0,
+        splash: 1.8,
+        speed: 150.0,
+        flight: 0.0,
+        turn_rate: 5.0,
+        sweep: 0.3,
+    },
+    // Lance: heavy walker; one very heavy round.
+    WeaponStats {
+        range: 42.0,
+        min_range: 0.0,
+        rate: 0.5,
+        damage: 260.0,
+        splash: 1.2,
+        speed: 180.0,
+        flight: 0.0,
+        turn_rate: 1.5,
+        sweep: 0.0,
+    },
+    // Claymore: cone outward from the wall (see `addons`).
+    WeaponStats {
+        range: 12.0,
+        min_range: 0.0,
+        rate: 0.0,
+        damage: 90.0,
+        splash: 0.0,
+        speed: 0.0,
+        flight: 0.0,
+        turn_rate: 0.0,
+        sweep: 0.0,
+    },
+    // Bouncing betty: splash around the mine.
+    WeaponStats {
+        range: 4.0,
+        min_range: 0.0,
+        rate: 0.0,
+        damage: 70.0,
+        splash: 5.0,
+        speed: 0.0,
+        flight: 0.0,
+        turn_rate: 0.0,
+        sweep: 0.0,
+    },
+    // Shock: electrified wall, per strike on it.
+    WeaponStats {
+        range: 0.0,
+        min_range: 0.0,
+        rate: 0.0,
+        damage: 8.0,
+        splash: 0.0,
+        speed: 0.0,
+        flight: 0.0,
+        turn_rate: 0.0,
+        sweep: 0.0,
+    },
+    // Wire: concertina, damage per second while crossing.
+    WeaponStats {
+        range: 0.0,
+        min_range: 0.0,
+        rate: 0.0,
+        damage: 3.0,
+        splash: 0.0,
+        speed: 0.0,
+        flight: 0.0,
+        turn_rate: 0.0,
+        sweep: 0.0,
+    },
 ];
 
 /// A round in flight. Damage lands on arrival.
@@ -147,6 +232,8 @@ pub struct Projectile {
     /// Seconds in flight so far, and in total.
     pub t: f32,
     pub flight: f32,
+    /// Damage it deals (the weapon's, with upgrades and research).
+    pub damage: f32,
 }
 
 impl Projectile {

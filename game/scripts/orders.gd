@@ -19,6 +19,13 @@ extends Node3D
 ## switches between splitting evenly and filling outputs in order.
 ## Conveyors: F cycles what they carry. Depots: Q and W lower and raise the
 ## ore target by 50, E and R the crate target by 4.
+## Factories: Q, W, E queue the units the factory builds, C cancels the last.
+## Upgrades: U raises a gun's, wall's or hub's level, or adds a conveyor
+## line; V speeds a conveyor up. Walls take one add-on: W concertina wire,
+## O obstacles, C claymores, V bouncing betties, Z electrified. Backspace
+## cancels an upgrade in progress (its cost comes back).
+## Core: research R range, D damage, A health and armor, W wall durability,
+## S conveyor speed, E conveyor durability; Backspace cancels it.
 ## Esc or right click cancels a pending order.
 
 const GROUP_KEYS := [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_0]
@@ -26,6 +33,22 @@ const FILTERS := [7, 1, 4]  # anything, ore only, ammunition only
 const FILTER_NAMES := {7: "anything", 1: "ore only", 4: "ammunition only", 0: "nothing"}
 const GUNS := ["machine_gun", "autocannon", "mortar"]
 const DOUBLE_TAP := 0.4
+const FACTORY_KEYS := [KEY_Q, KEY_W, KEY_E]
+const FACTORY_KEY_TEXT := ["Q", "W", "E"]
+## Wall add-ons: key, key text, add-on key for Battle.upgrade, label, what it does.
+const ADDONS := [
+	[KEY_W, "W", "concertina", "Wire", "Two strips of wire outside the wall: the Hive crossing it is slowed by half and cut."],
+	[KEY_O, "O", "obstacles", "Obstacles", "Two rows of steel obstacles outside the wall: the Hive is slowed most and paths around them."],
+	[KEY_C, "C", "claymore", "Claymores", "Directional mines outside the wall that fire outward once at the Hive in front. Crew rearm them."],
+	[KEY_V, "V", "betty", "Betties", "Mines outside the wall that burst at waist height when the Hive steps close. Crew rearm them."],
+	[KEY_Z, "Z", "electric", "Electrified", "Shocks whatever strikes the wall."],
+]
+## Research topics in game_core::upgrades::Research order: key, key text,
+## short name.
+const RESEARCH_KEYS := [
+	[KEY_R, "R", "Range"], [KEY_D, "D", "Damage"], [KEY_A, "A", "Gun armor"],
+	[KEY_W, "W", "Wall armor"], [KEY_S, "S", "Belt speed"], [KEY_E, "E", "Belt armor"],
+]
 
 var battle: Battle
 var selection: Selection
@@ -80,6 +103,10 @@ func card() -> Array:
 	var r := _inspected()
 	if r.is_empty() or not r.built:
 		return out
+	if r.kind == "core":
+		_research_card(out)
+		return out
+	_upgrade_card(r, out)
 	if r.kind in GUNS:
 		out.append(["F", "Free fire", "Fire at any target in range.", "free"])
 		out.append(["H", "Hold fire", "Never fire.", "holdfire"])
@@ -96,10 +123,75 @@ func card() -> Array:
 	elif r.kind == "depot":
 		out.append(["Q/W", "Ore target", "Lower or raise the ore the depot keeps by 50.", "ore"])
 		out.append(["E/R", "Crate target", "Lower or raise the ammunition crates it keeps by 4.", "crates"])
-	elif r.kind == "factory_small":
-		out.append(["Q", "Builder bot", "Queue a builder bot (60 ore).", "bot"])
-		out.append(["C", "Cancel", "Remove the last unit from the queue.", "cancel"])
+	elif r.kind.begins_with("factory"):
+		var kinds := Battle.factory_units(r.kind)
+		for i in kinds.size():
+			var c := Battle.unit_cost(kinds[i])
+			var name: String = Hud.UNIT_NAMES.get(kinds[i], kinds[i])
+			out.append([FACTORY_KEY_TEXT[i], name, "Queue a %s: %s, %d s." % [name.to_lower(), _price(c.x, c.y), int(c.z)],
+				"unit:%s" % kinds[i]])
+		out.append(["C", "Cancel", "Remove the last unit from the queue (its cost comes back).", "cancel"])
 	return out
+
+
+static func _price(ore: float, crystals: float) -> String:
+	if crystals <= 0.0:
+		return "%d ore" % int(ore)
+	if ore <= 0.0:
+		return "%d crystals" % int(crystals)
+	return "%d ore, %d crystals" % [int(ore), int(crystals)]
+
+
+## Upgrade buttons for a built structure, or Cancel while one runs.
+func _upgrade_card(r: Dictionary, out: Array) -> void:
+	var id := hud.inspect_id
+	if int(r.upgrading) != 0:
+		out.append(["Bksp", "Cancel", "Stop the upgrade in progress; its cost comes back.", "cancelup"])
+		return
+	var level_tip := ""
+	match r.kind:
+		"machine_gun", "autocannon", "mortar":
+			level_tip = "Level %d of 3: more damage, health and armor%s." % [int(r.level) + 1,
+				", fire rate" if r.kind == "machine_gun" else ", range"]
+		"wall":
+			level_tip = "Level %d of 3: more health and armor." % (int(r.level) + 1)
+		"hub":
+			level_tip = "Level %d of 3: more ports (5 in and out, then 8)." % (int(r.level) + 2)
+		"conveyor":
+			level_tip = "Add a parallel line: carries more items (line %d of 4)." % (int(r.level) + 2)
+	if level_tip != "":
+		var c := battle.upgrade_cost(id, "level")
+		if c.x >= 0.0:
+			var label := "Add line" if r.kind == "conveyor" else "Upgrade"
+			out.append(["U", label, "%s %s. A builder carries the kit in." % [level_tip, _price(c.x, c.y)], "up:level"])
+	if r.kind == "conveyor":
+		var c := battle.upgrade_cost(id, "speed")
+		if c.x >= 0.0:
+			out.append(["V", "Speed", "Speed %d of 3: items move faster. %s." % [int(r.speed_level) + 1, _price(c.x, c.y)], "up:speed"])
+	if r.kind == "wall":
+		for a in ADDONS:
+			var c := battle.upgrade_cost(id, a[2])
+			if c.x >= 0.0:
+				out.append([a[1], a[3], "%s %s per wall. Replaces any add-on it has." % [a[4], _price(c.x, c.y)], "up:%s" % a[2]])
+
+
+## Research buttons on the Core panel.
+func _research_card(out: Array) -> void:
+	var s: Dictionary = battle.research_state()
+	if s.is_empty():
+		return
+	if int(s.active) >= 0:
+		out.append(["Bksp", "Cancel", "Stop %s research; its crystals come back." % Battle.research_name(int(s.active)), "cancelres"])
+		return
+	var levels: PackedInt32Array = s.levels
+	var crystals: PackedFloat32Array = s.crystals
+	var seconds: PackedFloat32Array = s.seconds
+	for i in RESEARCH_KEYS.size():
+		if levels[i] >= 3:
+			continue
+		var name := Battle.research_name(i)
+		out.append([RESEARCH_KEYS[i][1], RESEARCH_KEYS[i][2], "Research %s level %d of 3: %d crystals, %d s." % [name, levels[i] + 1,
+			int(crystals[i]), int(seconds[i])], "res:%d" % i])
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -191,7 +283,10 @@ func _key(k: InputEventKey) -> void:
 			KEY_G: action = "guard"
 			KEY_R: action = "retreat"
 	elif not r.is_empty() and r.built:
-		if r.kind in GUNS:
+		action = _upgrade_key(r, code)
+		if action != "":
+			pass
+		elif r.kind in GUNS:
 			match code:
 				KEY_F: action = "free"
 				KEY_H: action = "holdfire"
@@ -212,16 +307,61 @@ func _key(k: InputEventKey) -> void:
 				KEY_W: action = "ore+"
 				KEY_E: action = "crates-"
 				KEY_R: action = "crates+"
+		elif r.kind.begins_with("factory"):
+			var i := FACTORY_KEYS.find(code)
+			var kinds := Battle.factory_units(r.kind)
+			if i >= 0 and i < kinds.size():
+				action = "unit:%s" % kinds[i]
+			elif code == KEY_C:
+				action = "cancel"
 	if action != "":
 		_act(action, k.shift_pressed)
 		get_viewport().set_input_as_handled()
+
+
+## The upgrade or research action for a key on the structure shown, or "".
+func _upgrade_key(r: Dictionary, code: int) -> String:
+	if r.kind == "core":
+		var s: Dictionary = battle.research_state()
+		if s.is_empty():
+			return ""
+		if code == KEY_BACKSPACE:
+			return "cancelres" if int(s.active) >= 0 else ""
+		for i in RESEARCH_KEYS.size():
+			if RESEARCH_KEYS[i][0] == code:
+				return "res:%d" % i
+		return ""
+	if code == KEY_BACKSPACE:
+		return "cancelup" if int(r.upgrading) != 0 else ""
+	if code == KEY_U and r.kind in GUNS + ["wall", "hub", "conveyor"]:
+		return "up:level"
+	if code == KEY_V and r.kind == "conveyor":
+		return "up:speed"
+	if r.kind == "wall":
+		for a in ADDONS:
+			if a[0] == code:
+				return "up:%s" % a[2]
+	return ""
 
 
 ## Runs a command card action.
 func _act(a: String, _shift: bool) -> void:
 	var id := hud.inspect_id
 	var r := _inspected()
+	if a.begins_with("unit:"):
+		battle.queue_unit(id, a.substr(5))
+		return
+	if a.begins_with("up:"):
+		battle.upgrade(id, a.substr(3))
+		return
+	if a.begins_with("res:"):
+		battle.research(int(a.substr(4)))
+		return
 	match a:
+		"cancelup":
+			battle.cancel_upgrade(id)
+		"cancelres":
+			battle.cancel_research()
 		"move", "patrol", "guard", "field", "cover", "focus", "spot":
 			pending = a
 			_spots = PackedVector2Array()
@@ -250,8 +390,6 @@ func _act(a: String, _shift: bool) -> void:
 			battle.depot_target(id, int(r.target_ore), int(r.target_ammo) + 4)
 		"crates-":
 			battle.depot_target(id, int(r.target_ore), maxi(0, int(r.target_ammo) - 4))
-		"bot":
-			battle.queue_bot(id)
 		"cancel":
 			battle.cancel_unit(id)
 

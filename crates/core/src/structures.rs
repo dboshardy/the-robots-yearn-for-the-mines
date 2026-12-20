@@ -27,10 +27,12 @@ pub enum StructKind {
     DrillSmall = 10,
     CrystalDrill = 11,
     Depot = 12,
+    FactoryMedium = 13,
+    FactoryLarge = 14,
 }
 
 impl StructKind {
-    pub const ALL: [StructKind; 13] = [
+    pub const ALL: [StructKind; 15] = [
         StructKind::Core,
         StructKind::Wall,
         StructKind::MachineGun,
@@ -44,6 +46,8 @@ impl StructKind {
         StructKind::DrillSmall,
         StructKind::CrystalDrill,
         StructKind::Depot,
+        StructKind::FactoryMedium,
+        StructKind::FactoryLarge,
     ];
 
     pub fn from_u8(v: u8) -> Option<StructKind> {
@@ -69,6 +73,8 @@ impl StructKind {
             StructKind::DrillSmall => "drill_small",
             StructKind::CrystalDrill => "crystal_drill",
             StructKind::Depot => "depot",
+            StructKind::FactoryMedium => "factory_medium",
+            StructKind::FactoryLarge => "factory_large",
         }
     }
 
@@ -86,6 +92,8 @@ impl StructKind {
             StructKind::DrillSmall => 500.0,
             StructKind::CrystalDrill => 700.0,
             StructKind::Depot => 1000.0,
+            StructKind::FactoryMedium => 2200.0,
+            StructKind::FactoryLarge => 3200.0,
         }
     }
 
@@ -105,6 +113,8 @@ impl StructKind {
             StructKind::DrillSmall => 90.0,
             StructKind::CrystalDrill => 200.0,
             StructKind::Depot => 150.0,
+            StructKind::FactoryMedium => 600.0,
+            StructKind::FactoryLarge => 1200.0,
         }
     }
 
@@ -129,6 +139,8 @@ impl StructKind {
             | StructKind::CrystalDrill
             | StructKind::Depot => 3,
             StructKind::Factory => 4,
+            StructKind::FactoryMedium => 5,
+            StructKind::FactoryLarge => 6,
             StructKind::Hub | StructKind::DrillSmall => 2,
         }
     }
@@ -144,11 +156,34 @@ impl StructKind {
             StructKind::Depot => (2, 2),
             StructKind::DrillLarge => (0, 2),
             StructKind::DrillSmall | StructKind::CrystalDrill => (0, 1),
-            StructKind::Wall | StructKind::Conveyor | StructKind::Factory => (0, 0),
+            StructKind::Wall
+            | StructKind::Conveyor
+            | StructKind::Factory
+            | StructKind::FactoryMedium
+            | StructKind::FactoryLarge => (0, 0),
         }
     }
 
     /// Drills must stand on a deposit of this resource.
+    /// Crystals to build one, on top of ore.
+    pub fn crystal_cost(self) -> f32 {
+        match self {
+            StructKind::FactoryLarge => 200.0,
+            _ => 0.0,
+        }
+    }
+
+    /// Units a factory of this kind builds.
+    pub fn builds(self) -> &'static [crate::kinds::UnitKind] {
+        use crate::kinds::UnitKind;
+        match self {
+            StructKind::Factory => &[UnitKind::Bot, UnitKind::Scout, UnitKind::AntiSwarm],
+            StructKind::FactoryMedium => &[UnitKind::Walker],
+            StructKind::FactoryLarge => &[UnitKind::HeavyWalker],
+            _ => &[],
+        }
+    }
+
     pub fn mines(self) -> Option<crate::map::Resource> {
         match self {
             StructKind::DrillLarge | StructKind::DrillSmall => Some(crate::map::Resource::Ore),
@@ -256,6 +291,17 @@ pub struct Structure {
     pub eco: crate::economy::Eco,
     /// Guns: what to shoot.
     pub fire: FireOrder,
+    /// Upgrade level: turret level, wall durability, hub level, or
+    /// conveyor lines (0 to 3). Conveyors also have a speed level.
+    pub level: u8,
+    pub speed_level: u8,
+    /// Walls: add-on, and which of its mines are armed.
+    pub addon: crate::upgrades::Addon,
+    pub mines: Vec<bool>,
+    /// Upgrade in progress.
+    pub upgrade: Option<crate::upgrades::UpgradeJob>,
+    /// Stat multipliers from upgrades and research.
+    pub mods: crate::upgrades::Mods,
 }
 
 impl Structure {
@@ -294,6 +340,12 @@ impl Structure {
             target: 0,
             eco,
             fire: FireOrder::Free,
+            level: 0,
+            speed_level: 0,
+            addon: crate::upgrades::Addon::None,
+            mines: Vec::new(),
+            upgrade: None,
+            mods: crate::upgrades::Mods::default(),
         }
     }
 
@@ -309,7 +361,16 @@ impl Structure {
     }
 
     pub fn max_hp(&self) -> f32 {
-        self.kind.max_hp()
+        self.kind.max_hp() * self.mods.hp
+    }
+
+    /// Conveyor ports (in, out), with hub levels.
+    pub fn ports(&self) -> (usize, usize) {
+        if self.kind == StructKind::Hub {
+            crate::upgrades::hub_ports(self.level)
+        } else {
+            self.kind.ports()
+        }
     }
 
     /// Height the structure's weapon fires from.
@@ -350,6 +411,8 @@ pub enum PlaceError {
     NoStart,
     /// The building at that end has no free port.
     NoPort,
+    /// Not enough crystals in the Core's store.
+    NoCrystals,
 }
 
 impl PlaceError {
@@ -365,6 +428,7 @@ impl PlaceError {
             PlaceError::NoDeposit => "must stand on a deposit",
             PlaceError::NoStart => "start at a building or a conveyor end",
             PlaceError::NoPort => "no free port",
+            PlaceError::NoCrystals => "not enough crystals",
         }
     }
 }

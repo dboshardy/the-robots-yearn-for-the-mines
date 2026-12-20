@@ -22,14 +22,23 @@ pub enum UnitKind {
     Crew = 2,
     /// Builder bot from the robotics factory: builds and repairs.
     Bot = 3,
+    /// Fast unarmed rover.
+    Scout = 4,
+    /// Treaded light anti-swarm unit with a scatter gun.
+    AntiSwarm = 5,
+    /// Heavy walker from the large factory.
+    HeavyWalker = 6,
 }
 
 impl UnitKind {
-    pub const ALL: [UnitKind; 4] = [
+    pub const ALL: [UnitKind; 7] = [
         UnitKind::Drone,
         UnitKind::Walker,
         UnitKind::Crew,
         UnitKind::Bot,
+        UnitKind::Scout,
+        UnitKind::AntiSwarm,
+        UnitKind::HeavyWalker,
     ];
     pub const COUNT: usize = Self::ALL.len();
 
@@ -47,6 +56,9 @@ impl UnitKind {
             UnitKind::Walker => "walker",
             UnitKind::Crew => "crew",
             UnitKind::Bot => "builder_bot",
+            UnitKind::Scout => "scout",
+            UnitKind::AntiSwarm => "anti_swarm",
+            UnitKind::HeavyWalker => "heavy_walker",
         }
     }
 
@@ -57,7 +69,32 @@ impl UnitKind {
             UnitKind::Drone => Some(WeaponKind::Claws),
             UnitKind::Walker => Some(WeaponKind::WalkerGun),
             UnitKind::Crew => Some(WeaponKind::Rifle),
-            UnitKind::Bot => None,
+            UnitKind::Bot | UnitKind::Scout => None,
+            UnitKind::AntiSwarm => Some(WeaponKind::Scatter),
+            UnitKind::HeavyWalker => Some(WeaponKind::Lance),
+        }
+    }
+
+    /// Rounds a unit carries, for units that draw ammunition; crew rifles
+    /// never run dry.
+    pub fn magazine(self) -> Option<f32> {
+        match self {
+            UnitKind::Walker => Some(120.0),
+            UnitKind::AntiSwarm => Some(240.0),
+            UnitKind::HeavyWalker => Some(60.0),
+            _ => None,
+        }
+    }
+
+    /// Ore, crystals and seconds to build one at a factory.
+    pub fn build_cost(self) -> (f32, f32, f32) {
+        match self {
+            UnitKind::Bot => (60.0, 0.0, 10.0),
+            UnitKind::Scout => (50.0, 0.0, 8.0),
+            UnitKind::AntiSwarm => (90.0, 0.0, 12.0),
+            UnitKind::Walker => (200.0, 0.0, 20.0),
+            UnitKind::HeavyWalker => (400.0, 80.0, 30.0),
+            _ => (0.0, 0.0, 0.0),
         }
     }
 
@@ -107,5 +144,26 @@ const STATS: [KindStats; UnitKind::COUNT] = [
         radius: 0.5,
         turn_rate: 8.0,
         max_hp: 80.0,
+    },
+    KindStats {
+        team: Team::Colony,
+        speed: 9.0,
+        radius: 0.7,
+        turn_rate: 8.0,
+        max_hp: 120.0,
+    },
+    KindStats {
+        team: Team::Colony,
+        speed: 3.0,
+        radius: 1.1,
+        turn_rate: 4.0,
+        max_hp: 350.0,
+    },
+    KindStats {
+        team: Team::Colony,
+        speed: 2.5,
+        radius: 2.2,
+        turn_rate: 2.0,
+        max_hp: 1500.0,
     },
 ];

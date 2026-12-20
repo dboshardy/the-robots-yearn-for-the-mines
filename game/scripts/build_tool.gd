@@ -4,7 +4,8 @@ extends Node3D
 ##
 ## B opens the build menu; then 1 wall, 2 machine gun, 3 autocannon,
 ## 4 mortar, 5 conveyor, 6 hub, 7 small drill, 8 large drill, 9 crystal
-## drill, 0 munitions plant, F robotics factory, D depot. X demolish. Esc or
+## drill, 0 munitions plant, F small robotics factory, M medium factory,
+## L large factory, D depot. X demolish. Esc or
 ## right click leaves build mode. With the menu closed, the number keys are
 ## control groups.
 ## Sites build from the Core's store within 64 m of the Core, or from a
@@ -26,6 +27,8 @@ extends Node3D
 const M := preload("res://scripts/models.gd")
 const MODES := {
 	KEY_F: "factory_small",
+	KEY_M: "factory_medium",
+	KEY_L: "factory_large",
 	KEY_D: "depot",
 	KEY_1: "wall",
 	KEY_2: "machine_gun",
@@ -49,7 +52,9 @@ const LABELS := {
 	"drill_large": "Large drill",
 	"crystal_drill": "Crystal drill",
 	"munitions_plant": "Munitions plant",
-	"factory_small": "Robotics factory",
+	"factory_small": "Small robotics factory",
+	"factory_medium": "Medium robotics factory",
+	"factory_large": "Large robotics factory",
 	"depot": "Depot",
 	"menu": "Build",
 	"demolish": "Demolish",
@@ -117,7 +122,7 @@ func _update_bar() -> void:
 	if mode == "":
 		hud.build_text = "B build   X demolish"
 	elif mode == "menu":
-		hud.build_text = "Build: 1 wall  2 MG  3 autocannon  4 mortar  5 conveyor  6 hub  7 small drill  8 large drill  9 crystal drill  0 plant  F factory  D depot   Esc close"
+		hud.build_text = "Build: 1 wall  2 MG  3 autocannon  4 mortar  5 conveyor  6 hub  7 small drill  8 large drill  9 crystal drill  0 plant  F/M/L small, medium, large factory  D depot   Esc close"
 	else:
 		var extra := ""
 		match mode:
@@ -391,11 +396,13 @@ func _node_ghost(p: Vector2) -> void:
 		if link.ok:
 			_add_belt(Vector2(link.ax, link.az), Vector2(link.bx, link.bz), _link_mat if auto else _manual_mat)
 			link_text = " + %d conveyor" % int(link.cost) if auto else " (conveyor ~%d, lay it yourself)" % int(link.cost)
-		elif mode != "factory_small":
+		elif not mode.begins_with("factory"):
 			link_text = ", no conveyor in reach"
 	_label.position = Vector3(at.x, y + 7.0, at.y)
 	if c.ok:
-		_label.text = "%s%s: %d ore%s" % [LABELS[mode], " on wall" if on_wall else "", cost, link_text]
+		var crystals := int(Battle.crystal_cost(mode))
+		var price := "%d ore" % cost if crystals == 0 else "%d ore, %d crystals" % [cost, crystals]
+		_label.text = "%s%s: %s%s" % [LABELS[mode], " on wall" if on_wall else "", price, link_text]
 	else:
 		_label.text = c.reason
 	_label.modulate = Color(0.6, 1, 0.6) if c.ok else Color(1, 0.5, 0.4)

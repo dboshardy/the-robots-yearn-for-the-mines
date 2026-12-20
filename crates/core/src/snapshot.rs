@@ -4,11 +4,12 @@
 //! (3D transform, 12 floats, then custom data, 4 floats), so the main thread
 //! only copies one buffer per unit kind to the renderer.
 
-use crate::economy::{magazine, Item, Link, SiteStatus, Status, ALL_ITEMS, BOT_TIME, PROD_STATS};
+use crate::economy::{magazine, Item, Link, SiteStatus, Status, ALL_ITEMS, PROD_STATS};
 use crate::kinds::{Team, UnitKind};
 use crate::structures::FireOrder;
 use crate::structures::{StructKind, Structure};
 use crate::tick::StageTimes;
+use crate::upgrades::{Addon, ResearchState, UpKind};
 use crate::world::{Event, World};
 use rayon::prelude::*;
 use std::sync::Arc;
@@ -34,6 +35,8 @@ pub struct ColonyUnit {
     pub prev: [f32; 3],
     /// 0 idle, 1 move, 2 hold, 3 patrol, 4 guard.
     pub order: u8,
+    /// Ammunition carried, 0 to 1 (1 for units that never run dry).
+    pub ammo: f32,
 }
 
 /// A structure as the front end draws it.
@@ -80,12 +83,25 @@ pub struct StructView {
     pub stock_ammo: u16,
     pub target_ore: u16,
     pub target_ammo: u16,
+    /// Upgrade levels and wall add-on (see `upgrades`).
+    pub level: u8,
+    pub speed_level: u8,
+    pub addon: Addon,
+    /// Mines armed, of all mines on the wall.
+    pub mines_armed: u8,
+    pub mines: u8,
+    /// Upgrade in progress: 0 none, 1 level, 2 speed, 3 add-on; the add-on
+    /// it fits; progress 0 to 1 (0 until the kit arrives); kit in place.
+    pub upgrading: u8,
+    pub up_addon: Addon,
+    pub up_progress: f32,
+    pub up_kit: bool,
 }
 
 impl StructView {
     pub fn of(s: &Structure, t: &crate::terrain::Terrain) -> StructView {
         let e = &s.eco;
-        let (pi, po) = s.kind.ports();
+        let (pi, po) = s.ports();
         let (start_free, end_free, load) = match &e.belt {
             Some(b) => (
                 b.from == Link::None,
@@ -119,10 +135,9 @@ impl StructView {
             wants: e.wants,
             provides: e.provides,
             queue: e.queue.len() as u8,
-            queue_t: if e.queue_paid {
-                e.queue_t / BOT_TIME
-            } else {
-                0.0
+            queue_t: match e.queue.first() {
+                Some(k) if e.queue_paid => e.queue_t / k.build_cost().2.max(0.1),
+                _ => 0.0,
             },
             load,
             fire: s.fire.code(),
@@ -133,6 +148,25 @@ impl StructView {
             stock_ammo: e.store[Item::Ammo as usize],
             target_ore: e.target[Item::Ore as usize],
             target_ammo: e.target[Item::Ammo as usize],
+            level: s.level,
+            speed_level: s.speed_level,
+            addon: s.addon,
+            mines_armed: s.mines.iter().filter(|m| **m).count() as u8,
+            mines: s.mines.len() as u8,
+            upgrading: match s.upgrade.map(|u| u.what) {
+                None => 0,
+                Some(UpKind::Level) => 1,
+                Some(UpKind::Speed) => 2,
+                Some(UpKind::Addon(_)) => 3,
+            },
+            up_addon: match s.upgrade.map(|u| u.what) {
+                Some(UpKind::Addon(a)) => a,
+                _ => Addon::None,
+            },
+            up_progress: s
+                .upgrade
+                .map_or(0.0, |u| (u.paid / u.cost.max(1.0)).clamp(0.0, 1.0)),
+            up_kit: s.upgrade.is_some_and(|u| u.kit),
         }
     }
 }
@@ -189,6 +223,7 @@ pub struct Snapshot {
     /// `economy::Prod`).
     pub prod_minute: [f32; PROD_STATS],
     pub prod_total: [f32; PROD_STATS],
+    pub research: ResearchState,
 }
 
 /// Model forward is -Z (Godot convention). Our heading `a` points along
@@ -257,6 +292,9 @@ impl Snapshot {
                     kind: u.kind[i],
                     pos: at(u.pos[i]),
                     prev: at(u.prev_pos[i]),
+                    ammo: u.kind[i]
+                        .magazine()
+                        .map_or(1.0, |m| (u.ammo[i] / m).clamp(0.0, 1.0)),
                     order: match u.order[i] {
                         crate::units::Order::Idle => 0,
                         crate::units::Order::Move(_) => 1,
@@ -319,6 +357,7 @@ impl Snapshot {
             extraction_target: world.extraction_target,
             prod_minute: world.prod.last_minute(),
             prod_total: world.prod.total,
+            research: world.research.clone(),
         }
     }
 }

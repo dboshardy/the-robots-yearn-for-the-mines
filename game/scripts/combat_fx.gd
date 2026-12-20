@@ -22,13 +22,21 @@ const AUTOCANNON := 1
 const MORTAR := 2
 const WALKER_GUN := 3
 const RIFLE := 4
+const SCATTER := 6
+const LANCE := 7
+const CLAYMORE := 8
+const BETTY := 9
+const SHOCK := 10
+const WIRE := 11
 # Speeds for tracer travel, m/s (rounds in the core use the same).
-const SPEED := {0: 260.0, 1: 140.0, 3: 120.0, 4: 200.0}
+const SPEED := {0: 260.0, 1: 140.0, 3: 120.0, 4: 200.0, 6: 150.0, 7: 180.0}
 const TRACER_COLOR := {
 	0: Color(1.0, 0.85, 0.35),
 	1: Color(1.0, 0.55, 0.2),
 	3: Color(1.0, 0.6, 0.25),
 	4: Color(1.0, 0.95, 0.6),
+	6: Color(1.0, 0.75, 0.4),
+	7: Color(0.6, 0.9, 1.0),
 }
 
 var _tracers: Array = []  # [from, to, age, life, color]
@@ -139,6 +147,12 @@ func _shot(weapon: int, from: Vector3, to: Vector3) -> void:
 		return
 	if _tracers.size() >= MAX_TRACERS:
 		return
+	if weapon == SCATTER:
+		# A spread of pellets.
+		for k in 3:
+			var off := Vector3(randf_range(-1.2, 1.2), 0, randf_range(-1.2, 1.2))
+			_tracers.append([from, to + off, 0.0, maxf(from.distance_to(to) / 150.0, 0.04), TRACER_COLOR[SCATTER]])
+		return
 	var life := maxf(from.distance_to(to) / float(SPEED.get(weapon, 200.0)), 0.04)
 	_tracers.append([from, to, 0.0, life, TRACER_COLOR.get(weapon, Color.WHITE)])
 
@@ -151,6 +165,19 @@ func _impact(weapon: int, at: Vector3) -> void:
 		AUTOCANNON, WALKER_GUN:
 			_sparks(at, 4, Color(1.0, 0.7, 0.3), 5.0)
 			_add_bit(at, Vector3(0, 1.0, 0), 0.4, 0.5, Color(0.45, 0.42, 0.4), false)
+		LANCE:
+			Explosion.spawn(self, at + Vector3(0, 0.4, 0), 0.4, [Color(0.6, 0.9, 1.0)], at.y)
+		CLAYMORE:
+			Explosion.spawn(self, at + Vector3(0, 0.5, 0), 0.7, [Color(0.32, 0.29, 0.26)], at.y)
+			_sparks(at, 10, Color(1.0, 0.75, 0.3), 12.0)
+		BETTY:
+			# Springs up, then bursts at waist height.
+			Explosion.spawn(self, at + Vector3(0, 1.2, 0), 0.6, [Color(0.32, 0.29, 0.26)], at.y)
+			_sparks(at + Vector3(0, 1.2, 0), 8, Color(1.0, 0.75, 0.3), 9.0)
+		SHOCK:
+			_sparks(at, 4, Color(0.75, 0.6, 1.0), 4.0)
+		WIRE:
+			_sparks(at, 1, Color(0.8, 0.8, 0.8), 1.5)
 		_:
 			_sparks(at, 1, Color(1.0, 0.8, 0.4), 3.0)
 
@@ -159,12 +186,16 @@ func _unit_died(kind: int, at: Vector3, heading: float, weapon: int) -> void:
 	var name := Battle.kind_name(kind)
 	if name != "drone":
 		# Colony losses: a small blast and metal chunks.
-		Explosion.spawn(self, at + Vector3(0, 1.0, 0), 0.8 if name == "walker" else 0.35, [], at.y)
+		var power := 0.35
+		match name:
+			"walker", "anti_swarm": power = 0.8
+			"heavy_walker": power = 1.3
+		Explosion.spawn(self, at + Vector3(0, 1.0, 0), power, [], at.y)
 		return
 	var chit := P.HIVE_CHITIN
 	var glow := P.HIVE_GLOW
 	match weapon:
-		MORTAR:
+		MORTAR, CLAYMORE, BETTY, LANCE:
 			# Blown apart.
 			for k in 6:
 				var v := Vector3(randf_range(-1, 1), randf_range(0.8, 1.6), randf_range(-1, 1)) * 6.0
@@ -193,6 +224,8 @@ func _structure_died(kind: String, at: Vector3) -> void:
 			power = 1.4
 		"drill_large", "munitions_plant", "factory_small":
 			power = 3.0
+		"factory_medium", "factory_large":
+			power = 4.0
 	Explosion.spawn(self, at + Vector3(0, 1.5, 0), power, [], at.y)
 
 

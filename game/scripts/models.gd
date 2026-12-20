@@ -29,6 +29,18 @@ static func parts_of(name: String) -> Array:
 		"drill_large": return drill_large()
 		"munitions_plant": return munitions_plant()
 		"factory_small": return factory_small()
+		"factory_medium": return factory_medium()
+		"factory_large": return factory_large()
+		"scout": return scout()
+		"anti_swarm": return anti_swarm()
+		"heavy_walker": return heavy_walker()
+		"belt_fast": return belt_fast()
+		"level_pip": return level_pip()
+		"electric": return electric()
+		"wire": return wire()
+		"hedgehog": return hedgehog()
+		"claymore": return claymore()
+		"betty": return betty()
 		"conveyor": return conveyor()
 		"belt": return belt()
 		"hub": return hub()
@@ -98,6 +110,56 @@ static func crew() -> Array:
 	]
 
 
+## Fast two-legged runner with a sensor mast; no weapon.
+static func scout() -> Array:
+	var parts := []
+	for side in [-1.0, 1.0]:
+		parts.append(K.box(Vector3(0.2, 1.0, 0.25), Vector3(side * 0.3, 0.5, 0), P.GUNMETAL_DARK))
+	parts.append_array([
+		K.box(Vector3(0.8, 0.45, 1.1), Vector3(0, 1.2, 0), P.OLIVE),
+		K.box(Vector3(0.5, 0.2, 0.3), Vector3(0, 1.3, -0.6), P.GLASS),
+		K.cyl(0.04, 0.04, 1.0, Vector3(0.2, 1.9, 0.3), P.GUNMETAL_DARK, 4),
+		K.box(Vector3(0.3, 0.08, 0.08), Vector3(0.2, 2.4, 0.3), P.ACCENT),
+	])
+	return parts
+
+
+## Squat tracked unit with a wide scattergun.
+static func anti_swarm() -> Array:
+	var parts := []
+	for side in [-1.0, 1.0]:
+		parts.append(K.box(Vector3(0.45, 0.55, 2.0), Vector3(side * 0.7, 0.28, 0), P.GUNMETAL_DARK))
+	parts.append_array([
+		K.box(Vector3(1.3, 0.6, 1.7), Vector3(0, 0.8, 0.05), P.OLIVE),
+		K.box(Vector3(1.4, 0.12, 1.8), Vector3(0, 0.55, 0.05), P.HAZARD),
+		K.box(Vector3(0.9, 0.45, 0.9), Vector3(0, 1.35, 0.1), P.GUNMETAL),
+		K.box(Vector3(0.9, 0.25, 0.9), Vector3(0, 1.35, -0.7), P.GUNMETAL_DARK),
+		K.box(Vector3(1.0, 0.3, 0.12), Vector3(0, 1.35, -1.2), P.ACCENT),
+		K.box(Vector3(0.4, 0.35, 0.4), Vector3(-0.55, 1.15, 0.6), P.AMMO),
+	])
+	return parts
+
+
+## Four-legged heavy walker with a long lance cannon.
+static func heavy_walker() -> Array:
+	var parts := []
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			parts.append(K.box(Vector3(0.55, 2.2, 0.6), Vector3(sx * 1.5, 1.1, sz * 1.2), P.GUNMETAL_DARK))
+			parts.append(K.box(Vector3(0.8, 0.3, 0.9), Vector3(sx * 1.5, 0.15, sz * 1.2), P.GUNMETAL))
+	parts.append_array([
+		K.box(Vector3(3.2, 1.4, 3.4), Vector3(0, 2.8, 0), P.OLIVE),
+		K.box(Vector3(3.3, 0.25, 3.5), Vector3(0, 2.1, 0), P.HAZARD),
+		K.box(Vector3(1.6, 0.6, 0.4), Vector3(0, 3.0, -1.75), P.GLASS),
+		K.box(Vector3(1.2, 1.0, 1.6), Vector3(0, 3.9, 0.3), P.GUNMETAL),
+		K.cyl(0.22, 0.22, 3.6, Vector3(0, 3.9, -2.2), P.GUNMETAL_DARK, 8, Vector3(90, 0, 0)),
+		K.cyl(0.32, 0.32, 0.5, Vector3(0, 3.9, -3.9), P.ACCENT, 8, Vector3(90, 0, 0)),
+		K.box(Vector3(0.8, 0.7, 1.0), Vector3(-1.2, 3.8, 1.0), P.AMMO),
+		K.box(Vector3(0.6, 0.14, 2.4), Vector3(0, 3.55, 0.2), P.ACCENT),
+	])
+	return parts
+
+
 # --- Production and base -------------------------------------------------
 
 static func core() -> Array:
@@ -163,6 +225,38 @@ static func factory_small() -> Array:
 	return parts
 
 
+## Medium robotics factory: wider hall with two gantry cranes.
+static func factory_medium() -> Array:
+	var parts := [
+		K.box(Vector3(10, 4.6, 10), Vector3(0, 2.3, 0), P.OLIVE),
+		K.box(Vector3(5.0, 3.8, 0.3), Vector3(0, 1.9, -5.05), P.GUNMETAL_DARK),
+		K.box(Vector3(5.2, 0.35, 0.35), Vector3(0, 3.95, -5.1), P.HAZARD),
+		K.box(Vector3(10.2, 0.35, 10.2), Vector3(0, 4.75, 0), P.GUNMETAL),
+	]
+	for z in [-2.0, 2.0]:
+		parts.append(K.box(Vector3(10.6, 0.5, 0.5), Vector3(0, 7.8, z), P.ACCENT))
+		for sx in [-1.0, 1.0]:
+			parts.append(K.box(Vector3(0.45, 3.0, 0.45), Vector3(sx * 4.9, 6.4, z), P.GUNMETAL_DARK))
+	parts.append(K.box(Vector3(0.7, 1.0, 1.0), Vector3(-1.5, 7.1, 2.0), P.HAZARD))
+	return parts
+
+
+## Large robotics factory: tall hall, gantry and a crystal-fed smelter stack.
+static func factory_large() -> Array:
+	var parts := [
+		K.box(Vector3(12, 6.0, 12), Vector3(0, 3.0, 0), P.OLIVE_DARK),
+		K.box(Vector3(6.5, 5.0, 0.3), Vector3(0, 2.5, -6.05), P.GUNMETAL_DARK),
+		K.box(Vector3(6.7, 0.4, 0.4), Vector3(0, 5.2, -6.1), P.HAZARD),
+		K.box(Vector3(12.2, 0.4, 12.2), Vector3(0, 6.2, 0), P.GUNMETAL),
+		K.box(Vector3(12.6, 0.6, 0.6), Vector3(0, 10.0, -1.0), P.ACCENT),
+		K.cyl(1.0, 1.2, 6.0, Vector3(3.6, 9.0, 3.6), P.GUNMETAL_DARK, 8),
+		K.cyl(1.1, 1.1, 0.5, Vector3(3.6, 12.2, 3.6), P.CRYSTAL, 8),
+	]
+	for sx in [-1.0, 1.0]:
+		parts.append(K.box(Vector3(0.55, 3.6, 0.55), Vector3(sx * 5.9, 8.2, -1.0), P.GUNMETAL_DARK))
+	return parts
+
+
 static func conveyor() -> Array:
 	var parts := [
 		K.box(Vector3(1.2, 0.35, 4.0), Vector3(0, 0.25, 0), P.GUNMETAL_DARK),
@@ -180,6 +274,66 @@ static func belt() -> Array:
 		K.box(Vector3(1.0, 0.3, 1.2), Vector3(0, 0.15, 0), P.GUNMETAL_DARK),
 		K.box(Vector3(1.0, 0.16, 0.1), Vector3(0, 0.36, 0.58), P.HAZARD),
 		K.box(Vector3(1.0, 0.16, 0.1), Vector3(0, 0.36, -0.58), P.HAZARD),
+	]
+
+
+## A faster belt: the plain belt with a chevron stripe in the middle.
+static func belt_fast() -> Array:
+	var parts := belt()
+	parts.append(K.box(Vector3(0.35, 0.05, 0.5), Vector3(0, 0.33, 0), P.ACCENT, Vector3(0, 35, 0)))
+	return parts
+
+
+## One upgrade level, shown on a gun or hub base.
+static func level_pip() -> Array:
+	return [K.box(Vector3(0.4, 0.25, 0.25), Vector3(0, 0.12, 0), P.HAZARD)]
+
+
+## Electrified wire on top of one 8 m wall piece, along X.
+static func electric() -> Array:
+	var parts := [K.box(Vector3(8, 0.08, 0.08), Vector3(0, 1.2, 0.2), P.CRYSTAL)]
+	for k in 4:
+		parts.append(K.cyl(0.08, 0.1, 1.2, Vector3(-3.0 + k * 2.0, 0.6, 0.2), P.GUNMETAL_DARK, 5))
+		parts.append(K.ball(0.14, Vector3(-3.0 + k * 2.0, 1.2, 0.2), P.CRYSTAL, Vector3.ONE, 6, 3))
+	return parts
+
+
+## One meter of concertina wire along X: crossed loops.
+static func wire() -> Array:
+	var parts := []
+	for k in 2:
+		var x := -0.25 + k * 0.5
+		parts.append(K.box(Vector3(0.04, 1.0, 0.04), Vector3(x, 0.5, 0), P.GUNMETAL, Vector3(0, 0, 35)))
+		parts.append(K.box(Vector3(0.04, 1.0, 0.04), Vector3(x, 0.5, 0), P.GUNMETAL, Vector3(0, 0, -35)))
+		parts.append(K.box(Vector3(0.04, 0.04, 0.9), Vector3(x, 0.8, 0), P.CONCRETE, Vector3(30, 0, 0)))
+	return parts
+
+
+## Steel hedgehog obstacle: three crossed beams.
+static func hedgehog() -> Array:
+	return [
+		K.box(Vector3(1.8, 0.16, 0.16), Vector3(0, 0.6, 0), P.GUNMETAL_DARK, Vector3(0, 0, 35)),
+		K.box(Vector3(1.8, 0.16, 0.16), Vector3(0, 0.6, 0), P.GUNMETAL_DARK, Vector3(0, 90, -35)),
+		K.box(Vector3(0.16, 1.4, 0.16), Vector3(0, 0.6, 0), P.GUNMETAL_DARK, Vector3(35, 45, 0)),
+	]
+
+
+## Directional mine on stakes, facing -Z.
+static func claymore() -> Array:
+	return [
+		K.box(Vector3(0.5, 0.3, 0.1), Vector3(0, 0.35, 0), P.OLIVE_DARK, Vector3(-10, 0, 0)),
+		K.box(Vector3(0.04, 0.3, 0.04), Vector3(0.18, 0.12, 0.05), P.GUNMETAL_DARK),
+		K.box(Vector3(0.04, 0.3, 0.04), Vector3(-0.18, 0.12, 0.05), P.GUNMETAL_DARK),
+		K.box(Vector3(0.12, 0.04, 0.04), Vector3(0, 0.52, 0), P.HAZARD),
+	]
+
+
+## Bouncing mine: a buried canister with prongs.
+static func betty() -> Array:
+	return [
+		K.cyl(0.22, 0.25, 0.12, Vector3(0, 0.06, 0), P.OLIVE_DARK, 8),
+		K.cyl(0.03, 0.03, 0.2, Vector3(0.06, 0.2, 0), P.HAZARD, 4),
+		K.cyl(0.03, 0.03, 0.2, Vector3(-0.06, 0.2, 0), P.HAZARD, 4),
 	]
 
 

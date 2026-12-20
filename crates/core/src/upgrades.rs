@@ -1,0 +1,1022 @@
+//! Upgrades on single structures, colony research, and wall add-ons.
+//!
+//! Increases are fractions of the base stat that add up per level: +15% at
+//! level 1, +40% at level 2, +65% at level 3 ([`BONUS`]). A turret upgrade
+//! raises damage, health and armor, plus rate of fire (machine gun) or
+//! range (autocannon, mortar). Research raises a stat for every structure
+//! of its kind. The two add together.
+//!
+//! An upgrade is ordered on a built structure: its crystals are paid at
+//! once, a worker carries the kit to it, and it draws its ore from the same
+//! source as construction while it keeps working. Research runs at the
+//! Core, one topic at a time, paid in crystals up front.
+
+use crate::economy::{Source, Status, ITEM_GAP};
+use crate::kinds::Team;
+use crate::math::V2;
+use crate::structures::{StructKind, Structure};
+use crate::units::UnitId;
+use crate::weapons::WeaponKind;
+use crate::world::{Event, World};
+use crate::TICK_DT;
+
+/// Total increase at each level, 0 to 3.
+pub const BONUS: [f32; 4] = [0.0, 0.15, 0.40, 0.65];
+
+pub fn bonus(level: u8) -> f32 {
+    BONUS[(level as usize).min(3)]
+}
+
+/// Colony research topics.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum Research {
+    /// Range of every turret.
+    Range = 0,
+    /// Damage of every turret.
+    Damage = 1,
+    /// Health and armor of every turret.
+    Armor = 2,
+    /// Health and armor of every wall.
+    WallDurability = 3,
+    /// Speed of every conveyor.
+    BeltSpeed = 4,
+    /// Health of every conveyor.
+    BeltDurability = 5,
+}
+
+impl Research {
+    pub const COUNT: usize = 6;
+    pub const ALL: [Research; Research::COUNT] = [
+        Research::Range,
+        Research::Damage,
+        Research::Armor,
+        Research::WallDurability,
+        Research::BeltSpeed,
+        Research::BeltDurability,
+    ];
+
+    pub fn from_u8(v: u8) -> Option<Research> {
+        Self::ALL.get(v as usize).copied()
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Research::Range => "turret range",
+            Research::Damage => "turret damage",
+            Research::Armor => "turret health and armor",
+            Research::WallDurability => "wall durability",
+            Research::BeltSpeed => "conveyor speed",
+            Research::BeltDurability => "conveyor durability",
+        }
+    }
+
+    /// Crystals and seconds for the next level (1 to 3).
+    pub fn cost(level: u8) -> (f32, f32) {
+        match level {
+            1 => (150.0, 30.0),
+            2 => (300.0, 60.0),
+            _ => (500.0, 90.0),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ResearchState {
+    pub level: [u8; Research::COUNT],
+    /// Topic being researched and seconds left.
+    pub active: Option<(Research, f32)>,
+}
+
+impl ResearchState {
+    pub fn bonus(&self, r: Research) -> f32 {
+        bonus(self.level[r as usize])
+    }
+}
+
+/// Wall add-ons, one per segment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
+#[repr(u8)]
+pub enum Addon {
+    #[default]
+    None = 0,
+    /// Wire strip outside the wall: slows and cuts what crosses it.
+    Concertina = 1,
+    /// Tank traps and stakes outside the wall: slow, and the Hive paths
+    /// around them where it can.
+    Obstacles = 2,
+    /// Directional mines facing outward; one shot each.
+    Claymore = 3,
+    /// Pop-up mines bursting around themselves; one shot each.
+    Betty = 4,
+    /// Shocks drones that strike the wall.
+    Electric = 5,
+}
+
+impl Addon {
+    pub const ALL: [Addon; 6] = [
+        Addon::None,
+        Addon::Concertina,
+        Addon::Obstacles,
+        Addon::Claymore,
+        Addon::Betty,
+        Addon::Electric,
+    ];
+
+    pub fn from_u8(v: u8) -> Option<Addon> {
+        Self::ALL.get(v as usize).copied()
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Addon::None => "none",
+            Addon::Concertina => "concertina wire",
+            Addon::Obstacles => "obstacles",
+            Addon::Claymore => "claymore traps",
+            Addon::Betty => "bouncing betty traps",
+            Addon::Electric => "electrified wall",
+        }
+    }
+
+    /// Ore per meter of wall, and crystals per segment.
+    pub fn cost(self) -> (f32, f32) {
+        match self {
+            Addon::None => (0.0, 0.0),
+            Addon::Concertina => (2.0, 0.0),
+            Addon::Obstacles => (3.0, 0.0),
+            Addon::Claymore => (8.0, 0.0),
+            Addon::Betty => (6.0, 0.0),
+            Addon::Electric => (4.0, 30.0),
+        }
+    }
+
+    /// Meters of wall per mine.
+    fn spacing(self) -> f32 {
+        match self {
+            Addon::Claymore => 6.0,
+            Addon::Betty => 5.0,
+            _ => 0.0,
+        }
+    }
+}
+
+/// Wire and obstacle strips start this far outside the wall, meters.
+pub const STRIP_OFFSET: f32 = 3.0;
+/// Speed factor on wire and on obstacles.
+pub const WIRE_SLOW: f32 = 0.5;
+pub const OBSTACLE_SLOW: f32 = 0.35;
+/// Extra Hive path cost per obstacle cell.
+pub const OBSTACLE_COST: f32 = 12.0;
+/// Mines go off when a Hive unit comes this close (claymore, betty).
+const CLAYMORE_TRIGGER: f32 = 8.0;
+const BETTY_TRIGGER: f32 = 3.5;
+/// Half angle of a claymore's blast cone.
+const CLAYMORE_HALF: f32 = 0.7;
+/// Rearming a mine costs this much ore, standing in for its ammunition.
+pub const REARM_ORE: f32 = 5.0;
+/// What an ordered upgrade does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum UpKind {
+    /// Turret level, wall durability, hub level, or conveyor lines.
+    Level,
+    /// Conveyor speed.
+    Speed,
+    /// Fit a wall add-on (replacing any other).
+    Addon(Addon),
+}
+
+/// An upgrade in progress.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UpgradeJob {
+    pub what: UpKind,
+    pub cost: f32,
+    pub paid: f32,
+    pub crystals: f32,
+    /// A worker brought the kit.
+    pub kit: bool,
+}
+
+/// Stat multipliers a structure has from upgrades and research.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mods {
+    pub damage: f32,
+    pub range: f32,
+    pub rate: f32,
+    pub hp: f32,
+    /// Damage taken is divided by this.
+    pub armor: f32,
+}
+
+impl Default for Mods {
+    fn default() -> Mods {
+        Mods {
+            damage: 1.0,
+            range: 1.0,
+            rate: 1.0,
+            hp: 1.0,
+            armor: 1.0,
+        }
+    }
+}
+
+/// Highest level of each upgrade.
+pub fn max_level(kind: StructKind, what: UpKind) -> u8 {
+    match (kind, what) {
+        (k, UpKind::Level) if k.weapon().is_some() => 3,
+        (StructKind::Wall, UpKind::Level) => 3,
+        (StructKind::Hub, UpKind::Level) => 2,
+        (StructKind::Conveyor, UpKind::Level | UpKind::Speed) => 3,
+        _ => 0,
+    }
+}
+
+/// Ore and crystals for the next level of an upgrade on `s`, or `None` if
+/// it cannot be upgraded that way.
+pub fn upgrade_cost(s: &Structure, what: UpKind) -> Option<(f32, f32)> {
+    upgrade_cost_for(s.kind, s.a.dist(s.b), s.level, s.speed_level, s.addon, what)
+}
+
+/// [`upgrade_cost`] from a structure's parts.
+pub fn upgrade_cost_for(
+    kind: StructKind,
+    len: f32,
+    level: u8,
+    speed_level: u8,
+    addon: Addon,
+    what: UpKind,
+) -> Option<(f32, f32)> {
+    match what {
+        UpKind::Addon(a) => {
+            if kind != StructKind::Wall || a == addon || a == Addon::None {
+                return None;
+            }
+            let (per_m, cr) = a.cost();
+            Some(((per_m * len).ceil(), cr))
+        }
+        UpKind::Level | UpKind::Speed => {
+            let cur = if what == UpKind::Speed {
+                speed_level
+            } else {
+                level
+            };
+            if cur >= max_level(kind, what) {
+                return None;
+            }
+            let n = (cur + 1) as f32;
+            Some(match (kind, what) {
+                (k, _) if k.weapon().is_some() => (k.ore_cost() * 0.5 * n, 30.0 * n),
+                (StructKind::Wall, _) => ((len * 2.0 * n).ceil(), 0.0),
+                (StructKind::Hub, _) => (100.0 * n, if n >= 2.0 { 40.0 } else { 0.0 }),
+                (StructKind::Conveyor, UpKind::Level) => ((len * n).ceil(), 0.0),
+                (StructKind::Conveyor, _) => ((len * n).ceil(), 10.0 * n),
+                _ => return None,
+            })
+        }
+    }
+}
+
+/// Ports (in, out) of a hub at a level.
+pub fn hub_ports(level: u8) -> (usize, usize) {
+    match level {
+        0 => (3, 3),
+        1 => (5, 5),
+        _ => (8, 8),
+    }
+}
+
+/// Outward direction of a wall: the side away from the Core.
+pub fn wall_out(s: &Structure, core: V2) -> V2 {
+    let n = (s.b - s.a).norm().perp();
+    if (s.pos - core).dot(n) >= 0.0 {
+        n
+    } else {
+        -n
+    }
+}
+
+/// Mine positions along a wall with a mine add-on.
+pub fn mine_spots(s: &Structure, core: V2) -> Vec<V2> {
+    let sp = s.addon.spacing();
+    if sp <= 0.0 {
+        return Vec::new();
+    }
+    let len = s.a.dist(s.b);
+    let n = ((len / sp).floor() as usize).max(1);
+    let out = wall_out(s, core);
+    (0..n)
+        .map(|k| s.a.lerp(s.b, (k as f32 + 0.5) / n as f32) + out * 1.5)
+        .collect()
+}
+
+impl World {
+    /// Starts research on a topic at the Core.
+    pub fn start_research(&mut self, r: Research) {
+        if self.core_id.is_none() || self.research.active.is_some() {
+            return;
+        }
+        let level = self.research.level[r as usize];
+        if level >= 3 {
+            return;
+        }
+        let (cr, secs) = Research::cost(level + 1);
+        if self.bank.crystals < cr && !self.debug {
+            return;
+        }
+        if !self.debug {
+            self.bank.crystals -= cr;
+        }
+        let secs = if self.debug { 0.0 } else { secs };
+        self.research.active = Some((r, secs));
+    }
+
+    /// Stops research and refunds it.
+    pub fn cancel_research(&mut self) {
+        if let Some((r, _)) = self.research.active.take() {
+            let level = self.research.level[r as usize];
+            self.bank.crystals += Research::cost(level + 1).0;
+        }
+    }
+
+    /// Orders an upgrade on a built structure. Crystals are paid now.
+    pub fn order_upgrade(&mut self, id: u32, what: UpKind) {
+        let debug = self.debug;
+        let crystals = self.bank.crystals;
+        let Some(Some(s)) = self.structures.get(id as usize) else {
+            return;
+        };
+        if !s.eco.built || s.upgrade.is_some() {
+            return;
+        }
+        let Some((ore, cr)) = upgrade_cost(s, what) else {
+            return;
+        };
+        if cr > crystals && !debug {
+            return;
+        }
+        if !debug {
+            self.bank.crystals -= cr;
+        }
+        let s = self.structures[id as usize].as_mut().expect("checked");
+        s.upgrade = Some(UpgradeJob {
+            what,
+            cost: ore,
+            paid: 0.0,
+            crystals: cr,
+            kit: debug,
+        });
+    }
+
+    /// Cancels an upgrade in progress; refunds its crystals and the ore
+    /// paid so far to the Core's store.
+    pub fn cancel_upgrade(&mut self, id: u32) {
+        if let Some(Some(s)) = self.structures.get_mut(id as usize) {
+            if let Some(u) = s.upgrade.take() {
+                self.bank.crystals += u.crystals;
+                self.bank.ore += u.paid;
+            }
+        }
+    }
+
+    /// Progress on upgrades with their kit in place, and on research.
+    pub(crate) fn upgrade_step(&mut self) {
+        let debug = self.debug;
+        if let Some((r, left)) = self.research.active {
+            let left = left - TICK_DT;
+            if left <= 0.0 {
+                self.research.level[r as usize] += 1;
+                self.research.active = None;
+                self.mods_dirty = true;
+            } else {
+                self.research.active = Some((r, left));
+            }
+        }
+        for id in 0..self.structures.len() as u32 {
+            let Some(s) = self.structure(id) else {
+                continue;
+            };
+            let Some(u) = s.upgrade else { continue };
+            if !u.kit {
+                continue;
+            }
+            let (kind, pos) = (s.kind, s.pos);
+            let src = self.source_for(kind, pos);
+            let Some(src) = src else {
+                self.structures[id as usize]
+                    .as_mut()
+                    .expect("listed")
+                    .eco
+                    .status = Status::OutOfReach;
+                continue;
+            };
+            let left = (u.cost - u.paid).max(0.0);
+            let spend = if debug {
+                left
+            } else {
+                (crate::economy::BUILD_RATE * TICK_DT)
+                    .min(left)
+                    .min(self.source_ore(src))
+            };
+            if !debug {
+                self.spend(src, spend);
+            }
+            let s = self.structures[id as usize].as_mut().expect("listed");
+            let mut job = u;
+            job.paid += spend;
+            if job.paid >= job.cost - 1e-3 {
+                s.upgrade = None;
+                match job.what {
+                    UpKind::Level => s.level += 1,
+                    UpKind::Speed => s.speed_level += 1,
+                    UpKind::Addon(a) => {
+                        s.addon = a;
+                        s.mines = vec![true; mine_spots(s, self.core_pos).len()];
+                        self.traps_dirty = true;
+                    }
+                }
+                self.mods_dirty = true;
+                self.links_dirty = true;
+            } else {
+                s.upgrade = Some(job);
+            }
+        }
+        if self.mods_dirty {
+            self.refresh_mods();
+        }
+        if self.traps_dirty {
+            self.rebuild_traps();
+        }
+    }
+
+    /// Recomputes every structure's stat multipliers, belt speed and lines,
+    /// keeping each one's HP fraction.
+    pub fn refresh_mods(&mut self) {
+        self.mods_dirty = false;
+        let res = self.research.clone();
+        for s in self.structures.iter_mut().flatten() {
+            let frac = s.hp / s.max_hp();
+            let up = bonus(s.level);
+            let mut m = Mods::default();
+            match s.kind {
+                k if k.weapon().is_some() => {
+                    m.damage = 1.0 + up + res.bonus(Research::Damage);
+                    m.hp = 1.0 + up + res.bonus(Research::Armor);
+                    m.armor = 1.0 + 0.5 * (up + res.bonus(Research::Armor));
+                    m.range = 1.0 + res.bonus(Research::Range);
+                    if k == StructKind::MachineGun {
+                        m.rate = 1.0 + up;
+                    } else {
+                        m.range += up;
+                    }
+                }
+                StructKind::Wall => {
+                    let b = up + res.bonus(Research::WallDurability);
+                    m.hp = 1.0 + b;
+                    m.armor = 1.0 + 0.5 * b;
+                }
+                StructKind::Conveyor => {
+                    m.hp = 1.0 + res.bonus(Research::BeltDurability);
+                    let speed = 1.0 + bonus(s.speed_level) + res.bonus(Research::BeltSpeed);
+                    if let Some(b) = s.eco.belt.as_mut() {
+                        b.speed = crate::economy::BELT_SPEED * speed;
+                        b.gap = ITEM_GAP / (1 + s.level) as f32;
+                    }
+                }
+                _ => {}
+            }
+            s.mods = m;
+            if s.eco.built {
+                s.hp = (frac * s.max_hp()).min(s.max_hp());
+            }
+        }
+    }
+
+    /// Rebuilds the wire and obstacle cells in front of walls, and the
+    /// Hive path cost of obstacles.
+    pub fn rebuild_traps(&mut self) {
+        self.traps_dirty = false;
+        let n = self.terrain.n * self.terrain.n;
+        let mut slow = vec![0u8; n];
+        let core = self.core_pos;
+        for s in self.structures.iter().flatten() {
+            if s.kind != StructKind::Wall || !s.eco.built {
+                continue;
+            }
+            let code = match s.addon {
+                Addon::Concertina => 1,
+                Addon::Obstacles => 2,
+                _ => continue,
+            };
+            let out = wall_out(s, core);
+            for off in [STRIP_OFFSET, STRIP_OFFSET + 1.5] {
+                let a = s.a + out * off;
+                let b = s.b + out * off;
+                for c in crate::structures::wall_cells(&self.terrain, a, b) {
+                    if c < n && !self.terrain.blocked[c] && self.occupant[c] == 0 {
+                        slow[c] = code;
+                    }
+                }
+            }
+        }
+        // Obstacles change the Hive's paths.
+        let had = self.slow.contains(&2);
+        let has = slow.contains(&2);
+        for (c, &v) in slow.iter().enumerate() {
+            let was = self.slow.get(c).copied().unwrap_or(0) == 2;
+            let is = v == 2;
+            if was != is {
+                self.hive_cost[c] += if is { OBSTACLE_COST } else { -OBSTACLE_COST };
+            }
+        }
+        self.any_wire = slow.contains(&1);
+        self.slow = std::sync::Arc::new(slow);
+        if had || has {
+            self.fields_dirty = true;
+        }
+    }
+
+    /// Mines go off, wire cuts what crosses it. Serial, after combat.
+    pub(crate) fn traps_step(&mut self) {
+        // Wire: damage per second to Hive units on wire cells.
+        if self.any_wire {
+            let dmg = WeaponKind::Wire.stats().damage * TICK_DT;
+            let u = &mut self.units;
+            for i in 0..u.len() {
+                if u.team[i] != Team::Hive {
+                    continue;
+                }
+                if let Some(c) = self.terrain.cell_of(u.pos[i]) {
+                    if self.slow[c] == 1 {
+                        u.hp[i] -= dmg;
+                        u.last_hit[i] = WeaponKind::Wire;
+                    }
+                }
+            }
+        }
+        if !self.tick.is_multiple_of(4) {
+            return;
+        }
+        let core = self.core_pos;
+        let mut blasts: Vec<(WeaponKind, V2, V2)> = Vec::new();
+        for s in self.structures.iter_mut().flatten() {
+            if !matches!(s.addon, Addon::Claymore | Addon::Betty) || !s.eco.built {
+                continue;
+            }
+            let spots = mine_spots(s, core);
+            let out = wall_out(s, core);
+            for (k, p) in spots.iter().enumerate() {
+                if !s.mines.get(k).copied().unwrap_or(false) {
+                    continue;
+                }
+                let (w, r) = if s.addon == Addon::Claymore {
+                    (WeaponKind::Claymore, CLAYMORE_TRIGGER)
+                } else {
+                    (WeaponKind::Betty, BETTY_TRIGGER)
+                };
+                let u = &self.units;
+                let near = self.grid.nearest(*p, r, &u.pos, |j| {
+                    j < u.len()
+                        && u.team[j] == Team::Hive
+                        && (w == WeaponKind::Betty || (u.pos[j] - *p).dot(out) > 0.0)
+                });
+                if near.is_some() {
+                    s.mines[k] = false;
+                    blasts.push((w, *p, out));
+                }
+            }
+        }
+        for (w, p, out) in blasts {
+            let ws = w.stats();
+            let reach = if w == WeaponKind::Claymore {
+                ws.range
+            } else {
+                ws.splash
+            };
+            let u = &mut self.units;
+            let mut hit = Vec::new();
+            self.grid.for_each_near(p, reach + 1.0, |j| {
+                let j = j as usize;
+                if j >= u.len() || u.team[j] != Team::Hive {
+                    return;
+                }
+                let d = u.pos[j] - p;
+                if d.len() > reach {
+                    return;
+                }
+                if w == WeaponKind::Claymore
+                    && crate::math::angle_diff(d.angle(), out.angle()).abs() > CLAYMORE_HALF
+                {
+                    return;
+                }
+                hit.push(j);
+            });
+            for j in hit {
+                u.hp[j] -= ws.damage;
+                u.last_hit[j] = w;
+            }
+            let at = if w == WeaponKind::Claymore {
+                p + out * 4.0
+            } else {
+                p
+            };
+            let y = self.terrain.height_at(at);
+            self.events.push(Event::Impact {
+                weapon: w,
+                at: [at.x, y + 0.8, at.y],
+            });
+        }
+    }
+
+    /// Units that carry ammunition refill from depots in reach, or from a
+    /// gun close by. Serial, every half second.
+    pub(crate) fn refill_units(&mut self) {
+        if self.infinite_ammo {
+            for i in 0..self.units.len() {
+                if let Some(m) = self.units.kind[i].magazine() {
+                    self.units.ammo[i] = m;
+                }
+            }
+            return;
+        }
+        let crate_rounds = crate::economy::AMMO_PER_CRATE;
+        let ammo = crate::economy::Item::Ammo as usize;
+        for i in 0..self.units.len() {
+            let Some(mag) = self.units.kind[i].magazine() else {
+                continue;
+            };
+            if self.units.ammo[i] > mag * 0.5 {
+                continue;
+            }
+            let p = self.units.pos[i];
+            // A depot in reach with crates.
+            let depot = self
+                .structures
+                .iter()
+                .flatten()
+                .filter(|d| d.kind == StructKind::Depot && d.eco.built)
+                .filter(|d| d.eco.store[ammo] > 0)
+                .filter(|d| d.pos.dist(p) <= crate::economy::DEPOT_REACH)
+                .map(|d| d.id)
+                .min();
+            if let Some(d) = depot {
+                if let Some(Some(s)) = self.structures.get_mut(d as usize) {
+                    s.eco.store[ammo] -= 1;
+                }
+                self.units.ammo[i] = (self.units.ammo[i] + crate_rounds).min(mag);
+                continue;
+            }
+            // A gun close by with rounds to spare.
+            let gun = self
+                .structures
+                .iter()
+                .flatten()
+                .filter(|g| g.kind.weapon().is_some() && g.eco.built)
+                .filter(|g| g.pos.dist(p) <= UNIT_REFILL_REACH)
+                .filter(|g| {
+                    let w = g.kind.weapon().expect("armed");
+                    g.eco.mag > crate::economy::magazine(w) * 0.3
+                })
+                .map(|g| g.id)
+                .min();
+            if let Some(g) = gun {
+                if let Some(Some(s)) = self.structures.get_mut(g as usize) {
+                    let take = crate_rounds.min(mag - self.units.ammo[i]).min(s.eco.mag);
+                    s.eco.mag -= take;
+                    self.units.ammo[i] += take;
+                }
+            }
+        }
+    }
+
+    /// Rearm spent mines on a wall (workers do this at the wall).
+    pub(crate) fn rearm(&mut self, id: u32, src: Option<Source>) -> bool {
+        let Some(s) = self.structure(id) else {
+            return false;
+        };
+        let spent = s.mines.iter().filter(|m| !**m).count();
+        if spent == 0 {
+            return false;
+        }
+        let cost = spent as f32 * REARM_ORE;
+        if !self.debug {
+            let Some(src) = src else { return false };
+            if self.source_ore(src) < cost {
+                return false;
+            }
+            self.spend(src, cost);
+        }
+        if let Some(Some(s)) = self.structures.get_mut(id as usize) {
+            s.mines.iter_mut().for_each(|m| *m = true);
+        }
+        true
+    }
+
+    /// Ammunition fraction of a unit (1 for units that never run dry).
+    pub fn unit_ammo(&self, id: UnitId) -> f32 {
+        self.units.index_of(id).map_or(0.0, |i| {
+            self.units.kind[i]
+                .magazine()
+                .map_or(1.0, |m| self.units.ammo[i] / m)
+        })
+    }
+}
+
+/// Units refill from guns this close, meters.
+pub const UNIT_REFILL_REACH: f32 = 10.0;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::command::Command;
+    use crate::kinds::UnitKind;
+    use crate::tick::step;
+
+    fn run(w: &mut World, secs: f32) {
+        for _ in 0..(secs * crate::TICK_HZ as f32) as usize {
+            step(w);
+        }
+    }
+
+    fn landed() -> World {
+        let mut w = World::flat(11);
+        w.apply(&Command::Land(0));
+        w.apply(&Command::SetSpawning(false));
+        w
+    }
+
+    fn first(w: &World, kind: StructKind) -> u32 {
+        w.structures
+            .iter()
+            .flatten()
+            .find(|s| s.kind == kind)
+            .map(|s| s.id)
+            .unwrap()
+    }
+
+    #[test]
+    fn a_turret_upgrade_is_carried_in_and_raises_its_stats() {
+        let mut w = landed();
+        let mg = first(&w, StructKind::MachineGun);
+        w.bank.crystals = 100.0;
+        w.apply(&Command::Upgrade {
+            id: mg,
+            what: UpKind::Level,
+        });
+        assert_eq!(w.bank.crystals, 70.0);
+        assert!(w.structure(mg).unwrap().upgrade.is_some());
+        run(&mut w, 40.0);
+        let s = w.structure(mg).unwrap();
+        assert_eq!(s.level, 1);
+        assert!(s.upgrade.is_none());
+        assert!((s.mods.damage - 1.15).abs() < 1e-5);
+        assert!((s.mods.rate - 1.15).abs() < 1e-5);
+        assert!((s.max_hp() - StructKind::MachineGun.max_hp() * 1.15).abs() < 1e-3);
+        // No more crystals: the next level is refused.
+        w.bank.crystals = 0.0;
+        w.apply(&Command::Upgrade {
+            id: mg,
+            what: UpKind::Level,
+        });
+        assert!(w.structure(mg).unwrap().upgrade.is_none());
+    }
+
+    #[test]
+    fn research_raises_every_turret_and_adds_to_upgrades() {
+        let mut w = landed();
+        w.bank.crystals = 1000.0;
+        w.apply(&Command::Research(Research::Range));
+        assert_eq!(w.bank.crystals, 850.0);
+        // One topic at a time.
+        w.apply(&Command::Research(Research::Damage));
+        assert_eq!(w.bank.crystals, 850.0);
+        run(&mut w, 31.0);
+        assert_eq!(w.research.level[Research::Range as usize], 1);
+        for s in w.structures.iter().flatten() {
+            if s.kind.weapon().is_some() {
+                assert!((s.mods.range - 1.15).abs() < 1e-5);
+            }
+        }
+        // A gun built after the research has it too.
+        w.apply(&Command::Debug(true));
+        let id = w
+            .place(StructKind::Autocannon, V2::new(-20.0, 20.0), V2::ZERO, 0.0)
+            .unwrap();
+        run(&mut w, 0.2);
+        assert!((w.structure(id).unwrap().mods.range - 1.15).abs() < 1e-5);
+        w.apply(&Command::Upgrade {
+            id,
+            what: UpKind::Level,
+        });
+        run(&mut w, 0.2);
+        // Autocannon upgrades add range on top of research.
+        assert!((w.structure(id).unwrap().mods.range - 1.30).abs() < 1e-5);
+    }
+
+    #[test]
+    fn conveyor_lines_speed_and_hub_levels() {
+        let mut w = landed();
+        w.apply(&Command::Debug(true));
+        let belt = first(&w, StructKind::Conveyor);
+        w.apply(&Command::Upgrade {
+            id: belt,
+            what: UpKind::Level,
+        });
+        run(&mut w, 0.2);
+        w.apply(&Command::Upgrade {
+            id: belt,
+            what: UpKind::Speed,
+        });
+        run(&mut w, 0.2);
+        let b = w.structure(belt).unwrap().eco.belt.as_ref().unwrap();
+        assert!((b.gap - ITEM_GAP / 2.0).abs() < 1e-5);
+        assert!((b.speed - crate::economy::BELT_SPEED * 1.15).abs() < 1e-4);
+        let hub_at = V2::new(-12.0, -28.0);
+        let hub = w.place(StructKind::Hub, hub_at, hub_at, 0.0).unwrap();
+        run(&mut w, 0.1);
+        assert_eq!(w.structure(hub).unwrap().ports(), (3, 3));
+        for _ in 0..3 {
+            w.apply(&Command::Upgrade {
+                id: hub,
+                what: UpKind::Level,
+            });
+            run(&mut w, 0.1);
+        }
+        assert_eq!(w.structure(hub).unwrap().ports(), (8, 8));
+    }
+
+    /// A built wall across x = 58 from z -20 to 20, with an add-on, in a
+    /// landed world at the origin; drones held at `from`.
+    fn wall_with(addon: Addon) -> (World, u32) {
+        let mut w = landed();
+        w.apply(&Command::Debug(true));
+        let wall = w
+            .place(
+                StructKind::Wall,
+                V2::new(58.0, -20.0),
+                V2::new(58.0, 20.0),
+                0.0,
+            )
+            .unwrap();
+        run(&mut w, 0.1);
+        w.apply(&Command::Upgrade {
+            id: wall,
+            what: UpKind::Addon(addon),
+        });
+        run(&mut w, 0.1);
+        w.apply(&Command::Debug(false));
+        assert_eq!(w.structure(wall).unwrap().addon, addon);
+        (w, wall)
+    }
+
+    fn hive_at(w: &mut World, at: V2, n: u32) -> Vec<UnitId> {
+        let before = w.units.len();
+        w.apply(&Command::Spawn {
+            kind: UnitKind::Drone,
+            center: at,
+            count: n,
+            spread: 1.0,
+        });
+        w.units.id[before..].to_vec()
+    }
+
+    fn alive(w: &World, ids: &[UnitId]) -> usize {
+        ids.iter()
+            .filter(|id| w.units.index_of(**id).is_some())
+            .count()
+    }
+
+    #[test]
+    fn wire_slows_and_cuts_what_crosses_it() {
+        let (mut w, _) = wall_with(Addon::Concertina);
+        // Wire cells lie outside the wall (away from the Core).
+        let c = w.terrain.cell_of(V2::new(61.5, 0.0)).unwrap();
+        assert_eq!(w.slow[c], 1);
+        let c = w.terrain.cell_of(V2::new(55.0, 0.0)).unwrap();
+        assert_eq!(w.slow[c], 0);
+        let d = hive_at(&mut w, V2::new(62.0, 0.0), 1)[0];
+        w.apply(&Command::HoldHere {
+            units: vec![d],
+            leash: 0.5,
+        });
+        run(&mut w, 2.0);
+        let i = w.units.index_of(d).unwrap();
+        assert!(w.units.hp[i] < 20.0 - 5.0, "{}", w.units.hp[i]);
+    }
+
+    #[test]
+    fn claymores_fire_outward_once_and_crew_rearm_them() {
+        let (mut w, wall) = wall_with(Addon::Claymore);
+        let mines = w.structure(wall).unwrap().mines.len();
+        assert!(mines >= 6);
+        let out = hive_at(&mut w, V2::new(65.0, 0.0), 6);
+        w.apply(&Command::HoldHere {
+            units: out.clone(),
+            leash: 0.5,
+        });
+        run(&mut w, 0.5);
+        assert_eq!(alive(&w, &out), 0);
+        let armed = w
+            .structure(wall)
+            .unwrap()
+            .mines
+            .iter()
+            .filter(|m| **m)
+            .count();
+        assert!(armed < mines);
+        // Crew rearm them once it is quiet.
+        run(&mut w, 40.0);
+        assert!(w.structure(wall).unwrap().mines.iter().all(|m| *m));
+    }
+
+    #[test]
+    fn an_electrified_wall_shocks_what_strikes_it() {
+        let (mut w, wall) = wall_with(Addon::Electric);
+        w.structures[wall as usize].as_mut().unwrap().hp = 1e9;
+        let d = hive_at(&mut w, V2::new(61.0, 0.0), 8);
+        run(&mut w, 6.0);
+        assert!(alive(&w, &d) < 8);
+    }
+
+    #[test]
+    fn bigger_factories_build_walkers_and_heavy_walkers() {
+        let mut w = landed();
+        w.bank.ore = 5000.0;
+        w.bank.crystals = 500.0;
+        w.apply(&Command::Debug(true));
+        let m = w
+            .place(
+                StructKind::FactoryMedium,
+                V2::new(-30.0, 30.0),
+                V2::ZERO,
+                0.0,
+            )
+            .unwrap();
+        let l = w
+            .place(StructKind::FactoryLarge, V2::new(30.0, 40.0), V2::ZERO, 0.0)
+            .unwrap();
+        run(&mut w, 0.1);
+        w.apply(&Command::Debug(false));
+        let count = |w: &World, k: UnitKind| w.units.kind.iter().filter(|x| **x == k).count();
+        // The small factory cannot build walkers.
+        let small = first(&w, StructKind::Factory);
+        w.apply(&Command::QueueUnit {
+            factory: small,
+            kind: UnitKind::Walker,
+        });
+        assert!(w.structure(small).unwrap().eco.queue.is_empty());
+        w.apply(&Command::QueueUnit {
+            factory: m,
+            kind: UnitKind::Walker,
+        });
+        w.apply(&Command::QueueUnit {
+            factory: l,
+            kind: UnitKind::HeavyWalker,
+        });
+        w.apply(&Command::QueueUnit {
+            factory: small,
+            kind: UnitKind::AntiSwarm,
+        });
+        let walkers = count(&w, UnitKind::Walker);
+        let crystals = w.bank.crystals;
+        run(&mut w, 31.0);
+        assert_eq!(count(&w, UnitKind::Walker), walkers + 1);
+        assert_eq!(count(&w, UnitKind::HeavyWalker), 1);
+        assert_eq!(count(&w, UnitKind::AntiSwarm), 1);
+        assert_eq!(w.bank.crystals, crystals - 80.0);
+    }
+
+    #[test]
+    fn units_run_dry_and_refill_at_a_depot() {
+        let mut w = landed();
+        w.apply(&Command::Debug(true));
+        let depot_at = V2::new(-30.0, 30.0);
+        let depot = w.place(StructKind::Depot, depot_at, depot_at, 0.0).unwrap();
+        run(&mut w, 0.1);
+        w.apply(&Command::Debug(false));
+        w.structures[depot as usize].as_mut().unwrap().eco.store
+            [crate::economy::Item::Ammo as usize] = 10;
+        let i = (0..w.units.len())
+            .find(|&i| w.units.kind[i] == UnitKind::Walker)
+            .unwrap();
+        let id = w.units.id[i];
+        w.units.ammo[i] = 0.0;
+        // Empty: it does not fire at a drone in range.
+        let p = w.units.pos[i];
+        let d = hive_at(&mut w, p + V2::new(8.0, 0.0), 1)[0];
+        w.apply(&Command::HoldHere {
+            units: vec![d],
+            leash: 0.5,
+        });
+        let k = w.units.index_of(id).unwrap();
+        w.units.pos[k] = p;
+        run(&mut w, 0.2);
+        assert_eq!(w.unit_ammo(id), 0.0);
+        // Walk to the depot: it refills.
+        w.apply(&Command::Order {
+            units: vec![id],
+            order: crate::units::Order::Move(depot_at + V2::new(0.0, 8.0)),
+            queue: false,
+        });
+        run(&mut w, 25.0);
+        assert!(w.unit_ammo(id) > 0.5, "{}", w.unit_ammo(id));
+    }
+}

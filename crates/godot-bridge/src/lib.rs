@@ -16,6 +16,7 @@ use game_core::runner::{default_threads, Control, Runner};
 use game_core::snapshot::{Snapshot, INSTANCE_FLOATS, ITEM_FLOATS};
 use game_core::structures::{FireOrder, StructKind, BELT_ORE_PER_M, WALL_ORE_PER_M};
 use game_core::units::{Order, UnitId};
+use game_core::upgrades::{upgrade_cost_for, Addon, Research, UpKind};
 use game_core::world::{check_place, Event};
 use game_core::TICK_HZ;
 use godot::prelude::*;
@@ -44,7 +45,7 @@ impl Battle {
     const INSTANCE_FLOATS: i64 = INSTANCE_FLOATS as i64;
     /// Floats per structure in `structures`.
     #[constant]
-    const STRUCT_FLOATS: i64 = 32;
+    const STRUCT_FLOATS: i64 = 41;
     /// Floats per item in `items_buffer` (transform 12 + color 4).
     #[constant]
     const ITEM_FLOATS: i64 = 16;
@@ -221,6 +222,169 @@ impl Battle {
         if let Some(r) = &self.runner {
             r.command(Command::Debug(on));
         }
+    }
+
+    /// Queues a unit (by kind name) at a factory that builds it.
+    #[func]
+    fn queue_unit(&self, factory: i64, kind: GString) {
+        let (Some(r), Some(kind)) = (&self.runner, UnitKind::from_name(&kind.to_string())) else {
+            return;
+        };
+        r.command(Command::QueueUnit {
+            factory: factory.max(0) as u32,
+            kind,
+        });
+    }
+
+    /// Unit kinds a factory kind builds.
+    #[func]
+    fn factory_units(kind: GString) -> PackedStringArray {
+        StructKind::from_name(&kind.to_string())
+            .map_or(&[][..], |k| k.builds())
+            .iter()
+            .map(|u| GString::from(u.name()))
+            .collect()
+    }
+
+    /// Ore, crystals and seconds to build a unit.
+    #[func]
+    fn unit_cost(kind: GString) -> Vector3 {
+        UnitKind::from_name(&kind.to_string()).map_or(Vector3::ZERO, |k| {
+            let (o, c, t) = k.build_cost();
+            Vector3::new(o, c, t)
+        })
+    }
+
+    /// Crystals to build a structure kind, on top of ore.
+    #[func]
+    fn crystal_cost(kind: GString) -> f32 {
+        StructKind::from_name(&kind.to_string()).map_or(0.0, |k| k.crystal_cost())
+    }
+
+    /// Starts research on a topic (see `research_name`) at the Core.
+    #[func]
+    fn research(&self, topic: i64) {
+        if let (Some(r), Some(t)) = (
+            &self.runner,
+            u8::try_from(topic).ok().and_then(Research::from_u8),
+        ) {
+            r.command(Command::Research(t));
+        }
+    }
+
+    #[func]
+    fn cancel_research(&self) {
+        if let Some(r) = &self.runner {
+            r.command(Command::CancelResearch);
+        }
+    }
+
+    #[func]
+    fn research_name(topic: i64) -> GString {
+        u8::try_from(topic)
+            .ok()
+            .and_then(Research::from_u8)
+            .map_or("", |t| t.name())
+            .into()
+    }
+
+    /// Research: `levels` per topic, `active` topic or -1, `left` seconds,
+    /// `crystals` and `seconds` for each topic's next level.
+    #[func]
+    fn research_state(&self) -> VarDictionary {
+        let Some(s) = &self.snap else {
+            return VarDictionary::new();
+        };
+        let r = &s.research;
+        let levels: PackedInt32Array = r.level.iter().map(|l| *l as i32).collect();
+        let next = |i: usize| Research::cost(r.level[i] + 1);
+        let crystals: PackedFloat32Array = (0..Research::COUNT).map(|i| next(i).0).collect();
+        let seconds: PackedFloat32Array = (0..Research::COUNT).map(|i| next(i).1).collect();
+        vdict! {
+            "levels" => &levels.to_variant(),
+            "active" => r.active.map_or(-1, |(t, _)| t as i64),
+            "left" => r.active.map_or(0.0, |(_, l)| l),
+            "crystals" => &crystals.to_variant(),
+            "seconds" => &seconds.to_variant(),
+        }
+    }
+
+    fn up_kind(what: &str) -> Option<UpKind> {
+        match what {
+            "level" => Some(UpKind::Level),
+            "speed" => Some(UpKind::Speed),
+            other => Addon::ALL
+                .iter()
+                .find(|a| a.name() == other || Self::addon_key(**a) == other)
+                .map(|a| UpKind::Addon(*a)),
+        }
+    }
+
+    fn addon_key(a: Addon) -> &'static str {
+        match a {
+            Addon::None => "none",
+            Addon::Concertina => "concertina",
+            Addon::Obstacles => "obstacles",
+            Addon::Claymore => "claymore",
+            Addon::Betty => "betty",
+            Addon::Electric => "electric",
+        }
+    }
+
+    /// Orders an upgrade: `what` is "level", "speed" (conveyors), or an
+    /// add-on key (concertina, obstacles, claymore, betty, electric).
+    #[func]
+    fn upgrade(&self, id: i64, what: GString) {
+        if let (Some(r), Some(what)) = (&self.runner, Self::up_kind(&what.to_string())) {
+            r.command(Command::Upgrade {
+                id: id as u32,
+                what,
+            });
+        }
+    }
+
+    #[func]
+    fn cancel_upgrade(&self, id: i64) {
+        if let Some(r) = &self.runner {
+            r.command(Command::CancelUpgrade(id as u32));
+        }
+    }
+
+    /// Ore and crystals for an upgrade on a structure (as for `upgrade`),
+    /// or (-1, -1) if it cannot have it.
+    #[func]
+    fn upgrade_cost(&self, id: i64, what: GString) -> Vector2 {
+        let none = Vector2::new(-1.0, -1.0);
+        let (Some(s), Some(up)) = (&self.snap, Self::up_kind(&what.to_string())) else {
+            return none;
+        };
+        let Some(v) = s.structures.iter().find(|v| v.id as i64 == id) else {
+            return none;
+        };
+        let len = V2::new(v.a[0], v.a[1]).dist(V2::new(v.b[0], v.b[1]));
+        upgrade_cost_for(v.kind, len, v.level, v.speed_level, v.addon, up)
+            .map_or(none, |(o, c)| Vector2::new(o, c))
+    }
+
+    /// Add-on names by number (see `structures`).
+    #[func]
+    fn addon_name(addon: i64) -> GString {
+        u8::try_from(addon)
+            .ok()
+            .and_then(Addon::from_u8)
+            .map_or("", |a| a.name())
+            .into()
+    }
+
+    /// Ammunition carried by each Colony unit, 0 to 1, in the order of
+    /// `colony_ids`.
+    #[func]
+    fn colony_ammo(&self) -> PackedFloat32Array {
+        self.snap
+            .as_ref()
+            .map_or_else(PackedFloat32Array::new, |s| {
+                s.colony.iter().map(|c| c.ammo).collect()
+            })
     }
 
     /// Queues a builder bot at a factory.
@@ -453,7 +617,10 @@ impl Battle {
     /// nowhere), fire order (see `fire_order`), site status (see
     /// `site_name`), item bits let through (1 ore, 2 crystals, 4
     /// ammunition), 1 if a hub fills its outputs in order, depot ore and
-    /// crates in stock, depot ore and crate targets.
+    /// crates in stock, depot ore and crate targets, upgrade level, conveyor
+    /// speed level, wall add-on (see `addon_name`), mines armed, mines,
+    /// upgrade in progress (0 none, 1 level, 2 speed, 3 add-on), the add-on
+    /// it fits, its progress, 1 if its kit is in place.
     #[func]
     fn structures(&self) -> PackedFloat32Array {
         let Some(s) = &self.snap else {
@@ -494,6 +661,15 @@ impl Battle {
                 v.stock_ammo as f32,
                 v.target_ore as f32,
                 v.target_ammo as f32,
+                v.level as f32,
+                v.speed_level as f32,
+                v.addon as u8 as f32,
+                v.mines_armed as f32,
+                v.mines as f32,
+                v.upgrading as f32,
+                v.up_addon as u8 as f32,
+                v.up_progress,
+                if v.up_kit { 1.0 } else { 0.0 },
             ]);
         }
         PackedFloat32Array::from(&out[..])
