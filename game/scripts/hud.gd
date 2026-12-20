@@ -121,7 +121,7 @@ func _draw_top(font: Font, s: Dictionary) -> void:
 	elif int(s.waves_sent) == 0:
 		wave = "Hive arrives in %d:%02d" % [int(t) / 60, int(t) % 60]
 	else:
-		wave = "Next wave in %d:%02d" % [int(t) / 60, int(t) % 60]
+		wave = "Wave %d    Next wave in %d:%02d" % [int(s.waves_sent), int(t) / 60, int(t) % 60]
 	var urgent: bool = bool(s.spawning) and t < 30.0
 	draw_string(font, Vector2(16, 50), wave, HORIZONTAL_ALIGNMENT_LEFT, -1, 15,
 		Color(1, 0.4, 0.35) if urgent else Color(0.85, 0.85, 0.9))

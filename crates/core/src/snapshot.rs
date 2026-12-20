@@ -155,7 +155,7 @@ pub struct Snapshot {
     pub ammo_cap: f32,
     pub landed: Option<usize>,
     pub debug: bool,
-    /// Waves sent so far by all nodes.
+    /// Most waves sent by any one node (the current wave number).
     pub waves_sent: u32,
 }
 
@@ -262,7 +262,13 @@ impl Snapshot {
             ammo_cap,
             landed: world.landed,
             debug: world.debug,
-            waves_sent: world.spawner.nodes.iter().map(|n| n.waves_sent).sum(),
+            waves_sent: world
+                .spawner
+                .nodes
+                .iter()
+                .map(|n| n.waves_sent)
+                .max()
+                .unwrap_or(0),
         }
     }
 }
