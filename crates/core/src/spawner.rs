@@ -12,17 +12,17 @@ use crate::TICK_HZ;
 pub struct SpawnConfig {
     pub nodes_min: u32,
     pub nodes_max: u32,
-    /// Constant spawning, units per minute.
-    pub trickle_per_min: f32,
+    /// Constant spawning, units per minute per node, by waves sent: entry
+    /// (from_wave, rate) applies once the node has sent `from_wave` waves.
+    /// Nothing trickles before the first wave.
+    pub trickle: Vec<(u32, f32)>,
     /// Seconds from landing to the first wave: the time to build the first
     /// defenses. Nothing spawns before it, not even the trickle.
     pub first_wave_s: f32,
     /// Seconds between waves.
     pub wave_interval_s: f32,
-    /// Units in the first wave.
-    pub wave_size: u32,
-    /// Each wave is this factor larger than the one before.
-    pub wave_growth: f32,
+    /// Units in each wave per node, in order; the last size repeats.
+    pub wave_sizes: Vec<u32>,
     /// Random spread of each interval, as a fraction (0.2 = +-20%).
     pub jitter: f32,
 }
@@ -33,13 +33,30 @@ impl SpawnConfig {
         SpawnConfig {
             nodes_min: 2,
             nodes_max: 4,
-            trickle_per_min: 12.0,
+            trickle: vec![(1, 1.0), (6, 2.0), (11, 3.0)],
             first_wave_s: 300.0,
             wave_interval_s: 75.0,
-            wave_size: 120,
-            wave_growth: 1.25,
+            wave_sizes: vec![1, 2, 4, 8, 10, 15, 30, 50, 100],
             jitter: 0.2,
         }
+    }
+}
+
+impl SpawnConfig {
+    /// Size of a node's wave number `sent` (0-based).
+    pub fn wave_size(&self, sent: u32) -> u32 {
+        let s = &self.wave_sizes;
+        s.get(sent as usize).or(s.last()).copied().unwrap_or(0)
+    }
+
+    /// Trickle rate, units per minute, after `sent` waves.
+    pub fn trickle_rate(&self, sent: u32) -> f32 {
+        self.trickle
+            .iter()
+            .rev()
+            .find(|(from, _)| sent >= *from)
+            .map(|(_, r)| *r)
+            .unwrap_or(0.0)
     }
 }
 
@@ -118,21 +135,17 @@ impl Spawner {
             }
             return out;
         }
-        let per_tick = self.config.trickle_per_min / 60.0 / TICK_HZ as f32;
         for n in &mut self.nodes {
             // The trickle starts with the node's first wave.
-            if n.waves_sent > 0 {
-                n.trickle_acc += per_tick;
-            }
+            let rate = self.config.trickle_rate(n.waves_sent);
+            n.trickle_acc += rate / 60.0 / TICK_HZ as f32;
             if n.trickle_acc >= 1.0 {
                 let k = n.trickle_acc.floor();
                 n.trickle_acc -= k;
                 out.push((n.kind, n.pos, k as u32, 3.0));
             }
             if tick >= n.next_wave {
-                let size = self.config.wave_size as f32
-                    * self.config.wave_growth.powi(n.waves_sent as i32);
-                let count = size.round() as u32;
+                let count = self.config.wave_size(n.waves_sent);
                 out.push((n.kind, n.pos, count, wave_spread(count)));
                 n.waves_sent += 1;
                 let j = self.config.jitter;
@@ -216,6 +229,18 @@ mod tests {
         }
         assert!(waves >= nodes);
         assert!(trickle > 0);
+    }
+
+    #[test]
+    fn wave_sizes_and_trickle_follow_the_schedule() {
+        let c = SpawnConfig::hive();
+        let sizes: Vec<u32> = (0..11).map(|k| c.wave_size(k)).collect();
+        assert_eq!(sizes, [1, 2, 4, 8, 10, 15, 30, 50, 100, 100, 100]);
+        let rates: Vec<f32> = [0, 1, 5, 6, 10, 11, 20]
+            .iter()
+            .map(|&k| c.trickle_rate(k))
+            .collect();
+        assert_eq!(rates, [0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0]);
     }
 
     #[test]
