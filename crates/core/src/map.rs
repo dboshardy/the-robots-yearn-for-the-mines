@@ -1,0 +1,418 @@
+//! The mission map: landing sites around major ore deposits, smaller ore and
+//! crystal deposits, and the area the Hive comes from. All from the seed.
+//!
+//! Each landing site has its own terrain around it (a rock ring with a few
+//! passes, a ridge on the Hive side, scattered outcrops, or open ground), so
+//! the choice of site is a choice of how the defense will have to be built.
+
+use crate::flow::FlowField;
+use crate::math::{mix64, Rng, V2};
+use crate::terrain::{RockArc, Terrain, TerrainPlan, BASE_CLEAR};
+
+/// What a deposit holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Resource {
+    Ore = 0,
+    Crystal = 1,
+}
+
+#[derive(Clone, Debug)]
+pub struct Deposit {
+    pub kind: Resource,
+    pub pos: V2,
+    /// Drills must stand within this distance of the center.
+    pub radius: f32,
+    /// Units left to mine.
+    pub amount: f32,
+    /// Drill output multiplier.
+    pub richness: f32,
+}
+
+/// The terrain style around a landing site.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum SiteStyle {
+    /// A ring of rock with two narrow passes: natural chokepoints.
+    Canyon = 0,
+    /// No rock nearby, the richest ore: open on every side.
+    Plain = 1,
+    /// A ridge on the Hive side with one pass, open behind; crystals close.
+    Ridge = 2,
+    /// Scattered outcrops and extra small deposits.
+    Broken = 3,
+}
+
+impl SiteStyle {
+    pub fn name(self) -> &'static str {
+        match self {
+            SiteStyle::Canyon => "Canyon",
+            SiteStyle::Plain => "Open plain",
+            SiteStyle::Ridge => "Ridge",
+            SiteStyle::Broken => "Broken ground",
+        }
+    }
+
+    pub fn blurb(self) -> &'static str {
+        match self {
+            SiteStyle::Canyon => "rock ring with two passes",
+            SiteStyle::Plain => "rich ore, open on all sides",
+            SiteStyle::Ridge => "ridge toward the Hive, crystals near",
+            SiteStyle::Broken => "outcrops, extra small deposits",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Site {
+    pub style: SiteStyle,
+    /// Where the Core lands.
+    pub pos: V2,
+    /// Index of the site's major ore deposit in `MapInfo::deposits`.
+    pub deposit: usize,
+    /// Open directions through the ring 56 to 84 m out.
+    pub approaches: u32,
+    /// Share of that ring that is open ground, 0 to 1.
+    pub open: f32,
+    /// Walking distance from the Hive area, meters.
+    pub hive_path: f32,
+    /// Distance to the nearest crystal deposit, meters.
+    pub crystal_dist: f32,
+    /// Ore deposits other than its own within 130 m.
+    pub ore_near: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct MapInfo {
+    pub sites: Vec<Site>,
+    pub deposits: Vec<Deposit>,
+    /// Center and radius of the area Hive spawn nodes stand in.
+    pub hive_center: V2,
+    pub hive_radius: f32,
+}
+
+/// Distance from a site to its major ore deposit.
+pub const DEPOSIT_OFFSET: f32 = 24.0;
+const SITES: usize = 4;
+
+impl MapInfo {
+    /// Generates the map plan and the terrain that goes with it.
+    pub fn generate(seed: u64, half: f32) -> (MapInfo, Terrain) {
+        let mut rng = Rng::new(mix64(seed ^ 0x3a9b));
+        let tau = std::f32::consts::TAU;
+        // The Hive comes from one side of the map.
+        let hive_angle = rng.range(0.0, tau);
+        let hd = V2::from_angle(hive_angle);
+        let hive_center = hd * ((half - 40.0) / hd.x.abs().max(hd.y.abs()));
+        let hive_radius = 36.0;
+
+        // Site positions: far from the Hive and from each other.
+        let margin = 80.0;
+        let mut pos: Vec<V2> = Vec::new();
+        let (mut min_hive, mut min_gap) = (half * 0.95, half * 0.6);
+        let mut tries = 0;
+        while pos.len() < SITES {
+            tries += 1;
+            if tries % 400 == 0 {
+                // Relax the rules a little if the map is crowded.
+                min_hive *= 0.92;
+                min_gap *= 0.92;
+            }
+            let p = V2::new(
+                rng.range(-half + margin, half - margin),
+                rng.range(-half + margin, half - margin),
+            );
+            if p.dist(hive_center) < min_hive || pos.iter().any(|q| q.dist(p) < min_gap) {
+                continue;
+            }
+            pos.push(p);
+        }
+        let mut styles = [
+            SiteStyle::Canyon,
+            SiteStyle::Plain,
+            SiteStyle::Ridge,
+            SiteStyle::Broken,
+        ];
+        for i in (1..styles.len()).rev() {
+            let j = rng.below(i as u32 + 1) as usize;
+            styles.swap(i, j);
+        }
+
+        let mut plan = TerrainPlan {
+            anchor: hive_center,
+            ridges: 6,
+            ..TerrainPlan::default()
+        };
+        plan.clear.push((hive_center, hive_radius + 8.0));
+        let mut deposits: Vec<Deposit> = Vec::new();
+        let mut sites: Vec<Site> = Vec::new();
+        for (i, &p) in pos.iter().enumerate() {
+            let style = styles[i % styles.len()];
+            let to_hive = (hive_center - p).norm();
+            // The deposit sits to one side of the Core, across the Hive's line.
+            let side = if rng.f() < 0.5 {
+                to_hive.perp()
+            } else {
+                -to_hive.perp()
+            };
+            let dp = p + side * DEPOSIT_OFFSET;
+            let (radius, amount, richness) = match style {
+                SiteStyle::Plain => (10.0, 60_000.0, 1.5),
+                SiteStyle::Ridge => (8.0, 40_000.0, 0.9),
+                _ => (9.0, 45_000.0, 1.0),
+            };
+            let deposit = deposits.len();
+            deposits.push(Deposit {
+                kind: Resource::Ore,
+                pos: dp,
+                radius,
+                amount,
+                richness,
+            });
+            plan.clear.push((p, BASE_CLEAR));
+            plan.clear.push((dp, radius + 6.0));
+            match style {
+                SiteStyle::Canyon => {
+                    let a0 = rng.range(0.0, tau);
+                    let a1 = a0 + rng.range(2.2, 4.0);
+                    plan.arcs.push(RockArc {
+                        center: p,
+                        radius: 68.0,
+                        width: 6.0,
+                        start: 0.0,
+                        span: tau,
+                        passes: vec![a0, a1],
+                        pass_width: 12.0,
+                    });
+                }
+                SiteStyle::Plain => plan.clear.push((p, 100.0)),
+                SiteStyle::Ridge => {
+                    let face = to_hive.angle();
+                    let span = 3.6;
+                    plan.arcs.push(RockArc {
+                        center: p,
+                        radius: 64.0,
+                        width: 6.0,
+                        start: face - span * 0.5,
+                        span,
+                        passes: vec![face + rng.range(-0.9, 0.9)],
+                        pass_width: 12.0,
+                    });
+                    // Crystals behind the ridge.
+                    let back = -to_hive;
+                    let cp = p + V2::from_angle(back.angle() + rng.range(-0.6, 0.6)) * 82.0;
+                    let lim = half - 24.0;
+                    let cp = V2::new(cp.x.clamp(-lim, lim), cp.y.clamp(-lim, lim));
+                    deposits.push(Deposit {
+                        kind: Resource::Crystal,
+                        pos: cp,
+                        radius: 6.0,
+                        amount: 8_000.0,
+                        richness: 1.0,
+                    });
+                    plan.clear.push((cp, 12.0));
+                }
+                SiteStyle::Broken => {
+                    for _ in 0..16 {
+                        let a = rng.range(0.0, tau);
+                        let r = rng.range(60.0, 105.0);
+                        plan.outcrops
+                            .push((p + V2::from_angle(a) * r, rng.range(3.0, 6.5)));
+                    }
+                    for _ in 0..2 {
+                        let a = rng.range(0.0, tau);
+                        let q = p + V2::from_angle(a) * rng.range(70.0, 95.0);
+                        let lim = half - 24.0;
+                        let q = V2::new(q.x.clamp(-lim, lim), q.y.clamp(-lim, lim));
+                        deposits.push(Deposit {
+                            kind: Resource::Ore,
+                            pos: q,
+                            radius: 6.0,
+                            amount: 12_000.0,
+                            richness: 0.8,
+                        });
+                        plan.clear.push((q, 12.0));
+                    }
+                }
+            }
+            sites.push(Site {
+                style,
+                pos: p,
+                deposit,
+                approaches: 0,
+                open: 0.0,
+                hive_path: 0.0,
+                crystal_dist: 0.0,
+                ore_near: 0,
+            });
+        }
+
+        // Small ore deposits and crystals spread over the map, away from the
+        // sites and the Hive.
+        let lim = half - 30.0;
+        let place_free = |rng: &mut Rng, keep: f32, deposits: &[Deposit]| -> Option<V2> {
+            for _ in 0..200 {
+                let q = V2::new(rng.range(-lim, lim), rng.range(-lim, lim));
+                if pos.iter().all(|p| p.dist(q) > keep)
+                    && q.dist(hive_center) > hive_radius + 40.0
+                    && deposits.iter().all(|d| d.pos.dist(q) > 40.0)
+                {
+                    return Some(q);
+                }
+            }
+            None
+        };
+        for _ in 0..7 {
+            if let Some(q) = place_free(&mut rng, 75.0, &deposits) {
+                deposits.push(Deposit {
+                    kind: Resource::Ore,
+                    pos: q,
+                    radius: 6.0,
+                    amount: 15_000.0,
+                    richness: 0.8,
+                });
+                plan.clear.push((q, 12.0));
+            }
+        }
+        for _ in 0..3 {
+            if let Some(q) = place_free(&mut rng, 110.0, &deposits) {
+                deposits.push(Deposit {
+                    kind: Resource::Crystal,
+                    pos: q,
+                    radius: 6.0,
+                    amount: 8_000.0,
+                    richness: 1.0,
+                });
+                plan.clear.push((q, 12.0));
+            }
+        }
+
+        let terrain = Terrain::generate_plan(seed, half, &plan);
+
+        // Traits, measured on the finished terrain.
+        let hive_field = FlowField::toward(&terrain, hive_center, hive_radius);
+        for s in &mut sites {
+            let samples = 120;
+            let mut open = vec![false; samples];
+            for (k, o) in open.iter_mut().enumerate() {
+                let d = V2::from_angle(tau * k as f32 / samples as f32);
+                *o = (0..8).all(|j| {
+                    let r = 56.0 + j as f32 * 4.0;
+                    !terrain.is_blocked(s.pos + d * r)
+                });
+            }
+            let open_n = open.iter().filter(|o| **o).count();
+            s.open = open_n as f32 / samples as f32;
+            s.approaches = if open_n == samples {
+                1
+            } else {
+                (0..samples)
+                    .filter(|&k| open[k] && !open[(k + samples - 1) % samples])
+                    .count() as u32
+            };
+            s.hive_path = hive_field.dist_at(&terrain, s.pos);
+            s.crystal_dist = deposits
+                .iter()
+                .filter(|d| d.kind == Resource::Crystal)
+                .map(|d| d.pos.dist(s.pos))
+                .fold(f32::INFINITY, f32::min);
+            let own = s.deposit;
+            s.ore_near = deposits
+                .iter()
+                .enumerate()
+                .filter(|(i, d)| *i != own && d.kind == Resource::Ore && d.pos.dist(s.pos) < 130.0)
+                .count() as u32;
+        }
+        (
+            MapInfo {
+                sites,
+                deposits,
+                hive_center,
+                hive_radius,
+            },
+            terrain,
+        )
+    }
+
+    /// One site at `core` on open ground, its deposit 24 m east, and the
+    /// Hive at the east edge (tests).
+    pub fn flat(half: f32, core: V2) -> MapInfo {
+        MapInfo {
+            sites: vec![Site {
+                style: SiteStyle::Plain,
+                pos: core,
+                deposit: 0,
+                approaches: 1,
+                open: 1.0,
+                hive_path: half,
+                crystal_dist: f32::INFINITY,
+                ore_near: 0,
+            }],
+            deposits: vec![Deposit {
+                kind: Resource::Ore,
+                pos: core + V2::new(0.0, DEPOSIT_OFFSET),
+                radius: 9.0,
+                amount: 45_000.0,
+                richness: 1.0,
+            }],
+            hive_center: V2::new(half - 40.0, 0.0),
+            hive_radius: 36.0,
+        }
+    }
+
+    /// The deposit whose area holds `p`.
+    pub fn deposit_at(&self, p: V2) -> Option<usize> {
+        self.deposits.iter().position(|d| d.pos.dist(p) <= d.radius)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sites_are_clear_reachable_and_far_from_the_hive() {
+        for seed in [1u64, 2, 3, 42, 777] {
+            let (m, t) = MapInfo::generate(seed, 256.0);
+            assert_eq!(m.sites.len(), SITES);
+            let reach = t.reachable_from(m.hive_center);
+            for s in &m.sites {
+                for a in 0..16 {
+                    let p = s.pos + V2::from_angle(a as f32 * 0.4) * (BASE_CLEAR - 4.0);
+                    assert!(!t.is_blocked(p), "seed {seed}: site area blocked at {p:?}");
+                }
+                let c = t.cell_of(s.pos).unwrap();
+                assert!(reach[c], "seed {seed}: site cannot be reached");
+                assert!(
+                    s.hive_path.is_finite() && s.hive_path > 150.0,
+                    "seed {seed}: {s:?}"
+                );
+                let d = &m.deposits[s.deposit];
+                assert_eq!(d.kind, Resource::Ore);
+                assert!((d.pos.dist(s.pos) - DEPOSIT_OFFSET).abs() < 0.01);
+                assert!(s.approaches >= 1);
+            }
+            for d in &m.deposits {
+                assert!(
+                    !t.is_blocked(d.pos),
+                    "seed {seed}: deposit on rock {d:?} {:?}",
+                    m.sites
+                );
+            }
+            let canyon = m
+                .sites
+                .iter()
+                .find(|s| s.style == SiteStyle::Canyon)
+                .unwrap();
+            let plain = m
+                .sites
+                .iter()
+                .find(|s| s.style == SiteStyle::Plain)
+                .unwrap();
+            assert!(
+                canyon.open < plain.open,
+                "seed {seed}: {canyon:?} {plain:?}"
+            );
+        }
+    }
+}

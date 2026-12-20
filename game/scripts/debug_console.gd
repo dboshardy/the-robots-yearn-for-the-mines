@@ -10,7 +10,10 @@ var _line := LineEdit.new()
 
 const HELP := """Commands:
   help                         this list
-  spawn <kind> <count> [x z] [spread]   kinds: drone, walker, crew
+  spawn <kind> <count> [x z] [spread]   kinds: drone, walker, crew, builder_bot
+  land <n>                     land at site n (1-based)
+  debug on|off                 debug mode: endless resources, instant builds (F8)
+  fortress                     milestone 2 test base: wall ring, guns never run dry
   wave <count>                 a wave of drones now, split over the spawn nodes
   stress <count>               remove all Hive, then wave <count>
   spawning on|off              scheduled spawning (trickle and waves)
@@ -89,8 +92,21 @@ func run(text: String) -> String:
 			var z := float(a[4]) if a.size() > 4 else 0.0
 			var spread := float(a[5]) if a.size() > 5 else 4.0 + sqrt(float(a[2]))
 			if not battle.spawn(a[1], x, z, int(a[2]), spread):
-				return "unknown kind %s (drone, walker, crew)" % a[1]
+				return "unknown kind %s (drone, walker, crew, builder_bot)" % a[1]
 			return "spawned %d %s" % [int(a[2]), a[1]]
+		"land":
+			if a.size() < 2:
+				return "usage: land <n>"
+			battle.land(int(a[1]) - 1)
+			return "landing at site %d" % int(a[1])
+		"debug":
+			if a.size() < 2 or not a[1] in ["on", "off"]:
+				return "usage: debug on|off"
+			battle.set_debug(a[1] == "on")
+			return "debug mode %s" % a[1]
+		"fortress":
+			battle.fortress()
+			return "fortress built"
 		"wave":
 			if a.size() < 2:
 				return "usage: wave <count>"

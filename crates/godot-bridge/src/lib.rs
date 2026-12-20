@@ -8,11 +8,13 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use game_core::command::Command;
+use game_core::economy::{plan_belt, plan_link, Link};
 use game_core::kinds::{Team, UnitKind};
+use game_core::map::Resource;
 use game_core::math::V2;
 use game_core::runner::{default_threads, Control, Runner};
-use game_core::snapshot::{Snapshot, INSTANCE_FLOATS};
-use game_core::structures::StructKind;
+use game_core::snapshot::{Snapshot, INSTANCE_FLOATS, ITEM_FLOATS};
+use game_core::structures::{StructKind, BELT_ORE_PER_M, WALL_ORE_PER_M};
 use game_core::units::{Order, UnitId};
 use game_core::world::{check_place, Event};
 use game_core::TICK_HZ;
@@ -42,7 +44,10 @@ impl Battle {
     const INSTANCE_FLOATS: i64 = INSTANCE_FLOATS as i64;
     /// Floats per structure in `structures`.
     #[constant]
-    const STRUCT_FLOATS: i64 = 14;
+    const STRUCT_FLOATS: i64 = 24;
+    /// Floats per item in `items_buffer` (transform 12 + color 4).
+    #[constant]
+    const ITEM_FLOATS: i64 = 16;
     /// Floats per event in `take_events`.
     #[constant]
     const EVENT_FLOATS: i64 = 10;
@@ -193,12 +198,240 @@ impl Battle {
         }
     }
 
-    /// Lays out the starting base (Core, buildings, wall ring, guns).
+    /// Builds the milestone 2 test base (Core, wall ring, many guns with
+    /// endless ammunition) at the first site.
     #[func]
-    fn starting_base(&self) {
+    fn fortress(&self) {
         if let Some(r) = &self.runner {
-            r.command(Command::StartingBase);
+            r.command(Command::Fortress);
         }
+    }
+
+    /// Lands the colony at a site (index into `sites()`).
+    #[func]
+    fn land(&self, site: i64) {
+        if let Some(r) = &self.runner {
+            r.command(Command::Land(site.max(0) as usize));
+        }
+    }
+
+    /// Debug mode: endless resources and instant construction.
+    #[func]
+    fn set_debug(&self, on: bool) {
+        if let Some(r) = &self.runner {
+            r.command(Command::Debug(on));
+        }
+    }
+
+    /// Queues a builder bot at a factory.
+    #[func]
+    fn queue_bot(&self, factory: i64) {
+        if let Some(r) = &self.runner {
+            r.command(Command::QueueUnit {
+                factory: factory.max(0) as u32,
+                kind: UnitKind::Bot,
+            });
+        }
+    }
+
+    /// Removes the last unit queued at a factory.
+    #[func]
+    fn cancel_unit(&self, factory: i64) {
+        if let Some(r) = &self.runner {
+            r.command(Command::CancelUnit(factory.max(0) as u32));
+        }
+    }
+
+    /// Landing sites: per site a dictionary with `x`, `z`, `style`, `blurb`,
+    /// `approaches`, `open` (0..1), `hive_path` (m), `crystal_dist` (m),
+    /// `ore_near`, `richness`, `deposit_x`, `deposit_z`.
+    #[func]
+    fn sites(&self) -> VarArray {
+        let mut out = VarArray::new();
+        let Some(r) = &self.runner else {
+            return out;
+        };
+        let m = r.map();
+        for st in &m.sites {
+            let d = &m.deposits[st.deposit];
+            let crystal = if st.crystal_dist.is_finite() {
+                st.crystal_dist
+            } else {
+                -1.0
+            };
+            let rec = vdict! {
+                "x" => st.pos.x,
+                "z" => st.pos.y,
+                "style" => st.style.name(),
+                "blurb" => st.style.blurb(),
+                "approaches" => st.approaches as i64,
+                "open" => st.open,
+                "hive_path" => st.hive_path,
+                "crystal_dist" => crystal,
+                "ore_near" => st.ore_near as i64,
+                "richness" => d.richness,
+                "deposit_x" => d.pos.x,
+                "deposit_z" => d.pos.y,
+            };
+            out.push(&rec.to_variant());
+        }
+        out
+    }
+
+    /// Deposits: per deposit a dictionary with `kind` ("ore" or "crystal"),
+    /// `x`, `z`, `radius`, `richness`.
+    #[func]
+    fn deposits(&self) -> VarArray {
+        let mut out = VarArray::new();
+        let Some(r) = &self.runner else {
+            return out;
+        };
+        for d in &r.map().deposits {
+            let kind = match d.kind {
+                Resource::Ore => "ore",
+                Resource::Crystal => "crystal",
+            };
+            let rec = vdict! {
+                "kind" => kind,
+                "x" => d.pos.x,
+                "z" => d.pos.y,
+                "radius" => d.radius,
+                "richness" => d.richness,
+            };
+            out.push(&rec.to_variant());
+        }
+        out
+    }
+
+    /// The Hive area: (center x, center z, radius).
+    #[func]
+    fn hive_area(&self) -> Vector3 {
+        self.runner.as_ref().map_or(Vector3::ZERO, |r| {
+            let m = r.map();
+            Vector3::new(m.hive_center.x, m.hive_center.y, m.hive_radius)
+        })
+    }
+
+    /// Side of a kind's square footprint in meters (0 for walls and
+    /// conveyors).
+    #[func]
+    fn footprint(kind: GString) -> f32 {
+        StructKind::from_name(&kind.to_string())
+            .map_or(0.0, |k| k.footprint() as f32 * game_core::terrain::NAV_CELL)
+    }
+
+    /// Ore to build one of a kind (walls and conveyors: per meter).
+    #[func]
+    fn ore_cost(kind: GString) -> f32 {
+        match StructKind::from_name(&kind.to_string()) {
+            Some(StructKind::Wall) => WALL_ORE_PER_M,
+            Some(StructKind::Conveyor) => BELT_ORE_PER_M,
+            Some(k) => k.ore_cost(),
+            None => 0.0,
+        }
+    }
+
+    /// Checks a conveyor from (ax, az) to (bx, bz) against the latest
+    /// snapshot. Returns `ok`, `reason`, the snapped ends `ax`, `az`, `bx`,
+    /// `bz`, `len`, `cost`, and `linked` (the end joins something).
+    #[func]
+    fn check_belt(&self, ax: f32, az: f32, bx: f32, bz: f32) -> VarDictionary {
+        let (Some(r), Some(s)) = (&self.runner, &self.snap) else {
+            return vdict! { "ok" => false, "reason" => "not running" };
+        };
+        match plan_belt(
+            r.terrain(),
+            &s.cell_kind,
+            &s.structures,
+            V2::new(ax, az),
+            V2::new(bx, bz),
+        ) {
+            Ok(p) => vdict! {
+                "ok" => true, "reason" => "",
+                "ax" => p.a.x, "az" => p.a.y, "bx" => p.b.x, "bz" => p.b.y,
+                "len" => p.len, "cost" => p.cost, "linked" => p.to != Link::None,
+            },
+            Err(e) => vdict! {
+                "ok" => false, "reason" => e.as_str(),
+                "ax" => ax, "az" => az, "bx" => bx, "bz" => bz,
+                "len" => V2::new(ax, az).dist(V2::new(bx, bz)), "cost" => 0.0, "linked" => false,
+            },
+        }
+    }
+
+    /// The conveyor Auto placement would lay for a new node of `kind` at
+    /// (x, z): `ok`, ends `ax`, `az`, `bx`, `bz`, and `cost`.
+    #[func]
+    fn plan_link(&self, kind: GString, x: f32, z: f32) -> VarDictionary {
+        let (Some(r), Some(s), Some(kind)) = (
+            &self.runner,
+            &self.snap,
+            StructKind::from_name(&kind.to_string()),
+        ) else {
+            return vdict! { "ok" => false };
+        };
+        match plan_link(
+            r.terrain(),
+            &s.cell_kind,
+            &s.structures,
+            kind,
+            V2::new(x, z),
+        ) {
+            Some(p) => vdict! {
+                "ok" => true,
+                "ax" => p.a.x, "az" => p.a.y, "bx" => p.b.x, "bz" => p.b.y,
+                "cost" => p.cost,
+            },
+            None => vdict! { "ok" => false },
+        }
+    }
+
+    /// Items on conveyors, `ITEM_FLOATS` each (transform, color), placed
+    /// between the last tick and this one by `tick_alpha`.
+    #[func]
+    fn items_buffer(&self) -> PackedFloat32Array {
+        let Some(s) = &self.snap else {
+            return PackedFloat32Array::new();
+        };
+        let back = 1.0 - self.tick_alpha();
+        let n = s.items.len() / ITEM_FLOATS;
+        let mut out = Vec::with_capacity(n * 16);
+        for it in s.items.as_chunks::<ITEM_FLOATS>().0 {
+            let x = it[0] + it[3] * back;
+            let z = it[2] + it[4] * back;
+            let c: [f32; 4] = match it[5] as u8 {
+                0 => [0.74, 0.45, 0.22, 1.0],
+                1 => [0.62, 0.42, 0.92, 1.0],
+                _ => [0.96, 0.66, 0.18, 1.0],
+            };
+            out.extend_from_slice(&[
+                1.0,
+                0.0,
+                0.0,
+                x,
+                0.0,
+                1.0,
+                0.0,
+                it[1] + 0.45,
+                0.0,
+                0.0,
+                1.0,
+                z,
+                c[0],
+                c[1],
+                c[2],
+                c[3],
+            ]);
+        }
+        PackedFloat32Array::from(&out[..])
+    }
+
+    /// Items on conveyors in the current snapshot.
+    #[func]
+    fn item_count(&self) -> i64 {
+        self.snap
+            .as_ref()
+            .map_or(0, |s| (s.items.len() / ITEM_FLOATS) as i64)
     }
 
     /// Structure kind names, indexed by kind number.
@@ -212,8 +445,12 @@ impl Battle {
     }
 
     /// Every structure, `STRUCT_FLOATS` floats each: id, kind, x, y, z,
-    /// wall start x, z, wall end x, z, facing, aim, last tick's aim, HP
-    /// fraction, 1 if standing on a wall.
+    /// start x, z, end x, z (walls and conveyors), facing, aim, last tick's
+    /// aim, HP fraction, 1 if standing on a wall, 1 if built, construction
+    /// progress, status (see `status_name`), magazine fill, free input
+    /// ports, free output ports, units queued, queue progress, conveyor
+    /// load, conveyor ends (1 nothing feeds the start + 2 the end leads
+    /// nowhere).
     #[func]
     fn structures(&self) -> PackedFloat32Array {
         let Some(s) = &self.snap else {
@@ -236,6 +473,16 @@ impl Battle {
                 v.prev_aim,
                 v.hp,
                 if v.on_wall { 1.0 } else { 0.0 },
+                if v.built { 1.0 } else { 0.0 },
+                v.progress,
+                v.status as u8 as f32,
+                v.mag,
+                v.free_in as f32,
+                v.free_out as f32,
+                v.queue as f32,
+                v.queue_t,
+                v.load,
+                (u8::from(v.start_free) + 2 * u8::from(v.end_free)) as f32,
             ]);
         }
         PackedFloat32Array::from(&out[..])
@@ -341,17 +588,26 @@ impl Battle {
         if s.cell_kind.is_empty() {
             return vdict! { "ok" => false, "reason" => "waiting for the map", "x" => ax, "z" => az };
         }
+        let a = V2::new(ax, az);
+        let b = V2::new(bx, bz);
+        let cost = if kind == StructKind::Wall {
+            (a.dist(b) * WALL_ORE_PER_M).ceil()
+        } else {
+            kind.ore_cost()
+        };
         match check_place(
             r.terrain(),
             &s.cell_kind,
+            &s.belt_occ,
+            &r.map().deposits,
             kind,
-            V2::new(ax, az),
-            V2::new(bx, bz),
+            a,
+            b,
         ) {
             Ok((c, cells)) => {
                 let wall = StructKind::Wall as u8;
                 let on_wall = cells.iter().any(|&k| s.cell_kind[k] == wall);
-                vdict! { "ok" => true, "reason" => "", "x" => c.x, "z" => c.y, "on_wall" => on_wall }
+                vdict! { "ok" => true, "reason" => "", "x" => c.x, "z" => c.y, "on_wall" => on_wall, "cost" => cost }
             }
             Err(e) => vdict! { "ok" => false, "reason" => e.as_str(), "x" => ax, "z" => az },
         }
@@ -501,7 +757,36 @@ impl Battle {
             "structures" => s.structures.len() as i64,
             "spawning" => s.spawning,
             "next_wave_s" => s.next_wave_s,
+            "ore" => s.ore,
+            "crystals" => s.crystals,
+            "ammo" => s.ammo,
+            "ammo_cap" => s.ammo_cap,
+            "landed" => s.landed.map_or(-1, |l| l as i64),
+            "debug" => s.debug,
+            "waves_sent" => s.waves_sent as i64,
+            "items" => (s.items.len() / ITEM_FLOATS) as i64,
         }
+    }
+
+    /// Status names, indexed by status number (see `structures`).
+    #[func]
+    fn status_name(status: i64) -> GString {
+        match status {
+            0 => "ok",
+            1 => "building",
+            2 => "needs kit",
+            3 => "no ore",
+            4 => "no ammunition",
+            5 => "low ammunition",
+            6 => "no supply line",
+            7 => "no input",
+            8 => "output blocked",
+            9 => "backed up",
+            10 => "depleted",
+            11 => "not connected",
+            _ => "",
+        }
+        .into()
     }
 
     /// Spawns `count` units of the named kind (see `kind_name`) in a disc of

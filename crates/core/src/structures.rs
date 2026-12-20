@@ -10,29 +10,38 @@ use crate::math::V2;
 use crate::terrain::Terrain;
 use crate::weapons::WeaponKind;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 #[repr(u8)]
 pub enum StructKind {
+    #[default]
     Core = 0,
     Wall = 1,
     MachineGun = 2,
     Autocannon = 3,
     Mortar = 4,
-    Drill = 5,
+    DrillLarge = 5,
     MunitionsPlant = 6,
     Factory = 7,
+    Conveyor = 8,
+    Hub = 9,
+    DrillSmall = 10,
+    CrystalDrill = 11,
 }
 
 impl StructKind {
-    pub const ALL: [StructKind; 8] = [
+    pub const ALL: [StructKind; 12] = [
         StructKind::Core,
         StructKind::Wall,
         StructKind::MachineGun,
         StructKind::Autocannon,
         StructKind::Mortar,
-        StructKind::Drill,
+        StructKind::DrillLarge,
         StructKind::MunitionsPlant,
         StructKind::Factory,
+        StructKind::Conveyor,
+        StructKind::Hub,
+        StructKind::DrillSmall,
+        StructKind::CrystalDrill,
     ];
 
     pub fn from_u8(v: u8) -> Option<StructKind> {
@@ -50,9 +59,13 @@ impl StructKind {
             StructKind::MachineGun => "machine_gun",
             StructKind::Autocannon => "autocannon",
             StructKind::Mortar => "mortar",
-            StructKind::Drill => "drill_large",
+            StructKind::DrillLarge => "drill_large",
             StructKind::MunitionsPlant => "munitions_plant",
             StructKind::Factory => "factory_small",
+            StructKind::Conveyor => "conveyor",
+            StructKind::Hub => "hub",
+            StructKind::DrillSmall => "drill_small",
+            StructKind::CrystalDrill => "crystal_drill",
         }
     }
 
@@ -63,8 +76,30 @@ impl StructKind {
             StructKind::MachineGun => 700.0,
             StructKind::Autocannon => 900.0,
             StructKind::Mortar => 600.0,
-            StructKind::Drill | StructKind::MunitionsPlant => 1200.0,
+            StructKind::DrillLarge | StructKind::MunitionsPlant => 1200.0,
             StructKind::Factory => 1400.0,
+            StructKind::Conveyor => 150.0,
+            StructKind::Hub => 500.0,
+            StructKind::DrillSmall => 500.0,
+            StructKind::CrystalDrill => 700.0,
+        }
+    }
+
+    /// Ore to build one. Walls and conveyors cost per meter (see
+    /// [`WALL_ORE_PER_M`], [`BELT_ORE_PER_M`]).
+    pub fn ore_cost(self) -> f32 {
+        match self {
+            StructKind::Core => 0.0,
+            StructKind::Wall | StructKind::Conveyor => 0.0,
+            StructKind::MachineGun => 120.0,
+            StructKind::Autocannon => 220.0,
+            StructKind::Mortar => 180.0,
+            StructKind::DrillLarge => 260.0,
+            StructKind::MunitionsPlant => 300.0,
+            StructKind::Factory => 350.0,
+            StructKind::Hub => 60.0,
+            StructKind::DrillSmall => 90.0,
+            StructKind::CrystalDrill => 200.0,
         }
     }
 
@@ -77,15 +112,39 @@ impl StructKind {
         }
     }
 
-    /// Side of the square footprint in navigation cells (walls: 0, they
-    /// follow their line).
+    /// Side of the square footprint in navigation cells (walls and
+    /// conveyors: 0, they follow their line).
     pub fn footprint(self) -> usize {
         match self {
             StructKind::Core => 5,
-            StructKind::Wall => 0,
+            StructKind::Wall | StructKind::Conveyor => 0,
             StructKind::MachineGun | StructKind::Autocannon | StructKind::Mortar => 2,
-            StructKind::Drill | StructKind::MunitionsPlant => 3,
+            StructKind::DrillLarge | StructKind::MunitionsPlant | StructKind::CrystalDrill => 3,
             StructKind::Factory => 4,
+            StructKind::Hub | StructKind::DrillSmall => 2,
+        }
+    }
+
+    /// Conveyor lines that may enter and leave: (in, out). Every turret is
+    /// a 2-in, 2-out node; the Core is the main hub.
+    pub fn ports(self) -> (usize, usize) {
+        match self {
+            StructKind::Core => (8, 8),
+            StructKind::MachineGun | StructKind::Autocannon | StructKind::Mortar => (2, 2),
+            StructKind::Hub => (3, 3),
+            StructKind::MunitionsPlant => (2, 2),
+            StructKind::DrillLarge => (0, 2),
+            StructKind::DrillSmall | StructKind::CrystalDrill => (0, 1),
+            StructKind::Wall | StructKind::Conveyor | StructKind::Factory => (0, 0),
+        }
+    }
+
+    /// Drills must stand on a deposit of this resource.
+    pub fn mines(self) -> Option<crate::map::Resource> {
+        match self {
+            StructKind::DrillLarge | StructKind::DrillSmall => Some(crate::map::Resource::Ore),
+            StructKind::CrystalDrill => Some(crate::map::Resource::Crystal),
+            _ => None,
         }
     }
 
@@ -99,6 +158,11 @@ impl StructKind {
         20.0 + self.max_hp().min(2000.0) / 10.0
     }
 }
+
+/// Ore per meter of wall.
+pub const WALL_ORE_PER_M: f32 = 4.0;
+/// Ore per meter of conveyor; half that where it runs along a wall.
+pub const BELT_ORE_PER_M: f32 = 1.0;
 
 /// Height of the wall top, meters. Guns on walls stand here.
 pub const WALL_HEIGHT: f32 = 3.6;
@@ -133,9 +197,55 @@ pub struct Structure {
     pub cooldown: f32,
     /// Target unit id bits; 0 for none.
     pub target: u64,
+    /// Supply, construction and production state.
+    pub eco: crate::economy::Eco,
 }
 
 impl Structure {
+    /// An unbuilt site.
+    pub fn new(
+        id: u32,
+        kind: StructKind,
+        pos: V2,
+        a: V2,
+        b: V2,
+        yaw: f32,
+        cells: Vec<usize>,
+    ) -> Structure {
+        let mut eco = crate::economy::Eco {
+            cost: kind.ore_cost(),
+            ..Default::default()
+        };
+        eco.status = crate::economy::Status::NeedsKit;
+        Structure {
+            id,
+            kind,
+            pos,
+            a,
+            b,
+            yaw,
+            aim: yaw,
+            prev_aim: yaw,
+            hp: kind.max_hp() * 0.1,
+            cells,
+            on_wall: false,
+            cooldown: 0.0,
+            target: 0,
+            eco,
+        }
+    }
+
+    /// Completes construction.
+    pub fn finish(&mut self) {
+        let e = &mut self.eco;
+        e.built = true;
+        e.kit = true;
+        e.paid = e.cost;
+        e.claimed = 0;
+        e.status = crate::economy::Status::Ok;
+        self.hp = self.kind.max_hp();
+    }
+
     pub fn max_hp(&self) -> f32 {
         self.kind.max_hp()
     }
@@ -169,6 +279,15 @@ pub enum PlaceError {
     TooLong,
     /// Guns may stand on walls, but not over other guns or buildings.
     OnStructure,
+    /// Buildings and guns cannot stand on a conveyor.
+    OnConveyor,
+    /// A drill must stand on a deposit of its resource.
+    NoDeposit,
+    /// A conveyor must start at a building with a free output or the end of
+    /// a conveyor.
+    NoStart,
+    /// The building at that end has no free port.
+    NoPort,
 }
 
 impl PlaceError {
@@ -180,6 +299,10 @@ impl PlaceError {
             PlaceError::TooShort => "too short",
             PlaceError::TooLong => "too long",
             PlaceError::OnStructure => "guns stand on walls or open ground only",
+            PlaceError::OnConveyor => "on a conveyor",
+            PlaceError::NoDeposit => "must stand on a deposit",
+            PlaceError::NoStart => "start at a building or a conveyor end",
+            PlaceError::NoPort => "no free port",
         }
     }
 }

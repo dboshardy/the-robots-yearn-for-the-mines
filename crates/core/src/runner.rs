@@ -36,6 +36,7 @@ pub struct Runner {
     threads: usize,
     terrain: Arc<Terrain>,
     spawn_nodes: Vec<V2>,
+    map: Arc<crate::map::MapInfo>,
 }
 
 /// Worker threads to use when none is given: all cores but one, so the
@@ -59,6 +60,7 @@ impl Runner {
         let world = World::new(seed);
         let terrain = world.terrain.clone();
         let spawn_nodes = world.spawner.nodes.iter().map(|n| n.pos).collect();
+        let map = world.map.clone();
         let handle = {
             let latest = latest.clone();
             let events = events.clone();
@@ -77,7 +79,14 @@ impl Runner {
             threads,
             terrain,
             spawn_nodes,
+            map,
         }
+    }
+
+    /// Landing sites, deposits and the Hive area. Fixed for the session
+    /// (deposit amounts as generated).
+    pub fn map(&self) -> &crate::map::MapInfo {
+        &self.map
     }
 
     /// The battle map. Fixed for the session.

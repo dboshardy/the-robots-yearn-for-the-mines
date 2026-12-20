@@ -1,14 +1,22 @@
 class_name BuildTool
 extends Node3D
-## Placing walls and guns.
+## Placing walls, conveyors, guns and buildings.
 ##
-## 1 wall, 2 machine gun, 3 autocannon, 4 mortar, X demolish. Esc or right
-## click leaves build mode.
-## Walls: left-drag from start to end. Angles snap to 15 degrees (G toggles
-## snapping, hold Ctrl for a free angle); ends snap to nearby wall ends and
-## guns so runs join up. Guns: left click to place; they face away from the
-## Core (R turns them 45 degrees). Guns placed on a wall stand on top of it.
-## The ghost is green when the spot is valid, red with the reason when not.
+## 1 wall, 2 machine gun, 3 autocannon, 4 mortar, 5 conveyor, 6 hub,
+## 7 small drill, 8 large drill, 9 crystal drill, 0 munitions plant,
+## B robotics factory, X demolish. Esc or right click leaves build mode.
+## Walls and conveyors: left-drag from start to end. Angles snap to 15
+## degrees (G toggles snapping, hold Ctrl for a free angle). Wall ends snap
+## to nearby wall ends and guns. Conveyors start on a building with a free
+## output or at the end of a conveyor, and end on a building, the start of
+## a conveyor, or open ground to continue from.
+## Guns and buildings: left click to place. Tab switches Auto and Manual:
+## Auto also lays the conveyor that connects the new node to the nearest
+## one that can feed it (drills: that can take their ore); Manual places the
+## node only and shows that connection as a ghost. Guns face away from the
+## Core (R turns them 45 degrees); guns placed on a wall stand on top of it.
+## The ghost is green when the spot is valid, red with the reason when not,
+## and the label shows the cost in ore.
 
 const M := preload("res://scripts/models.gd")
 const MODES := {
@@ -16,6 +24,13 @@ const MODES := {
 	KEY_2: "machine_gun",
 	KEY_3: "autocannon",
 	KEY_4: "mortar",
+	KEY_5: "conveyor",
+	KEY_6: "hub",
+	KEY_7: "drill_small",
+	KEY_8: "drill_large",
+	KEY_9: "crystal_drill",
+	KEY_0: "munitions_plant",
+	KEY_B: "factory_small",
 	KEY_X: "demolish",
 }
 const LABELS := {
@@ -23,7 +38,15 @@ const LABELS := {
 	"machine_gun": "Machine gun",
 	"autocannon": "Autocannon",
 	"mortar": "Mortar",
+	"conveyor": "Conveyor",
+	"hub": "Hub",
+	"drill_small": "Small drill",
+	"drill_large": "Large drill",
+	"crystal_drill": "Crystal drill",
+	"munitions_plant": "Munitions plant",
+	"factory_small": "Robotics factory",
 	"demolish": "Demolish",
+	"core": "Core",
 }
 const SNAP_DEG := 15.0
 const END_SNAP := 3.0
@@ -35,15 +58,20 @@ var battle: Battle
 var selection: Selection
 var structures: StructureLayer
 var hud: Hud
+## Off until the colony has landed.
+var enabled := false
 
 var mode := ""
 var snap := true
+var auto := true
 var _turn := 0.0  # extra facing for guns, radians
-var _drag_from = null  # Vector2 while drawing a wall
+var _drag_from = null  # Vector2 while drawing a wall or conveyor
 var _ghost: Node3D
 var _label: Label3D
 var _ok_mat := _ghost_material(Color(0.35, 1.0, 0.45, 0.45))
 var _bad_mat := _ghost_material(Color(1.0, 0.3, 0.25, 0.45))
+var _link_mat := _ghost_material(Color(0.3, 0.9, 1.0, 0.5))
+var _manual_mat := _ghost_material(Color(0.85, 0.55, 1.0, 0.4))
 var _ring_mat := _ghost_material(Color(1.0, 1.0, 1.0, 0.35))
 var _other_ring_mat := _ghost_material(Color(0.6, 0.8, 1.0, 0.18))
 
@@ -75,21 +103,26 @@ func _set_mode(m: String) -> void:
 func _update_bar() -> void:
 	if hud == null:
 		return
+	if not enabled:
+		hud.build_text = ""
+		return
 	if mode == "":
-		hud.build_text = "Build: 1 wall  2 machine gun  3 autocannon  4 mortar  X demolish"
+		hud.build_text = "Build: 1 wall  2 MG  3 autocannon  4 mortar  5 conveyor  6 hub  7 small drill  8 large drill  9 crystal drill  0 plant  B factory  X demolish"
 	else:
 		var extra := ""
 		match mode:
-			"wall":
+			"wall", "conveyor":
 				extra = "drag to draw   G snap %s   Ctrl free angle" % ("on" if snap else "off")
 			"demolish":
-				extra = "click a structure"
+				extra = "click a structure (half its ore comes back)"
 			_:
-				extra = "click to place   R turn"
+				extra = "click to place   Tab %s   R turn" % ("Auto (lays its conveyor)" if auto else "Manual (node only)")
 		hud.build_text = "%s: %s   Esc or right click to leave" % [LABELS[mode], extra]
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if not enabled:
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		var k := (event as InputEventKey).keycode
 		if MODES.has(k):
@@ -103,6 +136,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				_set_mode("")
 			KEY_G:
 				snap = not snap
+				_update_bar()
+			KEY_TAB:
+				auto = not auto
 				_update_bar()
 			KEY_R:
 				_turn += PI / 4.0
@@ -126,11 +162,19 @@ func _unhandled_input(event: InputEvent) -> void:
 			match mode:
 				"wall":
 					if mb.pressed:
-						_drag_from = _snap_end(p, -1.0)
+						_drag_from = _snap_end(p)
 					elif _drag_from != null:
 						var plan := _wall_plan(_drag_from, p, mb.ctrl_pressed)
 						if plan.ok:
 							battle.place("wall", plan.a.x, plan.a.y, plan.b.x, plan.b.y, 0.0)
+						_drag_from = null
+				"conveyor":
+					if mb.pressed:
+						_drag_from = p
+					elif _drag_from != null:
+						var plan := _belt_plan(_drag_from, p, mb.ctrl_pressed)
+						if plan.ok:
+							battle.place("conveyor", plan.ax, plan.az, plan.bx, plan.bz, 0.0)
 						_drag_from = null
 				"demolish":
 					if mb.pressed:
@@ -141,13 +185,16 @@ func _unhandled_input(event: InputEvent) -> void:
 					if mb.pressed:
 						var c: Dictionary = battle.check_place(mode, p.x, p.y, p.x, p.y)
 						if c.ok:
+							var link: Dictionary = battle.plan_link(mode, c.x, c.z)
 							battle.place(mode, c.x, c.z, c.x, c.z, _facing(Vector2(c.x, c.z)))
-	elif event is InputEventMouseMotion and mode == "wall" and _drag_from != null:
+							if auto and link.ok:
+								battle.place("conveyor", link.ax, link.az, link.bx, link.bz, 0.0)
+	elif event is InputEventMouseMotion and _drag_from != null:
 		get_viewport().set_input_as_handled()
 
 
 func _process(_delta: float) -> void:
-	if mode == "" or battle == null:
+	if not enabled or mode == "" or battle == null:
 		return
 	var vp := get_viewport()
 	var hit = selection.ground_hit(vp.get_mouse_position())
@@ -160,12 +207,18 @@ func _process(_delta: float) -> void:
 	match mode:
 		"wall":
 			if _drag_from == null:
-				var s := _snap_end(p, -1.0)
-				_add_marker(s, _ok_mat)
+				_add_marker(_snap_end(p), _ok_mat)
 				_label.text = ""
 			else:
-				var plan := _wall_plan(_drag_from, p, Input.is_key_pressed(KEY_CTRL))
-				_wall_ghost(plan)
+				_wall_ghost(_wall_plan(_drag_from, p, Input.is_key_pressed(KEY_CTRL)))
+		"conveyor":
+			if _drag_from == null:
+				_add_marker(p, _link_mat)
+				_label.position = Vector3(p.x, battle.height_at(p.x, p.y) + 4.0, p.y)
+				_label.text = "%d ore per m" % int(Battle.ore_cost("conveyor"))
+				_label.modulate = Color(0.6, 1, 0.6)
+			else:
+				_belt_ghost(_belt_plan(_drag_from, p, Input.is_key_pressed(KEY_CTRL)))
 		"demolish":
 			var id := structures.structure_near(p, 4.0)
 			_label.text = ""
@@ -175,11 +228,11 @@ func _process(_delta: float) -> void:
 				_label.modulate = Color(1, 0.5, 0.4)
 				_label.position = r.pos + Vector3(0, 6, 0)
 		_:
-			_gun_ghost(p)
+			_node_ghost(p)
 
 
 ## Wall end snapping: to a nearby wall end or gun, else to the 2 m grid.
-func _snap_end(p: Vector2, _unused: float) -> Vector2:
+func _snap_end(p: Vector2) -> Vector2:
 	var best := p
 	var best_d := END_SNAP
 	for id in structures.records:
@@ -197,20 +250,38 @@ func _snap_end(p: Vector2, _unused: float) -> Vector2:
 	return (p / 2.0).round() * 2.0
 
 
-func _wall_plan(a: Vector2, p: Vector2, free: bool) -> Dictionary:
+## End point of a drag from `a` toward `p`, snapped to 15 degree steps.
+func _snapped(a: Vector2, p: Vector2, free: bool) -> Vector2:
 	var d := p - a
 	var length := minf(d.length(), WALL_MAX)
 	var ang := d.angle()
 	if snap and not free:
 		var step := deg_to_rad(SNAP_DEG)
 		ang = roundf(ang / step) * step
-	var b := a + Vector2.from_angle(ang) * length
+	return a + Vector2.from_angle(ang) * length
+
+
+func _wall_plan(a: Vector2, p: Vector2, free: bool) -> Dictionary:
+	var b := _snapped(a, p, free)
 	# An end close to a wall end or gun joins it exactly.
-	var joined := _snap_end(b, -1.0)
+	var joined := _snap_end(b)
 	if joined.distance_to(b) < END_SNAP and joined != (b / 2.0).round() * 2.0:
 		b = joined
 	var c: Dictionary = battle.check_place("wall", a.x, a.y, b.x, b.y)
-	return {"a": a, "b": b, "ok": c.ok, "reason": c.reason}
+	return {"a": a, "b": b, "ok": c.ok, "reason": c.reason, "cost": c.get("cost", 0.0)}
+
+
+## Conveyor from a drag: the core snaps the ends to buildings and conveyor
+## ends; angles snap from the snapped start.
+func _belt_plan(a: Vector2, p: Vector2, free: bool) -> Dictionary:
+	var first: Dictionary = battle.check_belt(a.x, a.y, p.x, p.y)
+	var start := Vector2(first.ax, first.az)
+	var b := _snapped(start, p, free)
+	var c: Dictionary = battle.check_belt(start.x, start.y, b.x, b.y)
+	if not c.ok and first.ok:
+		# The exact cursor point may reach a building the snapped one misses.
+		c = first
+	return c
 
 
 func _wall_ghost(plan: Dictionary) -> void:
@@ -232,11 +303,24 @@ func _wall_ghost(plan: Dictionary) -> void:
 			_ghost.add_child(mi)
 	var mid := a.lerp(b, 0.5)
 	_label.position = Vector3(mid.x, battle.height_at(mid.x, mid.y) + 6.0, mid.y)
-	_label.text = "%.0f m" % length if plan.ok else "%.0f m: %s" % [length, plan.reason]
+	_label.text = "%.0f m, %d ore" % [length, int(plan.cost)] if plan.ok else "%.0f m: %s" % [length, plan.reason]
 	_label.modulate = Color(0.6, 1, 0.6) if plan.ok else Color(1, 0.5, 0.4)
 
 
-func _gun_ghost(p: Vector2) -> void:
+func _belt_ghost(plan: Dictionary) -> void:
+	var a := Vector2(plan.ax, plan.az)
+	var b := Vector2(plan.bx, plan.bz)
+	_add_belt(a, b, _link_mat if plan.ok else _bad_mat)
+	var mid := a.lerp(b, 0.5)
+	_label.position = Vector3(mid.x, battle.height_at(mid.x, mid.y) + 4.0, mid.y)
+	if plan.ok:
+		_label.text = "%.0f m, %d ore%s" % [plan.len, int(plan.cost), "" if plan.linked else ", continue from its end"]
+	else:
+		_label.text = "%.0f m: %s" % [plan.len, plan.reason]
+	_label.modulate = Color(0.6, 1, 0.6) if plan.ok else Color(1, 0.5, 0.4)
+
+
+func _node_ghost(p: Vector2) -> void:
 	var c: Dictionary = battle.check_place(mode, p.x, p.y, p.x, p.y)
 	var at := Vector2(c.x, c.z)
 	var y := battle.height_at(at.x, at.y)
@@ -248,26 +332,76 @@ func _gun_ghost(p: Vector2) -> void:
 	mi.rotation.y = -_facing(at) - PI / 2.0
 	_ghost.add_child(mi)
 	var r := Battle.weapon_range(mode)
-	_add_ring(Vector3(at.x, y + 0.2, at.y), r.y, _ring_mat)
-	if r.x > 0.0:
-		_add_ring(Vector3(at.x, y + 0.2, at.y), r.x, _bad_mat)
-	# Ranges of the guns nearby, to see what the new one would overlap.
-	for id in structures.records:
-		var s: Dictionary = structures.records[id]
-		var sr := Battle.weapon_range(s.kind)
-		if sr.y == 0.0:
-			continue
-		var sp := Vector2(s.pos.x, s.pos.z)
-		if sp.distance_to(at) < sr.y + r.y:
-			_add_ring(Vector3(sp.x, s.pos.y + 0.15, sp.y), sr.y, _other_ring_mat)
+	if r.y > 0.0:
+		_add_ring(Vector3(at.x, y + 0.2, at.y), r.y, _ring_mat)
+		if r.x > 0.0:
+			_add_ring(Vector3(at.x, y + 0.2, at.y), r.x, _bad_mat)
+		# Ranges of the guns nearby, to see what the new one would overlap.
+		for id in structures.records:
+			var s: Dictionary = structures.records[id]
+			var sr := Battle.weapon_range(s.kind)
+			if sr.y == 0.0:
+				continue
+			var sp := Vector2(s.pos.x, s.pos.z)
+			if sp.distance_to(at) < sr.y + r.y:
+				_add_ring(Vector3(sp.x, s.pos.y + 0.15, sp.y), sr.y, _other_ring_mat)
+	var cost := int(Battle.ore_cost(mode))
+	var link_text := ""
+	if c.ok:
+		var link: Dictionary = battle.plan_link(mode, at.x, at.y)
+		if link.ok:
+			_add_belt(Vector2(link.ax, link.az), Vector2(link.bx, link.bz), _link_mat if auto else _manual_mat)
+			link_text = " + %d conveyor" % int(link.cost) if auto else " (conveyor ~%d, lay it yourself)" % int(link.cost)
+		elif mode != "factory_small":
+			link_text = ", no conveyor in reach"
 	_label.position = Vector3(at.x, y + 7.0, at.y)
-	_label.text = "%s%s" % [LABELS[mode], " on wall" if on_wall else ""] if c.ok else c.reason
+	if c.ok:
+		_label.text = "%s%s: %d ore%s" % [LABELS[mode], " on wall" if on_wall else "", cost, link_text]
+	else:
+		_label.text = c.reason
 	_label.modulate = Color(0.6, 1, 0.6) if c.ok else Color(1, 0.5, 0.4)
 
 
 ## Guns face away from the Core, plus any R turns.
 func _facing(at: Vector2) -> float:
-	return (at.angle() if at.length() > 0.1 else 0.0) + _turn
+	var core := _core_pos()
+	var d := at - core
+	return (d.angle() if d.length() > 0.1 else 0.0) + _turn
+
+
+func _core_pos() -> Vector2:
+	for id in structures.records:
+		var r: Dictionary = structures.records[id]
+		if r.kind == "core":
+			return Vector2(r.pos.x, r.pos.z)
+	return Vector2.ZERO
+
+
+func _add_belt(a: Vector2, b: Vector2, mat: Material) -> void:
+	var d := b - a
+	if d.length() < 0.1:
+		return
+	var c := a.lerp(b, 0.5)
+	var mi := MeshInstance3D.new()
+	mi.mesh = M.get_mesh("belt")
+	mi.material_override = mat
+	mi.position = Vector3(c.x, battle.height_at(c.x, c.y) + 0.1, c.y)
+	mi.rotation.y = -atan2(d.y, d.x)
+	mi.scale = Vector3(d.length(), 1.4, 1)
+	_ghost.add_child(mi)
+	# Arrow head at the end shows which way items flow.
+	var head := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.0
+	cm.bottom_radius = 0.8
+	cm.height = 1.6
+	cm.radial_segments = 3
+	head.mesh = cm
+	head.material_override = mat
+	var e := a + d * maxf(0.0, 1.0 - 2.0 / d.length())
+	head.position = Vector3(e.x, battle.height_at(e.x, e.y) + 0.8, e.y)
+	head.rotation = Vector3(0, -atan2(d.y, d.x), -PI / 2.0)
+	_ghost.add_child(head)
 
 
 func _add_marker(p: Vector2, mat: Material) -> void:

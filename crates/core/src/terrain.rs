@@ -14,6 +14,36 @@ pub const BASE_CLEAR: f32 = 52.0;
 /// How much rock cells are raised above the ground, meters (render only).
 pub const ROCK_LIFT: f32 = 4.0;
 
+/// A ring segment of rock around a point, with passes cut through it.
+#[derive(Clone, Debug)]
+pub struct RockArc {
+    pub center: V2,
+    pub radius: f32,
+    /// Half thickness, meters.
+    pub width: f32,
+    /// First angle and angular length, radians.
+    pub start: f32,
+    pub span: f32,
+    /// Pass directions, radians.
+    pub passes: Vec<f32>,
+    /// Pass width, meters.
+    pub pass_width: f32,
+}
+
+/// What the map generator asks of the terrain.
+#[derive(Clone, Debug, Default)]
+pub struct TerrainPlan {
+    /// Flattened areas with no rock: (center, radius).
+    pub clear: Vec<(V2, f32)>,
+    pub arcs: Vec<RockArc>,
+    /// Single rock discs: (center, radius).
+    pub outcrops: Vec<(V2, f32)>,
+    /// Every open cell can reach this point.
+    pub anchor: V2,
+    /// Random long ridges with passes.
+    pub ridges: u32,
+}
+
 pub struct Terrain {
     pub half: f32,
     pub cell: f32,
@@ -62,19 +92,41 @@ impl Terrain {
     /// The area around `core` stays clear, and every open cell can reach the
     /// Core (closed pockets are filled in).
     pub fn generate(seed: u64, half: f32, core: V2) -> Terrain {
+        Terrain::generate_plan(
+            seed,
+            half,
+            &TerrainPlan {
+                clear: vec![(core, BASE_CLEAR)],
+                arcs: Vec::new(),
+                outcrops: Vec::new(),
+                anchor: core,
+                ridges: 3,
+            },
+        )
+    }
+
+    /// Terrain from a plan: noise rock and random ridges, then the plan's
+    /// rock arcs and outcrops, then its clear areas. Every open cell can
+    /// reach `plan.anchor`, and so can every clear area.
+    pub fn generate_plan(seed: u64, half: f32, plan: &TerrainPlan) -> Terrain {
         let mut t = Terrain::flat(half);
         let n = t.n;
         let s_height = mix64(seed ^ 0x7e11);
         let s_rock = mix64(seed ^ 0x40c4);
         let s_ridge = mix64(seed ^ 0x51d9);
 
-        // Ground: two octaves, a few meters of relief, flattened near the base.
+        // Ground: two octaves, a few meters of relief, flattened in the
+        // clear areas.
         for z in 0..=n {
             for x in 0..=n {
                 let p = t.corner_pos(x, z);
                 let h =
                     value_noise(s_height, p, 70.0) * 3.5 + value_noise(s_height ^ 1, p, 22.0) * 1.0;
-                let near = (p.dist(core) / (BASE_CLEAR * 1.3)).min(1.0);
+                let near = plan
+                    .clear
+                    .iter()
+                    .map(|(c, r)| (p.dist(*c) / (r * 1.3)).min(1.0))
+                    .fold(1.0f32, f32::min);
                 t.ground[z * (n + 1) + x] = (h - 2.2) * near;
             }
         }
@@ -89,18 +141,18 @@ impl Terrain {
             }
         }
 
-        // Ridges: 3 long walls of rock, each with one or two passes.
+        // Ridges: long walls of rock, each with one or two passes.
         let mut k = s_ridge;
         let mut rnd = || {
             k = mix64(k);
             (k >> 40) as f32 / (1u64 << 24) as f32
         };
-        for _ in 0..3 {
-            let a = rnd() * std::f32::consts::TAU;
-            let r0 = 70.0 + rnd() * 50.0;
-            let center = V2::from_angle(a) * r0;
-            // Roughly tangent to the base, so it crosses enemy approaches.
-            let dir = V2::from_angle(a + std::f32::consts::FRAC_PI_2 + (rnd() - 0.5) * 0.8);
+        for _ in 0..plan.ridges {
+            let center = V2::new(
+                (rnd() * 2.0 - 1.0) * half * 0.8,
+                (rnd() * 2.0 - 1.0) * half * 0.8,
+            );
+            let dir = V2::from_angle(rnd() * std::f32::consts::TAU);
             let len = 60.0 + rnd() * 60.0;
             let passes = [rnd() * 0.8 - 0.4, rnd() * 0.8 - 0.4];
             let width = 3.0 + rnd() * 2.0;
@@ -116,15 +168,65 @@ impl Terrain {
             }
         }
 
-        // Keep the base, and a margin at the map edge, clear.
+        // Rock arcs around sites, with passes cut through.
+        for arc in &plan.arcs {
+            let steps = (arc.radius * arc.span / (NAV_CELL * 0.5)).ceil() as i32;
+            for i in 0..=steps {
+                let a = arc.start + arc.span * i as f32 / steps as f32;
+                let on_pass = arc.passes.iter().any(|&p| {
+                    crate::math::angle_diff(a, p).abs() * arc.radius < arc.pass_width * 0.5
+                });
+                if on_pass {
+                    continue;
+                }
+                let c = arc.center + V2::from_angle(a) * arc.radius;
+                let w = arc.width * (0.75 + 0.25 * value_noise(s_ridge ^ 9, c, 7.0));
+                t.mark_disc(c, w);
+            }
+        }
+        for &(c, r) in &plan.outcrops {
+            t.mark_disc(c, r);
+        }
+
+        // Clear areas, pass corridors, and a margin at the map edge.
+        for arc in &plan.arcs {
+            for &p in &arc.passes {
+                let d = V2::from_angle(p);
+                let mut r = arc.radius - arc.width - 14.0;
+                while r < arc.radius + arc.width + 24.0 {
+                    t.clear_disc(arc.center + d * r, arc.pass_width * 0.5);
+                    r += NAV_CELL * 0.5;
+                }
+            }
+        }
+        for &(c, r) in &plan.clear {
+            t.clear_disc(c, r);
+        }
         for c in 0..n * n {
             let p = t.cell_center(c);
-            if p.dist(core) < BASE_CLEAR || p.x.abs() > half - 6.0 || p.y.abs() > half - 6.0 {
+            if p.x.abs() > half - 6.0 || p.y.abs() > half - 6.0 {
                 t.blocked[c] = false;
             }
         }
 
-        t.fill_unreachable(core);
+        // Every clear area must reach the anchor: cut a straight corridor
+        // for any that cannot.
+        for _ in 0..3 {
+            let reach = t.reachable_from(plan.anchor);
+            let mut cut = false;
+            for &(c, _) in &plan.clear {
+                if let Some(i) = t.cell_of(c) {
+                    if !reach[i] {
+                        t.clear_line(c, plan.anchor, 3.0);
+                        cut = true;
+                    }
+                }
+            }
+            if !cut {
+                break;
+            }
+        }
+        t.fill_unreachable(plan.anchor);
         t.render = t.ground.clone();
 
         // Render height: lift corners inside rock. A corner shared with open
@@ -176,13 +278,40 @@ impl Terrain {
         }
     }
 
-    /// Blocks every open cell that cannot reach `goal`.
-    fn fill_unreachable(&mut self, goal: V2) {
+    fn clear_disc(&mut self, c: V2, r: f32) {
+        let n = self.n as i32;
+        let (cx, cz) = self.cell_xz(c);
+        let rr = (r / self.cell).ceil() as i32 + 1;
+        for z in cz - rr..=cz + rr {
+            for x in cx - rr..=cx + rr {
+                if x < 0 || z < 0 || x >= n || z >= n {
+                    continue;
+                }
+                let i = z as usize * self.n + x as usize;
+                if self.cell_center(i).dist(c) <= r {
+                    self.blocked[i] = false;
+                }
+            }
+        }
+    }
+
+    fn clear_line(&mut self, a: V2, b: V2, r: f32) {
+        let steps = (a.dist(b) / (self.cell * 0.5)).ceil().max(1.0) as usize;
+        for s in 0..=steps {
+            self.clear_disc(a.lerp(b, s as f32 / steps as f32), r);
+        }
+    }
+
+    /// Open cells 4-connected to `goal`.
+    pub fn reachable_from(&self, goal: V2) -> Vec<bool> {
         let n = self.n;
         let mut seen = vec![false; n * n];
         let Some(start) = self.cell_of(goal) else {
-            return;
+            return seen;
         };
+        if self.blocked[start] {
+            return seen;
+        }
         let mut stack = vec![start];
         seen[start] = true;
         while let Some(c) = stack.pop() {
@@ -192,6 +321,15 @@ impl Terrain {
                     stack.push(nb);
                 }
             }
+        }
+        seen
+    }
+
+    /// Blocks every open cell that cannot reach `goal`.
+    fn fill_unreachable(&mut self, goal: V2) {
+        let seen = self.reachable_from(goal);
+        if !seen.iter().any(|s| *s) {
+            return;
         }
         for (b, s) in self.blocked.iter_mut().zip(&seen) {
             *b |= !s;

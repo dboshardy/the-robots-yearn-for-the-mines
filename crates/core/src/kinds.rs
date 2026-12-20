@@ -20,10 +20,17 @@ pub enum UnitKind {
     Walker = 1,
     /// Human crew member.
     Crew = 2,
+    /// Builder bot from the robotics factory: builds and repairs.
+    Bot = 3,
 }
 
 impl UnitKind {
-    pub const ALL: [UnitKind; 3] = [UnitKind::Drone, UnitKind::Walker, UnitKind::Crew];
+    pub const ALL: [UnitKind; 4] = [
+        UnitKind::Drone,
+        UnitKind::Walker,
+        UnitKind::Crew,
+        UnitKind::Bot,
+    ];
     pub const COUNT: usize = Self::ALL.len();
 
     pub fn from_u8(v: u8) -> Option<UnitKind> {
@@ -39,16 +46,18 @@ impl UnitKind {
             UnitKind::Drone => "drone",
             UnitKind::Walker => "walker",
             UnitKind::Crew => "crew",
+            UnitKind::Bot => "builder_bot",
         }
     }
 
-    /// The weapon every unit of this kind carries.
-    pub fn weapon(self) -> crate::weapons::WeaponKind {
+    /// The weapon every unit of this kind carries, if any.
+    pub fn weapon(self) -> Option<crate::weapons::WeaponKind> {
         use crate::weapons::WeaponKind;
         match self {
-            UnitKind::Drone => WeaponKind::Claws,
-            UnitKind::Walker => WeaponKind::WalkerGun,
-            UnitKind::Crew => WeaponKind::Rifle,
+            UnitKind::Drone => Some(WeaponKind::Claws),
+            UnitKind::Walker => Some(WeaponKind::WalkerGun),
+            UnitKind::Crew => Some(WeaponKind::Rifle),
+            UnitKind::Bot => None,
         }
     }
 
@@ -91,5 +100,12 @@ const STATS: [KindStats; UnitKind::COUNT] = [
         radius: 0.4,
         turn_rate: 8.0,
         max_hp: 40.0,
+    },
+    KindStats {
+        team: Team::Colony,
+        speed: 4.0,
+        radius: 0.5,
+        turn_rate: 8.0,
+        max_hp: 80.0,
     },
 ];

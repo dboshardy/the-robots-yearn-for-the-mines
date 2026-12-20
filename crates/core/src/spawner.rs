@@ -14,7 +14,8 @@ pub struct SpawnConfig {
     pub nodes_max: u32,
     /// Constant spawning, units per minute.
     pub trickle_per_min: f32,
-    /// Seconds before the first wave.
+    /// Seconds from landing to the first wave: the time to build the first
+    /// defenses. Nothing spawns before it, not even the trickle.
     pub first_wave_s: f32,
     /// Seconds between waves.
     pub wave_interval_s: f32,
@@ -33,7 +34,7 @@ impl SpawnConfig {
             nodes_min: 2,
             nodes_max: 4,
             trickle_per_min: 12.0,
-            first_wave_s: 90.0,
+            first_wave_s: 300.0,
             wave_interval_s: 75.0,
             wave_size: 120,
             wave_growth: 1.25,
@@ -62,26 +63,29 @@ pub struct Spawner {
 }
 
 impl Spawner {
-    /// Places nodes near the map edge on open ground, spread around the map.
-    pub fn generate(seed: u64, terrain: &Terrain, config: SpawnConfig) -> Spawner {
+    /// Places nodes on open ground in the Hive area.
+    pub fn generate(
+        seed: u64,
+        terrain: &Terrain,
+        config: SpawnConfig,
+        center: V2,
+        radius: f32,
+    ) -> Spawner {
         let mut rng = Rng::new(mix64(seed ^ 0x5a3e));
         let span = config.nodes_max.saturating_sub(config.nodes_min) + 1;
         let count = config.nodes_min + rng.below(span);
         let base = rng.range(0.0, std::f32::consts::TAU);
-        let edge = terrain.half - 12.0;
         let mut nodes = Vec::new();
         for i in 0..count {
-            // Even spacing with some wobble, so nodes never bunch up.
-            let a = base + i as f32 * std::f32::consts::TAU / count as f32 + rng.range(-0.35, 0.35);
-            let d = V2::from_angle(a);
-            // Push out to the square's edge.
-            let k = edge / d.x.abs().max(d.y.abs());
-            let p = terrain.nearest_open(d * k).unwrap_or(d * k);
-            let first = config.first_wave_s * (1.0 + rng.range(-config.jitter, config.jitter));
+            // Spread around the area's center, never on top of each other.
+            let a = base + i as f32 * std::f32::consts::TAU / count as f32 + rng.range(-0.4, 0.4);
+            let d = V2::from_angle(a) * (radius * rng.range(0.45, 0.85));
+            let p = center + d;
+            let p = terrain.nearest_open(p).unwrap_or(p);
             nodes.push(SpawnNode {
                 pos: p,
                 kind: UnitKind::Drone,
-                next_wave: (first * TICK_HZ as f32) as u64,
+                next_wave: (config.first_wave_s * TICK_HZ as f32) as u64,
                 waves_sent: 0,
                 trickle_acc: 0.0,
             });
@@ -91,6 +95,16 @@ impl Spawner {
             nodes,
             enabled: false,
             rng,
+        }
+    }
+
+    /// Turns spawning on with the countdown to the first wave starting now.
+    pub fn start(&mut self, tick: u64) {
+        self.enabled = true;
+        for n in &mut self.nodes {
+            let j = self.config.jitter * 0.25;
+            let first = self.config.first_wave_s * (1.0 + self.rng.range(0.0, j));
+            n.next_wave = tick + (first * TICK_HZ as f32) as u64;
         }
     }
 
@@ -106,7 +120,10 @@ impl Spawner {
         }
         let per_tick = self.config.trickle_per_min / 60.0 / TICK_HZ as f32;
         for n in &mut self.nodes {
-            n.trickle_acc += per_tick;
+            // The trickle starts with the node's first wave.
+            if n.waves_sent > 0 {
+                n.trickle_acc += per_tick;
+            }
             if n.trickle_acc >= 1.0 {
                 let k = n.trickle_acc.floor();
                 n.trickle_acc -= k;
@@ -160,33 +177,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn nodes_are_seeded_and_on_open_ground() {
+    fn nodes_are_seeded_and_on_open_ground_in_the_area() {
         let t = Terrain::generate(11, 160.0, V2::ZERO);
-        let a = Spawner::generate(11, &t, SpawnConfig::hive());
-        let b = Spawner::generate(11, &t, SpawnConfig::hive());
+        let c = V2::new(120.0, 0.0);
+        let a = Spawner::generate(11, &t, SpawnConfig::hive(), c, 36.0);
+        let b = Spawner::generate(11, &t, SpawnConfig::hive(), c, 36.0);
         assert!((2..=4).contains(&a.nodes.len()));
         assert_eq!(a.nodes.len(), b.nodes.len());
         for (x, y) in a.nodes.iter().zip(&b.nodes) {
             assert_eq!(x.pos, y.pos);
             assert!(!t.is_blocked(x.pos));
-            assert!(
-                x.pos.len() > 100.0,
-                "node too close to the base: {:?}",
-                x.pos
-            );
+            assert!(x.pos.dist(c) < 50.0, "node outside the area: {:?}", x.pos);
         }
     }
 
     #[test]
-    fn trickle_and_waves_spawn_on_schedule() {
+    fn nothing_spawns_before_the_first_wave_then_trickle_and_waves() {
         let t = Terrain::flat(160.0);
-        let mut s = Spawner::generate(3, &t, SpawnConfig::hive());
-        s.enabled = true;
+        let mut s = Spawner::generate(3, &t, SpawnConfig::hive(), V2::new(120.0, 0.0), 36.0);
+        s.start(0);
         let nodes = s.nodes.len() as u32;
+        let first = (SpawnConfig::hive().first_wave_s * TICK_HZ as f32) as u64;
+        for tick in 0..first {
+            assert!(s.tick(tick).is_empty(), "spawned during the grace time");
+        }
         let mut trickle = 0;
         let mut waves = 0;
-        // One minute, before any wave (first wave is at least 72 s).
-        for tick in 0..(60 * TICK_HZ as u64) {
+        // Two minutes after the grace time.
+        let end = first + 120 * TICK_HZ as u64;
+        for tick in first..end {
             for (_, _, count, spread) in s.tick(tick) {
                 if spread < 5.0 {
                     trickle += count;
@@ -195,23 +214,14 @@ mod tests {
                 }
             }
         }
-        assert_eq!(waves, 0);
-        let expect = (SpawnConfig::hive().trickle_per_min as u32) * nodes;
-        assert!(
-            trickle.abs_diff(expect) <= nodes,
-            "trickle {trickle}, expected about {expect}"
-        );
-        // By 3 minutes every node has sent at least one wave.
-        for tick in (60 * TICK_HZ as u64)..(180 * TICK_HZ as u64) {
-            s.tick(tick);
-        }
-        assert!(s.nodes.iter().all(|n| n.waves_sent >= 1));
+        assert!(waves >= nodes);
+        assert!(trickle > 0);
     }
 
     #[test]
     fn countdown_pauses_while_spawning_is_off() {
         let t = Terrain::flat(160.0);
-        let mut s = Spawner::generate(4, &t, SpawnConfig::hive());
+        let mut s = Spawner::generate(4, &t, SpawnConfig::hive(), V2::new(120.0, 0.0), 36.0);
         let before = s.next_wave_in(0).unwrap();
         for tick in 0..(300 * TICK_HZ as u64) {
             assert!(s.tick(tick).is_empty());

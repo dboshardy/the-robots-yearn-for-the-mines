@@ -61,6 +61,10 @@ pub struct Units {
     pub target: Vec<u64>,
     /// Weapon that last damaged the unit, for its death effect.
     pub last_hit: Vec<crate::weapons::WeaponKind>,
+    /// Workers: structure id + 1 of the current job, 0 for none; and the
+    /// spot to work from.
+    pub job: Vec<u32>,
+    pub job_at: Vec<V2>,
 
     // Id table.
     slot_dense: Vec<u32>,
@@ -106,6 +110,8 @@ impl Units {
         self.cooldown.push(0.0);
         self.target.push(0);
         self.last_hit.push(crate::weapons::WeaponKind::Claws);
+        self.job.push(0);
+        self.job_at.push(pos);
         id
     }
 
@@ -140,6 +146,8 @@ impl Units {
         self.cooldown.swap_remove(i);
         self.target.swap_remove(i);
         self.last_hit.swap_remove(i);
+        self.job.swap_remove(i);
+        self.job_at.swap_remove(i);
         if i != last {
             let moved = self.id[i];
             self.slot_dense[moved.slot as usize] = i as u32;

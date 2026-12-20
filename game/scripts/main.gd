@@ -1,14 +1,24 @@
 extends Node3D
-## Battle scene: generated terrain, the starting base, Hive spawn nodes, the
-## game core running on its own threads, units drawn from its buffers,
-## selection and move orders, camera, and the debug console and overlay.
+## Battle scene: generated terrain with landing sites, deposits and the
+## Hive area; the game core running on its own threads; units, structures
+## and conveyor items drawn from its buffers; selection, orders and the
+## build tool; camera, HUD, and the debug console and overlay.
+##
+## The battle opens on the map: pick a landing site (click its marker or
+## press its number). The Core lands there with a small base, and the Hive's
+## countdown starts.
 ##
 ## Launch arguments (after `--`):
 ##   --seed=N --threads=N        battle seed (default: random per session),
 ##                               worker threads (0 = default)
+##   --site=N                    land at site N (1-based) at once
+##   --pick                      with --shot or --smoke: stay on the site
+##                               picker (they land at site 1 otherwise)
+##   --fortress                  the milestone 2 test base: a wall ring with
+##                               guns that never run dry, at site 1
+##   --debug                     debug mode: endless resources, instant builds
 ##   --wave=N                    launch a wave of N drones from the spawn nodes
-##   --nospawn                   start with scheduled spawning off
-##   --nobase                    no starting base (empty map with units)
+##   --nospawn                   scheduled spawning off
 ##   --ticks=N                   with --shot or --smoke: ticks to wait first
 ##   --shot=PATH                 save a screenshot to PATH and quit
 ##   --smoke                     print stats and quit (exit code 1 on failure)
@@ -21,6 +31,9 @@ const P := preload("res://scripts/palette.gd")
 var battle := Battle.new()
 var units: UnitLayer
 var structures: StructureLayer
+var items: ItemLayer
+var map_layer: MapLayer
+var inspector: Inspector
 var fx: CombatFx
 var hud: Hud
 var build: BuildTool
@@ -32,6 +45,7 @@ var overlay: DebugOverlay
 var _args := {}
 var _seed := 1
 var _done := false
+var _landed := false
 
 
 func _ready() -> void:
@@ -50,6 +64,9 @@ func _ready() -> void:
 	fx = CombatFx.new()
 	fx.name = "CombatFx"
 	add_child(fx)
+	items = ItemLayer.new()
+	items.name = "Items"
+	add_child(items)
 	_build_camera()
 	_build_ui()
 	_start_battle(int(_args.get("threads", "0")))
@@ -58,8 +75,12 @@ func _ready() -> void:
 	terrain.name = "Terrain"
 	add_child(terrain)
 	terrain.build(battle, _seed)
-	_build_base()
-	_build_nests()
+	map_layer = MapLayer.new()
+	map_layer.name = "Map"
+	add_child(map_layer)
+	map_layer.build(battle)
+	hud.sites = map_layer.sites
+	_after_start()
 
 
 func _exit_tree() -> void:
@@ -70,19 +91,66 @@ func _start_battle(threads: int) -> void:
 	structures.reset()
 	fx.reset()
 	battle.start(_seed, threads)
-	if not _args.has("nobase"):
-		battle.starting_base()
-	battle.spawn("walker", 14.0, 16.0, 4, 6.0)
-	battle.spawn("crew", -4.0, 8.0, 6, 3.0)
-	battle.set_spawning(not _args.has("nospawn"))
+	_landed = false
+	if map_layer:
+		_after_start()
+
+
+## Landing from launch arguments, and the overview camera until then.
+func _after_start() -> void:
+	map_layer.set_landed(false)
+	build.enabled = false
+	build._update_bar()
+	hud.inspect_id = -1
+	rig.position = Vector3.ZERO
+	rig.yaw = 0.0
+	rig.target_distance = 540.0
+	rig.distance = 540.0
+	if _args.has("fortress"):
+		battle.fortress()
+	elif _args.has("site"):
+		battle.land(maxi(0, int(_args["site"]) - 1))
+	elif (_args.has("smoke") or _args.has("shot")) and not _args.has("pick"):
+		battle.land(0)
+	if _args.has("debug"):
+		battle.set_debug(true)
+	if _args.has("nospawn"):
+		battle.set_spawning(false)
 	if _args.has("wave"):
 		battle.wave(int(_args["wave"]))
+	if _args.has("cam"):
+		_apply_cam_arg()
+
+
+func _land(site: int) -> void:
+	if _landed or site < 0 or site >= map_layer.sites.size():
+		return
+	battle.land(site)
+	if _args.has("nospawn"):
+		battle.set_spawning(false)
+
+
+func _on_landed(site: int) -> void:
+	_landed = true
+	map_layer.set_landed(true)
+	build.enabled = true
+	build._update_bar()
+	if site >= 0 and site < map_layer.sites.size():
+		var s: Dictionary = map_layer.sites[site]
+		rig.home = Vector3(s.x, 0, s.z)
+		if not _args.has("cam"):
+			rig.position = rig.home
+			rig.target_distance = 110.0
 
 
 func _process(_delta: float) -> void:
 	if battle.poll():
 		units.upload(battle)
 		structures.upload(battle)
+		var st := battle.stats()
+		if not _landed and int(st.get("landed", -1)) >= 0:
+			_on_landed(int(st.landed))
+	items.refresh(battle)
 	fx.consume(battle)
 	RenderingServer.global_shader_parameter_set("tick_alpha", battle.tick_alpha())
 	if not _done and (_args.has("shot") or _args.has("smoke")):
@@ -93,9 +161,27 @@ func _process(_delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if not _landed and event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
+			var hit = selection.ground_hit(mb.position)
+			if hit != null:
+				var i: int = map_layer.site_at(Vector2(hit.x, hit.z))
+				if i >= 0:
+					_land(i)
+					get_viewport().set_input_as_handled()
+		return
 	if not (event is InputEventKey and event.pressed and not event.echo):
 		return
-	match (event as InputEventKey).keycode:
+	var key := (event as InputEventKey).keycode
+	if not _landed and key >= KEY_1 and key <= KEY_9:
+		_land(key - KEY_1)
+		return
+	match key:
+		KEY_F8:
+			var on := not bool(battle.stats().get("debug", false))
+			battle.set_debug(on)
+			console.print_line("debug mode %s" % ("on" if on else "off"))
 		KEY_QUOTELEFT:
 			console.toggle()
 		KEY_F3:
@@ -146,8 +232,8 @@ func _build_environment() -> void:
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_DEPTH
 	env.fog_light_color = Color(0.20, 0.21, 0.27)
-	env.fog_depth_begin = 160.0
-	env.fog_depth_end = 520.0
+	env.fog_depth_begin = 320.0
+	env.fog_depth_end = 1100.0
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -162,40 +248,6 @@ func _build_environment() -> void:
 	add_child(sun)
 
 
-func _place(model: String, pos: Vector3, yaw_rad := 0.0, scl := 1.0) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	mi.mesh = M.get_mesh(model)
-	mi.material_override = K.toon_material()
-	mi.position = pos + Vector3(0, battle.height_at(pos.x, pos.z), 0)
-	mi.rotation.y = yaw_rad
-	mi.scale = Vector3.ONE * scl
-	add_child(mi)
-	return mi
-
-
-## Yaw that turns a model's forward (-Z) toward the direction `a` (radians,
-## measured from +X toward +Z), matching the game core's heading convention.
-static func _facing(a: float) -> float:
-	return -a - PI / 2.0
-
-
-## Scenery that is not yet part of the game core: deposits and conveyors.
-## The Core, buildings, walls and guns come from the core (`starting_base`).
-func _build_base() -> void:
-	_place("ore_deposit", Vector3(21, 0, -9))
-	_place("crystal_deposit", Vector3(62, 0, 48))
-	# Conveyors: drill to Core, plant to Core.
-	for x in [8.0, 12.0]:
-		_place("conveyor", Vector3(x, 0, -4), PI / 2.0)
-	for x in [-8.0, -12.0]:
-		_place("conveyor", Vector3(x, 0, -2), PI / 2.0)
-
-
-func _build_nests() -> void:
-	for p in battle.spawn_nodes():
-		_place("nest", Vector3(p.x, 0, p.y), randf() * TAU)
-
-
 func _build_camera() -> void:
 	rig = CameraRig.new()
 	rig.name = "CameraRig"
@@ -205,12 +257,14 @@ func _build_camera() -> void:
 	cam.far = 1200.0
 	rig.add_child(cam)
 	add_child(rig)
-	if _args.has("cam"):
-		var c: PackedStringArray = (_args["cam"] as String).split(",")
-		rig.position = Vector3(float(c[0]), 0, float(c[1]))
-		rig.distance = float(c[2])
-		rig.target_distance = rig.distance
-		rig.yaw = deg_to_rad(float(c[3]))
+
+
+func _apply_cam_arg() -> void:
+	var c: PackedStringArray = (_args["cam"] as String).split(",")
+	rig.position = Vector3(float(c[0]), 0, float(c[1]))
+	rig.distance = float(c[2])
+	rig.target_distance = rig.distance
+	rig.yaw = deg_to_rad(float(c[3]))
 
 
 func _build_ui() -> void:
@@ -246,4 +300,14 @@ func _build_ui() -> void:
 	build.selection = selection
 	build.structures = structures
 	build.hud = hud
+	# Between Selection and BuildTool: clicks on structures select them
+	# unless a build tool is active.
+	inspector = Inspector.new()
+	inspector.name = "Inspector"
+	inspector.battle = battle
+	inspector.selection = selection
+	inspector.structures = structures
+	inspector.hud = hud
+	inspector.build = build
+	add_child(inspector)
 	add_child(build)
