@@ -4,8 +4,9 @@
 //! (3D transform, 12 floats, then custom data, 4 floats), so the main thread
 //! only copies one buffer per unit kind to the renderer.
 
-use crate::economy::{magazine, Link, Status, BOT_TIME};
+use crate::economy::{magazine, Item, Link, SiteStatus, Status, ALL_ITEMS, BOT_TIME, PROD_STATS};
 use crate::kinds::{Team, UnitKind};
+use crate::structures::FireOrder;
 use crate::structures::{StructKind, Structure};
 use crate::tick::StageTimes;
 use crate::world::{Event, World};
@@ -31,6 +32,8 @@ pub struct ColonyUnit {
     pub kind: UnitKind,
     pub pos: [f32; 3],
     pub prev: [f32; 3],
+    /// 0 idle, 1 move, 2 hold, 3 patrol, 4 guard.
+    pub order: u8,
 }
 
 /// A structure as the front end draws it.
@@ -65,6 +68,18 @@ pub struct StructView {
     pub queue_t: f32,
     /// Conveyors: share of the belt's capacity in use.
     pub load: f32,
+    /// Guns: fire order code (see `FireOrder::code`).
+    pub fire: u8,
+    /// Core and depots: the state of their area.
+    pub site: SiteStatus,
+    /// Hubs and conveyors: item bits let through. Hubs: outputs in order.
+    pub filter: u8,
+    pub priority: bool,
+    /// Depots: ore and crates in stock, and their targets.
+    pub stock_ore: f32,
+    pub stock_ammo: u16,
+    pub target_ore: u16,
+    pub target_ammo: u16,
 }
 
 impl StructView {
@@ -110,6 +125,14 @@ impl StructView {
                 0.0
             },
             load,
+            fire: s.fire.code(),
+            site: e.site,
+            filter: !e.block & ALL_ITEMS,
+            priority: e.priority,
+            stock_ore: e.ore,
+            stock_ammo: e.store[Item::Ammo as usize],
+            target_ore: e.target[Item::Ore as usize],
+            target_ammo: e.target[Item::Ammo as usize],
         }
     }
 }
@@ -157,6 +180,15 @@ pub struct Snapshot {
     pub debug: bool,
     /// Most waves sent by any one node (the current wave number).
     pub waves_sent: u32,
+    /// Guns with an order other than free fire.
+    pub fire_orders: Vec<(u32, FireOrder)>,
+    /// The Core's store reached the extraction target.
+    pub won: bool,
+    pub extraction_target: f32,
+    /// Production over the last minute and since landing (see
+    /// `economy::Prod`).
+    pub prod_minute: [f32; PROD_STATS],
+    pub prod_total: [f32; PROD_STATS],
 }
 
 /// Model forward is -Z (Godot convention). Our heading `a` points along
@@ -225,6 +257,13 @@ impl Snapshot {
                     kind: u.kind[i],
                     pos: at(u.pos[i]),
                     prev: at(u.prev_pos[i]),
+                    order: match u.order[i] {
+                        crate::units::Order::Idle => 0,
+                        crate::units::Order::Move(_) => 1,
+                        crate::units::Order::Hold { .. } => 2,
+                        crate::units::Order::Patrol { .. } => 3,
+                        crate::units::Order::Guard { .. } => 4,
+                    },
                 }
             })
             .collect();
@@ -269,6 +308,17 @@ impl Snapshot {
                 .map(|n| n.waves_sent)
                 .max()
                 .unwrap_or(0),
+            fire_orders: world
+                .structures
+                .iter()
+                .flatten()
+                .filter(|s| s.fire != FireOrder::Free)
+                .map(|s| (s.id, s.fire.clone()))
+                .collect(),
+            won: world.won,
+            extraction_target: world.extraction_target,
+            prod_minute: world.prod.last_minute(),
+            prod_total: world.prod.total,
         }
     }
 }

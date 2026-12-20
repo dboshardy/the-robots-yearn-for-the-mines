@@ -92,6 +92,12 @@ pub struct World {
     pub events: Vec<Event>,
     /// The Core was destroyed.
     pub defeated: bool,
+    /// The Core's store reached the extraction target.
+    pub won: bool,
+    /// Ore the Core must hold at once to win.
+    pub extraction_target: f32,
+    /// Production over the last minute.
+    pub prod: crate::economy::Prod,
     pub core_id: Option<u32>,
     /// Ore and crystals in the Core's store.
     pub bank: Bank,
@@ -163,6 +169,9 @@ impl World {
             projectiles: Vec::new(),
             events: Vec::new(),
             defeated: false,
+            won: false,
+            extraction_target: crate::map::EXTRACTION_TARGET,
+            prod: Default::default(),
             core_id: None,
             seed,
             tick: 0,
@@ -278,6 +287,50 @@ impl World {
                     }
                 }
             }
+            Command::FireOrder { id, order } => self.set_fire_order(*id, order.clone()),
+            Command::FocusAt { id, at } => {
+                let u = &self.units;
+                let j = (0..u.len())
+                    .filter(|&j| u.team[j] == Team::Hive && u.pos[j].dist(*at) <= 6.0)
+                    .min_by(|&a, &b| u.pos[a].dist2(*at).total_cmp(&u.pos[b].dist2(*at)));
+                if let Some(j) = j {
+                    let bits = u.id[j].to_bits();
+                    self.set_fire_order(*id, crate::structures::FireOrder::Focus(bits));
+                }
+            }
+            Command::HubRule {
+                id,
+                filter,
+                priority,
+            } => {
+                if let Some(Some(st)) = self.structures.get_mut(*id as usize) {
+                    if st.kind == StructKind::Hub {
+                        st.eco.block = !*filter & crate::economy::ALL_ITEMS;
+                        st.eco.priority = *priority;
+                        self.links_dirty = true;
+                    }
+                }
+            }
+            Command::BeltFilter { id, filter } => {
+                if let Some(Some(st)) = self.structures.get_mut(*id as usize) {
+                    if st.kind == StructKind::Conveyor {
+                        st.eco.block = !*filter & crate::economy::ALL_ITEMS;
+                        self.links_dirty = true;
+                    }
+                }
+            }
+            Command::DepotTarget { id, ore, ammo } => {
+                if let Some(Some(st)) = self.structures.get_mut(*id as usize) {
+                    if st.kind == StructKind::Depot {
+                        st.eco.target[crate::economy::Item::Ore as usize] = *ore;
+                        st.eco.target[crate::economy::Item::Ammo as usize] = *ammo;
+                    }
+                }
+            }
+            Command::Retreat(units) => {
+                let home = self.retreat_point();
+                self.order(units, Order::Move(home), false);
+            }
             Command::KillTeam(team) => {
                 let team = *team;
                 self.units.retain(|u, i| u.team[i] != team);
@@ -318,8 +371,16 @@ impl World {
             .iter()
             .filter_map(|id| self.units.index_of(*id))
             .collect();
-        let targets: Vec<Order> = match order {
-            Order::Move(t) => {
+        // Moves, patrols and guards spread the group over slots around
+        // their point.
+        let center = match order {
+            Order::Move(t) => Some(t),
+            Order::Patrol { b, .. } => Some(b),
+            Order::Guard { id, .. } => self.structure(id).map(|s| s.pos),
+            _ => None,
+        };
+        let targets: Vec<Order> = match center {
+            Some(t) => {
                 let spacing = idx
                     .iter()
                     .map(|&i| self.units.kind[i].stats().radius)
@@ -337,12 +398,38 @@ impl World {
                 for (k, &at) in by_dist.iter().enumerate() {
                     slot_of[at] = formation_slot(k, spacing);
                 }
+                // Guards stand around the structure, clear of its footprint.
+                let ring = match order {
+                    Order::Guard { id, .. } => self.structure(id).map_or(0.0, |s| {
+                        s.kind.footprint() as f32 * 0.5 * crate::terrain::NAV_CELL + 3.0
+                    }),
+                    _ => 0.0,
+                };
                 slot_of
                     .into_iter()
-                    .map(|o| Order::Move(self.open_point(t + o)))
+                    .zip(&idx)
+                    .map(|(o, &i)| {
+                        let off = if ring > 0.0 {
+                            let d = (self.units.pos[i] - t).norm();
+                            let d = if d == V2::ZERO { V2::new(1.0, 0.0) } else { d };
+                            d * ring + o
+                        } else {
+                            o
+                        };
+                        let p = self.open_point(t + off);
+                        match order {
+                            Order::Patrol { .. } => Order::Patrol {
+                                a: self.units.pos[i],
+                                b: p,
+                                back: false,
+                            },
+                            Order::Guard { id, .. } => Order::Guard { id, at: p },
+                            _ => Order::Move(p),
+                        }
+                    })
                     .collect()
             }
-            o => vec![o; idx.len()],
+            None => vec![order; idx.len()],
         };
         for (&i, o) in idx.iter().zip(targets) {
             if self.units.job[i] != 0 {
@@ -360,6 +447,40 @@ impl World {
                     self.units.waypoints[i].clear();
                 }
             }
+        }
+    }
+
+    /// Sets a gun's fire order. Fire at spot is for mortars only; a focus
+    /// target must be a live Hive unit.
+    pub fn set_fire_order(&mut self, id: u32, order: crate::structures::FireOrder) {
+        use crate::structures::FireOrder;
+        let ok_target = match &order {
+            FireOrder::Focus(bits) => self
+                .units
+                .index_of(crate::units::UnitId::from_bits(*bits))
+                .is_some_and(|j| self.units.team[j] == Team::Hive),
+            _ => true,
+        };
+        let Some(Some(st)) = self.structures.get_mut(id as usize) else {
+            return;
+        };
+        if st.kind.weapon().is_none() || !ok_target {
+            return;
+        }
+        if matches!(order, FireOrder::Spot { ref points, .. } if points.is_empty() || st.kind != StructKind::Mortar)
+        {
+            return;
+        }
+        st.fire = order;
+        st.target = 0;
+    }
+
+    /// Where retreating units go: beside the Core, or the map center
+    /// without one.
+    pub fn retreat_point(&self) -> V2 {
+        match self.core_id {
+            Some(_) => self.core_pos + V2::new(0.0, 9.0),
+            None => self.core_pos,
         }
     }
 
@@ -638,13 +759,16 @@ impl World {
         let mut needed: Vec<usize> = Vec::new();
         let u = &self.units;
         for i in 0..u.len() {
-            let p = match u.order[i] {
-                Order::Move(t) => Some(t),
-                Order::Hold { anchor, .. } => Some(anchor),
-                Order::Idle => None,
-            };
-            if let Some(c) = p.and_then(|p| self.terrain.cell_of(p)) {
+            if let Some(c) = u.order[i].goal().and_then(|p| self.terrain.cell_of(p)) {
                 needed.push(c);
+            }
+            // Patrols need both ends.
+            if let Order::Patrol { a, b, .. } = u.order[i] {
+                for p in [a, b] {
+                    if let Some(c) = self.terrain.cell_of(p) {
+                        needed.push(c);
+                    }
+                }
             }
             for w in &u.waypoints[i] {
                 if let Some(c) = self.terrain.cell_of(*w) {
@@ -697,6 +821,8 @@ impl World {
                 Order::Idle => 0,
                 Order::Move(_) => 1,
                 Order::Hold { .. } => 2,
+                Order::Patrol { .. } => 3,
+                Order::Guard { .. } => 4,
             };
             for v in [
                 u.id[i].to_bits(),

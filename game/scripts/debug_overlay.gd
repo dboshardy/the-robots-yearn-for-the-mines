@@ -34,7 +34,8 @@ func _process(_delta: float) -> void:
 		"Units: colony %d   hive %d   structures %d" % [s.colony_units, s.hive_units, s.structures],
 		"Seed %d   spawning %s   next wave %d s" % [battle.seed(), "on" if s.spawning else "off", ceili(s.next_wave_s)],
 		"Ore %d   crystals %d   items on belts %d   debug %s" % [int(s.ore), int(s.crystals), s.items, "on" if s.debug else "off"],
-		"` console   F3 overlay   F8 debug mode   F9 wave of 2,000",
-		"1-0, B build, X demolish, Tab auto/manual   Click a structure to inspect (factory: Q bot, C cancel)",
-		"Drag/click select, double-click kind, Shift add   Right-click move (Shift: waypoint)   H hold",
+		"` console   F3 overlay   F8 debug mode   F9 wave of 2,000   P production",
+		"B build menu, X demolish, Tab auto/manual   Click a structure: its orders are on the command card",
+		"Drag/click select, double-click kind, Shift add   Right-click move   H hold  T patrol  G guard  R retreat",
+		"Ctrl+number: control group   number: select it (twice: go there)",
 	])

@@ -14,7 +14,8 @@ const WALL_HEIGHT := 3.6
 var battle: Battle
 ## Latest structure records by id: {kind, pos, a, b, yaw, aim, prev_aim, hp,
 ## on_wall, built, progress, status, mag, free_in, free_out, queue, queue_t,
-## load, start_free, end_free}.
+## load, start_free, end_free, fire, site, filter, priority, stock_ore,
+## stock_ammo, target_ore, target_ammo}.
 var records := {}
 var _built := {}  # id -> built state the node was made for
 static var _blueprint: StandardMaterial3D
@@ -59,6 +60,14 @@ func upload(battle: Battle) -> void:
 			"load": f[i + 22],
 			"start_free": (int(f[i + 23]) & 1) != 0,
 			"end_free": (int(f[i + 23]) & 2) != 0,
+			"fire": int(f[i + 24]),
+			"site": int(f[i + 25]),
+			"filter": int(f[i + 26]),
+			"priority": f[i + 27] > 0.5,
+			"stock_ore": f[i + 28],
+			"stock_ammo": int(f[i + 29]),
+			"target_ore": int(f[i + 30]),
+			"target_ammo": int(f[i + 31]),
 		}
 		records[id] = r
 		seen[id] = true

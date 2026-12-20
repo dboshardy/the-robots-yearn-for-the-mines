@@ -11,8 +11,9 @@ use crate::economy::{ammo_per_shot, is_worker};
 use crate::flow::{FlowField, UNREACHABLE};
 use crate::kinds::Team;
 use crate::math::{angle_diff, hash_unit, turn_toward, V2};
+use crate::structures::{FireOrder, COVER_RADIUS};
 use crate::terrain::Terrain;
-use crate::units::{Order, UnitId};
+use crate::units::{Order, UnitId, GUARD_RANGE};
 use crate::weapons::{Projectile, WeaponKind, WeaponStats};
 use crate::world::{Event, World, CORE_STANDOFF};
 use crate::TICK_DT;
@@ -75,6 +76,8 @@ struct Fire {
     target: u64,
     /// (muzzle, muzzle height, landing point, struck unit id bits)
     shot: Option<(V2, f32, V2, u64)>,
+    /// Fire at spot: move on to the next point.
+    advance: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -116,6 +119,7 @@ fn decide_fire(
     target: u64,
     arc: (f32, f32),
     armed: bool,
+    rule: &FireOrder,
 ) -> Fire {
     let ws: &WeaponStats = weapon.stats();
     let u = &w.units;
@@ -123,23 +127,81 @@ fn decide_fire(
     // exact rate of fire instead of rounding up to whole ticks; it does not
     // bank shots while idle.
     let cooldown = (cooldown - TICK_DT).max(-TICK_DT);
+    let idle = |aim: f32| Fire {
+        aim,
+        cooldown,
+        target: 0,
+        shot: None,
+        advance: false,
+    };
+    // Field of fire: a wedge (center, half angle, range) inside the arc.
+    let (wedge, reach) = match *rule {
+        FireOrder::Field { from, sweep, range } => (
+            Some((from + sweep * 0.5, sweep.abs() * 0.5)),
+            range.min(ws.range),
+        ),
+        _ => (None, ws.range),
+    };
+    match rule {
+        FireOrder::Hold => return idle(aim),
+        FireOrder::Spot { points, next } if !points.is_empty() => {
+            let at = points[*next % points.len()];
+            let d = at - p;
+            let dist = d.len();
+            if dist < ws.min_range || dist > ws.range || angle_diff(d.angle(), arc.0).abs() > arc.1
+            {
+                return Fire {
+                    advance: true,
+                    ..idle(aim)
+                };
+            }
+            let want = d.angle();
+            let new_aim = turn_toward(aim, want, ws.turn_rate * TICK_DT);
+            let mut f = idle(new_aim);
+            if armed && cooldown <= 0.0 && angle_diff(new_aim, want).abs() <= AIM_TOLERANCE {
+                let s = hash_unit(w.seed, w.tick, at.x.to_bits() as u64 ^ 0x5b07)
+                    * std::f32::consts::TAU;
+                let r = hash_unit(w.seed, w.tick, at.y.to_bits() as u64 ^ 0x5b08) * SPOT_SCATTER;
+                let muzzle = p + V2::from_angle(new_aim) * 1.0;
+                f.shot = Some((muzzle, muzzle_y, at + V2::from_angle(s) * r, 0));
+                f.cooldown = cooldown + 1.0 / ws.rate;
+                f.advance = true;
+            }
+            return f;
+        }
+        _ => {}
+    }
     let ok = |j: usize| -> bool {
         if u.team[j] != Team::Hive {
             return false;
         }
         let d = u.pos[j] - p;
         let d2 = d.len2();
-        if d2 < ws.min_range * ws.min_range || d2 > ws.range * ws.range {
+        if d2 < ws.min_range * ws.min_range || d2 > reach * reach {
             return false;
         }
-        angle_diff(d.angle(), arc.0).abs() <= arc.1
+        let a = d.angle();
+        if let Some((c, h)) = wedge {
+            if angle_diff(a, c).abs() > h {
+                return false;
+            }
+        }
+        angle_diff(a, arc.0).abs() <= arc.1
     };
-    let current = UnitId::from_bits(target);
-    let mut pick = if target != 0 {
-        u.index_of(current).filter(|&j| ok(j))
-    } else {
-        None
-    };
+    let mut pick = None;
+    if let FireOrder::Focus(bits) = *rule {
+        pick = u.index_of(UnitId::from_bits(bits)).filter(|&j| ok(j));
+    }
+    if let (None, FireOrder::Cover(pt)) = (pick, rule) {
+        // Keep a target that is near the point; else take the one nearest it.
+        pick = u
+            .index_of(UnitId::from_bits(target))
+            .filter(|&j| target != 0 && ok(j) && u.pos[j].dist(*pt) <= COVER_RADIUS)
+            .or_else(|| w.grid.nearest(*pt, COVER_RADIUS, &u.pos, ok));
+    }
+    if pick.is_none() && target != 0 {
+        pick = u.index_of(UnitId::from_bits(target)).filter(|&j| ok(j));
+    }
     if pick.is_none() && ws.sweep > 0.0 {
         // Sweep: the next target is the nearest one close to the current
         // aim, so the gun walks across a crowd instead of jumping around.
@@ -148,14 +210,13 @@ fn decide_fire(
         });
     }
     if pick.is_none() {
-        pick = w.grid.nearest(p, ws.range, &u.pos, ok);
+        pick = w.grid.nearest(p, reach, &u.pos, ok);
     }
     let Some(j) = pick else {
-        return Fire {
-            aim,
-            cooldown,
-            target: 0,
-            shot: None,
+        // Nothing to shoot: face the field of fire.
+        return match wedge {
+            Some((c, _)) => idle(turn_toward(aim, c, ws.turn_rate * TICK_DT)),
+            None => idle(aim),
         };
     };
     let tp = u.pos[j];
@@ -181,8 +242,12 @@ fn decide_fire(
         cooldown: cd,
         target: u.id[j].to_bits(),
         shot,
+        advance: false,
     }
 }
+
+/// Fire at spot: shells land within this distance of the point, meters.
+const SPOT_SCATTER: f32 = 2.5;
 
 pub fn step(world: &mut World) -> StageTimes {
     let t0 = Instant::now();
@@ -285,6 +350,40 @@ pub fn step(world: &mut World) -> StageTimes {
                             Some((path_dir(terrain, w.field_for(t), p, t), left))
                         }
                     }
+                    Order::Patrol { a, b, back } => {
+                        let mut t = if back { a } else { b };
+                        if p.dist(t) <= ARRIVE * 2.0 {
+                            order = Order::Patrol { a, b, back: !back };
+                            t = if back { b } else { a };
+                        }
+                        Some((path_dir(terrain, w.field_for(t), p, t), f32::INFINITY))
+                    }
+                    Order::Guard { id, at } => match w.structure(id) {
+                        None => {
+                            order = Order::Hold {
+                                anchor: at,
+                                leash: HOLD_LEASH,
+                            };
+                            None
+                        }
+                        Some(s) => {
+                            let threat = grid.nearest(s.pos, GUARD_RANGE, &u.pos, |j| {
+                                j < u.len() && u.team[j] == Team::Hive
+                            });
+                            let reach = u.kind[i].weapon().map_or(0.0, |wk| wk.stats().range * 0.7);
+                            match threat {
+                                Some(j) if p.dist(u.pos[j]) > reach => {
+                                    let tp = u.pos[j];
+                                    Some((path_dir(terrain, None, p, tp), p.dist(tp) - reach))
+                                }
+                                Some(_) => None,
+                                None if p.dist(at) > HOLD_LEASH * 0.5 => {
+                                    Some((path_dir(terrain, w.field_for(at), p, at), p.dist(at)))
+                                }
+                                None => None,
+                            }
+                        }
+                    },
                     Order::Hold { anchor, leash } => {
                         if p.dist(anchor) > leash * 0.5 {
                             Some((
@@ -555,6 +654,7 @@ fn combat(world: &mut World, steered: &[Steer]) {
                         u.target[i],
                         (0.0, std::f32::consts::PI),
                         true,
+                        &FireOrder::Free,
                     );
                     if f.shot.is_none() && f.target != 0 {
                         // Ready and in range: fire without turning.
@@ -583,6 +683,7 @@ fn combat(world: &mut World, steered: &[Steer]) {
                         s.target,
                         (s.yaw, s.half_arc()),
                         armed,
+                        &s.fire,
                     )
                 }
             })
@@ -607,6 +708,21 @@ fn combat(world: &mut World, steered: &[Steer]) {
                 let w = s.kind.weapon().expect("listed structure is armed");
                 if f.shot.is_some() && !world.infinite_ammo {
                     s.eco.mag = (s.eco.mag - ammo_per_shot(w)).max(0.0);
+                    world
+                        .prod
+                        .add(crate::economy::P_AMMO_USED, ammo_per_shot(w));
+                }
+                match &mut s.fire {
+                    FireOrder::Spot { points, next } if f.advance => {
+                        *next = (*next + 1) % points.len().max(1);
+                    }
+                    // A focus target that died: back to free fire.
+                    FireOrder::Focus(bits)
+                        if world.units.index_of(UnitId::from_bits(*bits)).is_none() =>
+                    {
+                        s.fire = FireOrder::Free;
+                    }
+                    _ => {}
                 }
                 w
             }
@@ -1127,5 +1243,245 @@ mod tests {
         eprintln!("funnel: left {left}, core {core:.2}, kills {kills:?}, shots {shots:?}");
         assert_eq!(left, 0);
         assert!(core > 0.75, "core {core}");
+    }
+}
+
+#[cfg(test)]
+mod order_tests {
+    use super::*;
+    use crate::command::Command;
+    use crate::kinds::UnitKind;
+    use crate::structures::StructKind;
+
+    fn run(w: &mut World, secs: f32) {
+        for _ in 0..(secs * crate::TICK_HZ as f32) as usize {
+            step(w);
+        }
+    }
+
+    /// A gun at the origin with endless ammunition, no Core, no spawning.
+    fn range(kind: StructKind) -> (World, u32) {
+        let mut w = World::flat(3);
+        w.spawner.enabled = false;
+        w.infinite_ammo = true;
+        let id = w.place_built(kind, V2::ZERO, V2::ZERO, 0.0).unwrap();
+        (w, id)
+    }
+
+    /// Drones that stay where they are put.
+    fn drones_at(w: &mut World, at: V2, n: u32) -> Vec<UnitId> {
+        let before = w.units.len();
+        w.apply(&Command::Spawn {
+            kind: UnitKind::Drone,
+            center: at,
+            count: n,
+            spread: 1.5,
+        });
+        let ids: Vec<UnitId> = w.units.id[before..].to_vec();
+        w.apply(&Command::HoldHere {
+            units: ids.clone(),
+            leash: 2.0,
+        });
+        ids
+    }
+
+    fn alive(w: &World, ids: &[UnitId]) -> usize {
+        ids.iter()
+            .filter(|id| w.units.index_of(**id).is_some())
+            .count()
+    }
+
+    #[test]
+    fn hold_fire_never_shoots() {
+        let (mut w, gun) = range(StructKind::MachineGun);
+        let d = drones_at(&mut w, V2::new(15.0, 0.0), 10);
+        w.set_fire_order(gun, FireOrder::Hold);
+        run(&mut w, 3.0);
+        assert_eq!(alive(&w, &d), 10);
+        w.set_fire_order(gun, FireOrder::Free);
+        run(&mut w, 6.0);
+        assert_eq!(alive(&w, &d), 0);
+    }
+
+    #[test]
+    fn field_of_fire_only_covers_the_drawn_arc() {
+        let (mut w, gun) = range(StructKind::MachineGun);
+        let east = drones_at(&mut w, V2::new(20.0, 0.0), 8);
+        let west = drones_at(&mut w, V2::new(-20.0, 0.0), 8);
+        let far = drones_at(&mut w, V2::new(0.0, 28.0), 8);
+        // From 30 degrees below east, sweeping 60 degrees, out to 25 m.
+        w.set_fire_order(
+            gun,
+            FireOrder::Field {
+                from: -0.52,
+                sweep: 1.05,
+                range: 25.0,
+            },
+        );
+        run(&mut w, 8.0);
+        assert_eq!(alive(&w, &east), 0);
+        assert_eq!(alive(&w, &west), 8);
+        assert_eq!(alive(&w, &far), 8);
+    }
+
+    #[test]
+    fn cover_point_targets_come_first() {
+        let (mut w, gun) = range(StructKind::MachineGun);
+        let near = drones_at(&mut w, V2::new(10.0, 0.0), 12);
+        let covered = drones_at(&mut w, V2::new(-25.0, 5.0), 12);
+        w.set_fire_order(gun, FireOrder::Cover(V2::new(-25.0, 5.0)));
+        run(&mut w, 2.0);
+        assert!(
+            alive(&w, &covered) < alive(&w, &near),
+            "{} {}",
+            alive(&w, &covered),
+            alive(&w, &near)
+        );
+    }
+
+    #[test]
+    fn focus_target_is_shot_first_then_free_fire() {
+        let (mut w, gun) = range(StructKind::Autocannon);
+        let close = drones_at(&mut w, V2::new(8.0, 0.0), 6);
+        let far = drones_at(&mut w, V2::new(-30.0, 0.0), 1);
+        w.set_fire_order(gun, FireOrder::Focus(far[0].to_bits()));
+        run(&mut w, 1.5);
+        assert_eq!(alive(&w, &far), 0);
+        assert_eq!(alive(&w, &close), 6);
+        run(&mut w, 0.2);
+        assert_eq!(w.structure(gun).unwrap().fire, FireOrder::Free);
+        run(&mut w, 6.0);
+        assert_eq!(alive(&w, &close), 0);
+    }
+
+    #[test]
+    fn mortars_shell_spots_in_turn_with_no_target_there() {
+        let (mut w, gun) = range(StructKind::Mortar);
+        let a = V2::new(30.0, 0.0);
+        let b = V2::new(0.0, -40.0);
+        w.set_fire_order(
+            gun,
+            FireOrder::Spot {
+                points: vec![a, b],
+                next: 0,
+            },
+        );
+        let mut hits = Vec::new();
+        for _ in 0..(20 * crate::TICK_HZ) {
+            step(&mut w);
+            for e in &w.events {
+                if let Event::Impact { at, .. } = e {
+                    hits.push(V2::new(at[0], at[2]));
+                }
+            }
+        }
+        assert!(hits.len() >= 4, "{hits:?}");
+        assert!(hits.iter().all(|h| h.dist(a) <= 3.0 || h.dist(b) <= 3.0));
+        assert!(hits.iter().any(|h| h.dist(a) <= 3.0) && hits.iter().any(|h| h.dist(b) <= 3.0));
+        // Machine guns cannot be told to fire at a spot.
+        let mg = w
+            .place_built(StructKind::MachineGun, V2::new(-20.0, 20.0), V2::ZERO, 0.0)
+            .unwrap();
+        w.set_fire_order(
+            mg,
+            FireOrder::Spot {
+                points: vec![a],
+                next: 0,
+            },
+        );
+        assert_eq!(w.structure(mg).unwrap().fire, FireOrder::Free);
+    }
+
+    fn walker(w: &mut World, at: V2) -> UnitId {
+        w.apply(&Command::Spawn {
+            kind: UnitKind::Walker,
+            center: at,
+            count: 1,
+            spread: 0.0,
+        });
+        *w.units.id.last().unwrap()
+    }
+
+    #[test]
+    fn patrols_walk_back_and_forth() {
+        let mut w = World::flat(4);
+        w.spawner.enabled = false;
+        let u = walker(&mut w, V2::new(-20.0, 0.0));
+        w.apply(&Command::Order {
+            units: vec![u],
+            order: Order::Patrol {
+                a: V2::ZERO,
+                b: V2::new(20.0, 0.0),
+                back: false,
+            },
+            queue: false,
+        });
+        let (mut east, mut west_again) = (false, false);
+        for _ in 0..(40 * crate::TICK_HZ) {
+            step(&mut w);
+            let p = w.units.pos[w.units.index_of(u).unwrap()];
+            if p.x > 17.0 {
+                east = true;
+            }
+            if east && p.x < -17.0 {
+                west_again = true;
+            }
+        }
+        assert!(east && west_again);
+    }
+
+    #[test]
+    fn guards_chase_the_hive_near_their_structure_then_return() {
+        let mut w = World::flat(6);
+        w.spawner.enabled = false;
+        let depot = w
+            .place_built(StructKind::Depot, V2::new(40.0, 0.0), V2::ZERO, 0.0)
+            .unwrap();
+        let u = walker(&mut w, V2::new(-10.0, 0.0));
+        w.apply(&Command::Order {
+            units: vec![u],
+            order: Order::Guard {
+                id: depot,
+                at: V2::ZERO,
+            },
+            queue: false,
+        });
+        run(&mut w, 25.0);
+        let at = |w: &World| w.units.pos[w.units.index_of(u).unwrap()];
+        assert!(at(&w).dist(V2::new(40.0, 0.0)) < 10.0);
+        let d = drones_at(&mut w, V2::new(40.0, 22.0), 3);
+        run(&mut w, 10.0);
+        assert_eq!(alive(&w, &d), 0);
+        run(&mut w, 15.0);
+        assert!(at(&w).dist(V2::new(40.0, 0.0)) < 10.0);
+        // The structure goes: the guard holds where it stood guard.
+        w.remove_structure(depot, true);
+        run(&mut w, 1.0);
+        let i = w.units.index_of(u).unwrap();
+        assert!(matches!(w.units.order[i], Order::Hold { .. }));
+    }
+
+    #[test]
+    fn retreat_walks_back_to_the_core() {
+        let mut w = World::flat(7);
+        w.apply(&Command::Land(0));
+        w.apply(&Command::SetSpawning(false));
+        let u = walker(&mut w, V2::new(60.0, 40.0));
+        w.apply(&Command::Retreat(vec![u]));
+        run(&mut w, 40.0);
+        let p = w.units.pos[w.units.index_of(u).unwrap()];
+        assert!(p.dist(w.core_pos) < 16.0, "{p:?}");
+    }
+
+    #[test]
+    fn holding_the_extraction_target_wins() {
+        let mut w = World::flat(8);
+        w.apply(&Command::Land(0));
+        w.apply(&Command::SetSpawning(false));
+        run(&mut w, 1.0);
+        assert!(!w.won);
+        w.bank.ore = w.extraction_target;
+        run(&mut w, 0.1);
+        assert!(w.won);
     }
 }

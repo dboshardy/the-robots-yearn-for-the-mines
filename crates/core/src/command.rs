@@ -25,6 +25,21 @@ pub enum Command {
     },
     /// Hold ground where each unit stands now.
     HoldHere { units: Vec<UnitId>, leash: f32 },
+    /// Walk back to the Core.
+    Retreat(Vec<UnitId>),
+    /// Set a gun's fire order.
+    FireOrder {
+        id: u32,
+        order: crate::structures::FireOrder,
+    },
+    /// Focus a gun on the Hive unit nearest `at` (within 6 m).
+    FocusAt { id: u32, at: V2 },
+    /// Hub routing: what passes, and whether outputs fill in order.
+    HubRule { id: u32, filter: u8, priority: bool },
+    /// What a conveyor carries (item bits; all bits for anything).
+    BeltFilter { id: u32, filter: u8 },
+    /// A depot's target stock: ore, and ammunition crates.
+    DepotTarget { id: u32, ore: u16, ammo: u16 },
     /// Remove every unit of a team (debug).
     KillTeam(Team),
     /// Build a structure. Walls run from `a` to `b`; other kinds stand at

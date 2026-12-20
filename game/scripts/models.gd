@@ -32,6 +32,7 @@ static func parts_of(name: String) -> Array:
 		"conveyor": return conveyor()
 		"belt": return belt()
 		"hub": return hub()
+		"depot": return depot()
 		"drill_small": return drill_small()
 		"crystal_drill": return crystal_drill()
 		"builder_bot": return builder_bot()
@@ -196,6 +197,23 @@ static func hub() -> Array:
 	for k in 4:
 		var a := k * PI / 2.0
 		parts.append(K.box(Vector3(0.9, 0.5, 0.9), Vector3(cos(a) * 1.7, 0.9, sin(a) * 1.7), P.HAZARD))
+	return parts
+
+
+## Supply depot: a pad with stacked ore bins and ammunition crates under
+## a crane arm.
+static func depot() -> Array:
+	var parts := [
+		K.box(Vector3(5.6, 0.6, 5.6), Vector3(0, 0.3, 0), P.GUNMETAL),
+		K.box(Vector3(5.8, 0.2, 5.8), Vector3(0, 0.7, 0), P.HAZARD),
+		K.box(Vector3(2.2, 1.6, 2.0), Vector3(-1.4, 1.6, -1.3), P.ORE),
+		K.box(Vector3(2.2, 1.0, 2.0), Vector3(-1.4, 1.1, 1.2), P.ORE),
+		K.cyl(0.25, 0.3, 4.6, Vector3(2.1, 3.1, 2.1), P.GUNMETAL_DARK, 6),
+		K.box(Vector3(0.35, 0.35, 3.6), Vector3(2.1, 5.3, 0.4), P.ACCENT),
+	]
+	for k in 3:
+		for j in 2:
+			parts.append(K.box(Vector3(1.0, 0.8, 1.0), Vector3(1.0 + j * 1.1, 1.2 + k * 0.82, -1.4), P.AMMO))
 	return parts
 
 

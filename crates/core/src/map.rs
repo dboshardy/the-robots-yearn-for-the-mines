@@ -91,6 +91,12 @@ pub struct MapInfo {
     pub hive_radius: f32,
 }
 
+/// Win condition: ore held in the Core's store at once.
+pub const EXTRACTION_TARGET: f32 = 10_000.0;
+/// Ore in each site's major vein: three times the target, so the colony
+/// cannot spend freely on defenses and still win from one vein.
+pub const MAJOR_VEIN: f32 = EXTRACTION_TARGET * 3.0;
+
 /// Distance from a site to its major ore deposit.
 pub const DEPOSIT_OFFSET: f32 = 24.0;
 const SITES: usize = 4;
@@ -157,9 +163,9 @@ impl MapInfo {
             };
             let dp = p + side * DEPOSIT_OFFSET;
             let (radius, amount, richness) = match style {
-                SiteStyle::Plain => (10.0, 60_000.0, 1.5),
-                SiteStyle::Ridge => (8.0, 40_000.0, 0.9),
-                _ => (9.0, 45_000.0, 1.0),
+                SiteStyle::Plain => (10.0, MAJOR_VEIN, 1.5),
+                SiteStyle::Ridge => (8.0, MAJOR_VEIN, 0.9),
+                _ => (9.0, MAJOR_VEIN, 1.0),
             };
             let deposit = deposits.len();
             deposits.push(Deposit {
@@ -352,7 +358,7 @@ impl MapInfo {
                 kind: Resource::Ore,
                 pos: core + V2::new(0.0, DEPOSIT_OFFSET),
                 radius: 9.0,
-                amount: 45_000.0,
+                amount: MAJOR_VEIN,
                 richness: 1.0,
             }],
             hive_center: V2::new(half - 40.0, 0.0),
