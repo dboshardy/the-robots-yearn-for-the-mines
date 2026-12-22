@@ -11,6 +11,11 @@ uniform vec3 light_tone : source_color = vec3(0.38, 0.345, 0.31);
 uniform vec3 rock_dark : source_color = vec3(0.17, 0.165, 0.175);
 uniform vec3 rock_light : source_color = vec3(0.26, 0.25, 0.255);
 uniform float scale = 0.012;
+// Fog of war: one texel per fog cell holding 0 unexplored, 1 explored,
+// 2 visible (raw bytes, so the red channel reads 0, 1/255, 2/255).
+uniform sampler2D fog_tex : filter_linear, repeat_disable;
+uniform float fog_on = 0.0;
+uniform float fog_size = 512.0;
 
 varying vec3 world_pos;
 varying float rock;
@@ -25,6 +30,13 @@ void fragment() {
 	vec3 ground = n < 0.42 ? dark : (n < 0.58 ? mid : light_tone);
 	vec3 stone = (n + world_pos.y * 0.08) < 0.6 ? rock_dark : rock_light;
 	ALBEDO = rock > 0.5 ? stone : ground;
+	if (fog_on > 0.5) {
+		vec2 uv = world_pos.xz / fog_size + 0.5;
+		bool inside = all(greaterThanEqual(uv, vec2(0.0))) && all(lessThanEqual(uv, vec2(1.0)));
+		float f = inside ? clamp(texture(fog_tex, uv).r * 127.5, 0.0, 1.0) : 0.0;
+		// Unexplored 15%, explored 50%, visible full brightness.
+		ALBEDO *= f < 0.5 ? mix(0.15, 0.5, f * 2.0) : mix(0.5, 1.0, f * 2.0 - 1.0);
+	}
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
 }

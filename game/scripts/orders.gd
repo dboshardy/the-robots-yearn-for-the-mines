@@ -26,8 +26,18 @@ extends Node3D
 ## cancels an upgrade in progress (its cost comes back).
 ## Core: research R range, D damage, A health and armor, W wall durability,
 ## S conveyor speed, E conveyor durability; Backspace cancels it.
+## Abilities: E makes every selected unit that has one use it (walker
+## Overdrive, scout Sprint, builder bot Emergency repair). Mortars: Q then
+## click: Barrage, 8 shells on that point over 3 s. Scouts: F then click:
+## Flare, lights up 20 m around a point within 80 m for 15 s.
 ## Esc or right click cancels a pending order.
 
+const ABILITY_LABELS := {"builder_bot": "Repair"}
+const ABILITY_TIPS := {
+	"walker": "double fire rate for 6 s",
+	"scout": "double speed for 5 s",
+	"builder_bot": "heals structures within 12 m by 30% of their health",
+}
 const GROUP_KEYS := [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_0]
 const FILTERS := [7, 1, 4]  # anything, ore only, ammunition only
 const FILTER_NAMES := {7: "anything", 1: "ore only", 4: "ammunition only", 0: "nothing"}
@@ -58,7 +68,7 @@ var build: BuildTool
 var rig: CameraRig
 
 ## Pending order waiting for a click: "", "move", "patrol", "guard",
-## "field", "cover", "focus", "spot".
+## "field", "cover", "focus", "spot", "barrage".
 var pending := ""
 var groups := {}  # number -> Array of unit ids
 var _last_group := -1
@@ -99,6 +109,7 @@ func card() -> Array:
 		out.append(["T", "Patrol", "Then click: walk back and forth between here and there, firing on the way.", "patrol"])
 		out.append(["G", "Guard", "Then click a structure: stand by it and go after the Hive near it.", "guard"])
 		out.append(["R", "Retreat", "Walk back to the Core at once.", "retreat"])
+		_ability_card(out)
 		return out
 	var r := _inspected()
 	if r.is_empty() or not r.built:
@@ -115,6 +126,15 @@ func card() -> Array:
 		out.append(["T", "Focus target", "Then click a Hive unit: shoot it first.", "focus"])
 		if r.kind == "mortar":
 			out.append(["S", "Fire at spot", "Then click: shell that point, targets or not. Shift-click adds spots.", "spot"])
+			var cd := float(r.ability_cd)
+			if r.barrage:
+				pass
+			elif cd > 0.0:
+				out.append(["Q", "Barrage %ds" % ceili(cd), "Barrage is cooling down.", "wait"])
+			elif float(r.mag) <= 0.0:
+				out.append(["Q", "Barrage", "Needs shells in the magazine.", "wait"])
+			else:
+				out.append(["Q", "Barrage", "Then click a point in range: 8 shells on it over 3 s. 60 s cooldown.", "barrage"])
 	elif r.kind == "hub":
 		out.append(["F", "Lets through", "Cycle: anything, ore only, ammunition only.", "filter"])
 		out.append(["O", "Outputs", "Switch between splitting evenly and filling outputs in order.", "priority"])
@@ -140,6 +160,68 @@ static func _price(ore: float, crystals: float) -> String:
 	if ore <= 0.0:
 		return "%d crystals" % int(crystals)
 	return "%d ore, %d crystals" % [int(ore), int(crystals)]
+
+
+## One button per ability in the selection: name, how many are ready.
+func _ability_card(out: Array) -> void:
+	var ids := battle.colony_ids()
+	var kinds := battle.colony_kinds()
+	var ab := battle.colony_abilities()
+	var seen := {}
+	for k in ids.size():
+		if not selection.selected.has(ids[k]) or k >= ab.size():
+			continue
+		var kind := Battle.kind_name(kinds[k])
+		var info: Dictionary = Battle.unit_ability(kind)
+		if String(info.name) == "":
+			continue
+		if not seen.has(kind):
+			seen[kind] = [info, 0, 0]
+		seen[kind][1] += 1
+		if ab[k].x <= 0.0:
+			seen[kind][2] += 1
+	for kind in seen:
+		var info: Dictionary = seen[kind][0]
+		var label := "%s %d/%d" % [ABILITY_LABELS.get(kind, info.name), seen[kind][2], seen[kind][1]]
+		var tip := "%s (%s). Ready: %d of %d. Cooldown %d s." % [info.name, ABILITY_TIPS.get(kind, ""),
+			seen[kind][2], seen[kind][1], int(info.cooldown)]
+		out.append(["E", label, tip, "ability:%s" % kind])
+	if seen.has("scout"):
+		var n := _scouts_ready()
+		out.append(["F", "Flare %d/%d" % [n, seen["scout"][1]],
+			"Flare: lights up 20 m around a point within 80 m of a scout for 15 s. Cooldown 30 s.",
+			"flare" if n > 0 else "wait"])
+
+
+## Selected scouts whose flare is ready.
+func _scouts_ready() -> int:
+	var ids := battle.colony_ids()
+	var kinds := battle.colony_kinds()
+	var ab := battle.colony_abilities()
+	var n := 0
+	for k in ids.size():
+		if k < ab.size() and selection.selected.has(ids[k]) and Battle.kind_name(kinds[k]) == "scout" and ab[k].z <= 0.0:
+			n += 1
+	return n
+
+
+## The nearest selected scout with a flare ready throws it at `p`.
+func _throw_flare(p: Vector2) -> void:
+	var ids := battle.colony_ids()
+	var kinds := battle.colony_kinds()
+	var pos := battle.colony_positions()
+	var ab := battle.colony_abilities()
+	var best := -1
+	var best_d := INF
+	for k in ids.size():
+		if k >= ab.size() or not selection.selected.has(ids[k]) or Battle.kind_name(kinds[k]) != "scout" or ab[k].z > 0.0:
+			continue
+		var d := Vector2(pos[k].x, pos[k].z).distance_to(p)
+		if d < best_d:
+			best_d = d
+			best = k
+	if best >= 0:
+		battle.flare(ids[best], p.x, p.y)
 
 
 ## Upgrade buttons for a built structure, or Cancel while one runs.
@@ -247,6 +329,10 @@ func _mouse_button(mb: InputEventMouseButton) -> void:
 			battle.fire_cover(id, p.x, p.y)
 		"focus":
 			battle.fire_focus_at(id, p.x, p.y)
+		"barrage":
+			battle.barrage(id, p.x, p.y)
+		"flare":
+			_throw_flare(p)
 		"spot":
 			_spots.append(p)
 			if mb.shift_pressed:
@@ -282,6 +368,8 @@ func _key(k: InputEventKey) -> void:
 			KEY_T: action = "patrol"
 			KEY_G: action = "guard"
 			KEY_R: action = "retreat"
+			KEY_E: action = "ability"
+			KEY_F: action = "flare" if _scouts_ready() > 0 else ""
 	elif not r.is_empty() and r.built:
 		action = _upgrade_key(r, code)
 		if action != "":
@@ -294,6 +382,7 @@ func _key(k: InputEventKey) -> void:
 				KEY_C: action = "cover"
 				KEY_T: action = "focus"
 				KEY_S: action = "spot" if r.kind == "mortar" else ""
+				KEY_Q: action = "barrage" if r.kind == "mortar" and float(r.ability_cd) <= 0.0 and not r.barrage and float(r.mag) > 0.0 else ""
 		elif r.kind == "hub":
 			match code:
 				KEY_F: action = "filter"
@@ -348,6 +437,11 @@ func _upgrade_key(r: Dictionary, code: int) -> String:
 func _act(a: String, _shift: bool) -> void:
 	var id := hud.inspect_id
 	var r := _inspected()
+	if a.begins_with("ability"):
+		_use_ability(a.substr(8) if a.begins_with("ability:") else "")
+		return
+	if a == "wait":
+		return
 	if a.begins_with("unit:"):
 		battle.queue_unit(id, a.substr(5))
 		return
@@ -362,7 +456,7 @@ func _act(a: String, _shift: bool) -> void:
 			battle.cancel_upgrade(id)
 		"cancelres":
 			battle.cancel_research()
-		"move", "patrol", "guard", "field", "cover", "focus", "spot":
+		"move", "patrol", "guard", "field", "cover", "focus", "spot", "barrage", "flare":
 			pending = a
 			_spots = PackedVector2Array()
 		"hold":
@@ -392,6 +486,17 @@ func _act(a: String, _shift: bool) -> void:
 			battle.depot_target(id, int(r.target_ore), maxi(0, int(r.target_ammo) - 4))
 		"cancel":
 			battle.cancel_unit(id)
+
+
+## Selected units of `kind` (all kinds if empty) use their abilities.
+func _use_ability(kind: String) -> void:
+	var ids := battle.colony_ids()
+	var kinds := battle.colony_kinds()
+	var use := PackedInt64Array()
+	for k in ids.size():
+		if selection.selected.has(ids[k]) and (kind == "" or Battle.kind_name(kinds[k]) == kind):
+			use.append(ids[k])
+	battle.use_ability(use)
 
 
 func _cancel() -> void:
@@ -476,9 +581,9 @@ func _process(_delta: float) -> void:
 	if has_units and not _had_units:
 		hud.inspect_id = -1
 	_had_units = has_units
-	if pending in ["field", "cover", "focus", "spot"] and _inspected().is_empty():
+	if pending in ["field", "cover", "focus", "spot", "barrage"] and _inspected().is_empty():
 		_cancel()
-	if pending in ["move", "patrol", "guard"] and not has_units:
+	if pending in ["move", "patrol", "guard", "flare"] and not has_units:
 		_cancel()
 	hud.card_buttons = card()
 	hud.pending_text = _pending_text()
@@ -493,6 +598,8 @@ func _pending_text() -> String:
 		"field": return "Drag around the gun from one edge of the arc to the other"
 		"cover": return "Click the point to cover"
 		"focus": return "Click a Hive unit to focus on"
+		"barrage": return "Click a point in range for the barrage"
+		"flare": return "Click where the flare goes (within 80 m of a scout)"
 		"spot": return "Click a spot to shell (Shift-click for more, Enter to finish)" if _spots.is_empty() else "%d spots: click the last one, or Enter" % _spots.size()
 	return ""
 

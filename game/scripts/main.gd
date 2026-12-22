@@ -46,6 +46,7 @@ var overlay: DebugOverlay
 var _args := {}
 var _seed := 1
 var _done := false
+var _fog_t := 0.0
 var _landed := false
 
 
@@ -152,6 +153,12 @@ func _process(_delta: float) -> void:
 		if not _landed and int(st.get("landed", -1)) >= 0:
 			_on_landed(int(st.landed))
 	items.refresh(battle)
+	_fog_t += _delta
+	if _fog_t > 0.25:
+		_fog_t = 0.0
+		terrain.update_fog(battle)
+		fx.fog = battle.fog()
+		fx.fog_n = int(battle.fog_grid().x)
 	fx.consume(battle)
 	RenderingServer.global_shader_parameter_set("tick_alpha", battle.tick_alpha())
 	if not _done and (_args.has("shot") or _args.has("smoke")):

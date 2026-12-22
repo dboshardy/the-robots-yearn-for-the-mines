@@ -305,6 +305,13 @@ func _draw_panel(font: Font) -> void:
 				lines.append("Researching %s: %d s left" % [Battle.research_name(int(rs.active)), ceili(float(rs.left))])
 	if r.kind in ["machine_gun", "autocannon", "mortar"] and r.built:
 		lines.append("Orders: %s" % battle.fire_order(inspect_id).name)
+	if r.kind == "mortar" and r.built:
+		if r.barrage:
+			lines.append("Barrage firing")
+		elif float(r.ability_cd) > 0.0:
+			lines.append("Barrage ready in %d s" % ceili(float(r.ability_cd)))
+		else:
+			lines.append("Barrage ready (Q)")
 	if r.kind == "hub":
 		lines.append("Lets through: %s" % OrderTool.FILTER_NAMES.get(int(r.filter), "some items"))
 		lines.append("Outputs: %s" % ("fill in order" if r.priority else "split evenly"))

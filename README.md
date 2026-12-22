@@ -64,6 +64,10 @@ Other targets: `make help`. The ones you will use most:
   `crates/core/src/map.rs`). Each landing site's major vein holds three
   times that. Ore spent on building does not count.
 - Lose: the Core is destroyed.
+- Fog of war: ground the colony has never seen is dark, ground seen before
+  is dim, and only ground in sight now is lit. Hive units outside sight are
+  not drawn. Colony units, structures and flares give sight; guns see as
+  far as they shoot. Fog is off in debug mode (F8).
 - Supply reach: a site builds from the Core's store within 64 m of the Core,
   or from a built depot's ore stock within 32 m of the depot. Conveyors and
   depots build from the Core's store anywhere. Sites with neither show OUT OF
@@ -142,6 +146,9 @@ Other targets: `make help`. The ones you will use most:
 | Backspace (structure shown) | cancel the upgrade in progress (its cost comes back) |
 | R / D / A / W / S / E (Core shown) | research turret range, turret damage, turret health and armor, wall durability, conveyor speed, conveyor durability |
 | Backspace (Core shown) | cancel the research in progress |
+| E (units selected) | use abilities: walker Overdrive (double fire rate 6 s, 40 s cooldown), scout Sprint (double speed 5 s, 25 s), builder bot Emergency repair (structures within 12 m regain 30% health, 45 s) |
+| F then left click (scouts selected) | Flare: lights up 20 m around a point within 80 m of the nearest ready scout for 15 s; 30 s cooldown |
+| Q then left click (mortar shown) | Barrage: 8 shells within 5 m of the point over 3 s; needs shells in the magazine; 60 s cooldown |
 | P | production statistics: last minute and since landing |
 | F8 | debug mode: endless resources, instant construction |
 | R (after defeat or victory) | restart |
