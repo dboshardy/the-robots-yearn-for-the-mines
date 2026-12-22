@@ -21,6 +21,8 @@ var selection: Selection
 ## Command card: [key, label, tooltip, action] (set by OrderTool), and the
 ## rectangles drawn for them: [Rect2, action].
 var card_buttons: Array = []
+## Heading over the command card (the open build menu), or "".
+var card_title := ""
 var card_rects: Array = []
 ## Prompt for an order waiting for a click (set by OrderTool).
 var pending_text := ""
@@ -331,12 +333,17 @@ func _draw_panel(font: Font) -> void:
 			16 if i == 0 else 14, Color(1, 1, 1) if i == 0 else Color(0.85, 0.88, 0.92))
 
 
-const CARD_W := 300.0
+const CARD_W := 340.0
 const CARD_ROW := 26.0
 
 
+## Build menu buttons carry a cost line (sixth entry) and are taller.
+func _row_h() -> float:
+	return 42.0 if not card_buttons.is_empty() and card_buttons[0].size() > 5 else CARD_ROW
+
+
 func _card_height() -> float:
-	return 0.0 if card_buttons.is_empty() else 12.0 + ceilf(card_buttons.size() / 2.0) * CARD_ROW
+	return 0.0 if card_buttons.is_empty() else 12.0 + ceilf(card_buttons.size() / 2.0) * _row_h()
 
 
 ## Command card, bottom right: two columns of buttons with their hotkeys.
@@ -347,24 +354,35 @@ func _draw_card(font: Font) -> void:
 	var h := _card_height()
 	var box := Rect2(Vector2(size.x - CARD_W - 10, size.y - h - 40), Vector2(CARD_W, h))
 	draw_rect(box, Color(0, 0, 0, 0.72))
+	if card_title != "":
+		draw_rect(Rect2(box.position - Vector2(0, 24), Vector2(CARD_W, 24)), Color(0, 0, 0, 0.72))
+		draw_string(font, box.position + Vector2(8, -7), card_title, HORIZONTAL_ALIGNMENT_LEFT, CARD_W - 16, 14, Color(1.0, 0.85, 0.4))
 	var mouse := get_viewport().get_mouse_position()
 	var tip := ""
+	var rh := _row_h()
 	for i in card_buttons.size():
 		var b: Array = card_buttons[i]
 		var col := i % 2
 		var row := i / 2
-		var r := Rect2(box.position + Vector2(6 + col * (CARD_W - 6) * 0.5, 6 + row * CARD_ROW),
-			Vector2((CARD_W - 18) * 0.5, CARD_ROW - 4))
+		var r := Rect2(box.position + Vector2(6 + col * (CARD_W - 6) * 0.5, 6 + row * rh),
+			Vector2((CARD_W - 18) * 0.5, rh - 4))
 		var hover := r.has_point(mouse)
-		draw_rect(r, Color(0.25, 0.3, 0.36, 0.95) if hover else Color(0.14, 0.17, 0.2, 0.95))
-		draw_string(font, r.position + Vector2(6, 16), b[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.85, 0.4))
-		draw_string(font, r.position + Vector2(40, 16), b[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 13)
+		# A fifth entry, when not empty, says why the button is unavailable.
+		var off: bool = b.size() > 4 and String(b[4]) != ""
+		draw_rect(r, Color(0.25, 0.3, 0.36, 0.95) if hover and not off else Color(0.14, 0.17, 0.2, 0.95))
+		draw_string(font, r.position + Vector2(6, 16), b[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 12,
+			Color(0.55, 0.5, 0.4) if off else Color(1.0, 0.85, 0.4))
+		draw_string(font, r.position + Vector2(40, 16), b[1], HORIZONTAL_ALIGNMENT_LEFT, (CARD_W - 18) * 0.5 - 44, 13,
+			Color(0.5, 0.5, 0.5) if off else Color(1, 1, 1))
+		if b.size() > 5:
+			draw_string(font, r.position + Vector2(40, 32), b[5], HORIZONTAL_ALIGNMENT_LEFT, (CARD_W - 18) * 0.5 - 44, 11,
+				Color(0.9, 0.5, 0.4) if off else Color(0.7, 0.75, 0.8))
 		card_rects.append([r, b[3]])
 		if hover:
 			tip = b[2]
 	if tip != "":
 		var tw := minf(font.get_string_size(tip, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 16, 520.0)
-		var at := Vector2(minf(mouse.x, size.x - tw - 8), box.position.y - 30)
+		var at := Vector2(minf(mouse.x, size.x - tw - 8), box.position.y - (54 if card_title != "" else 30))
 		draw_rect(Rect2(at, Vector2(tw, 24)), Color(0, 0, 0, 0.85))
 		draw_string(font, at + Vector2(8, 17), tip, HORIZONTAL_ALIGNMENT_LEFT, tw - 16, 13, Color(0.9, 0.92, 0.95))
 

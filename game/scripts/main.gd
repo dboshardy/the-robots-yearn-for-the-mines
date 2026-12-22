@@ -27,6 +27,7 @@ extends Node3D
 const M := preload("res://scripts/models.gd")
 const K := preload("res://scripts/model_kit.gd")
 const P := preload("res://scripts/palette.gd")
+const TUTORIAL := preload("res://scripts/tutorial.gd")
 
 var battle := Battle.new()
 var units: UnitLayer
@@ -43,6 +44,7 @@ var selection: Selection
 var rig: CameraRig
 var console: DebugConsole
 var overlay: DebugOverlay
+var tutorial: PanelContainer
 var _args := {}
 var _seed := 1
 var _done := false
@@ -137,6 +139,8 @@ func _on_landed(site: int) -> void:
 	map_layer.set_landed(true)
 	build.enabled = true
 	build._update_bar()
+	if not (_args.has("smoke") or _args.has("shot")):
+		tutorial.on_landed()
 	if site >= 0 and site < map_layer.sites.size():
 		var s: Dictionary = map_layer.sites[site]
 		rig.home = Vector3(s.x, 0, s.z)
@@ -296,6 +300,9 @@ func _build_ui() -> void:
 	layer.add_child(box)
 	layer.move_child(box, 0)
 	layer.add_child(console)
+	tutorial = TUTORIAL.new()
+	tutorial.structures = structures
+	layer.add_child(tutorial)
 	selection = Selection.new()
 	selection.name = "Selection"
 	selection.battle = battle

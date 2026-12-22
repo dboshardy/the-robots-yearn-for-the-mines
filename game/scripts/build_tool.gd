@@ -2,15 +2,17 @@ class_name BuildTool
 extends Node3D
 ## Placing walls, conveyors, guns and buildings.
 ##
-## B opens the build menu; then 1 wall, 2 machine gun, 3 autocannon,
-## 4 mortar, 5 conveyor, 6 hub, 7 small drill, 8 large drill, 9 crystal
-## drill, 0 munitions plant, F small robotics factory, M medium factory,
-## L large factory, D depot. X demolish. Esc or
-## right click leaves build mode. With the menu closed, the number keys are
-## control groups.
-## Sites build from the Core's store within 64 m of the Core, or from a
-## built depot's stock within 32 m of it; elsewhere the ghost says "out of
-## supply reach" and shows those rings. Conveyors and depots build anywhere.
+## Two build menus, StarCraft style, also shown as buttons on the command
+## card. B, defense and logistics: W wall, G machine gun, A autocannon,
+## M mortar, C conveyor, H hub, D depot. V, mining and production: S small
+## drill, L large drill, C crystal drill, P munitions plant, F small
+## robotics factory, M medium factory, H heavy (large) factory. X demolish.
+## While placing, B or V goes back to that menu; Esc or right click leaves.
+## Sites build from the Core's store when the conveyor network joins them
+## to the Core (walls: when an end meets a gun or building on it), within
+## 64 m of the Core, or from a built depot's stock within 32 m of it;
+## otherwise the ghost says "not supplied" and shows those rings. Conveyors
+## and depots build anywhere.
 ## Walls and conveyors: left-drag from start to end. Angles snap to 15
 ## degrees (G toggles snapping, hold Ctrl for a free angle). Wall ends snap
 ## to nearby wall ends and guns. Conveyors start on a building with a free
@@ -25,22 +27,38 @@ extends Node3D
 ## and the label shows the cost in ore.
 
 const M := preload("res://scripts/models.gd")
-const MODES := {
-	KEY_F: "factory_small",
-	KEY_M: "factory_medium",
-	KEY_L: "factory_large",
-	KEY_D: "depot",
-	KEY_1: "wall",
-	KEY_2: "machine_gun",
-	KEY_3: "autocannon",
-	KEY_4: "mortar",
-	KEY_5: "conveyor",
-	KEY_6: "hub",
-	KEY_7: "drill_small",
-	KEY_8: "drill_large",
-	KEY_9: "crystal_drill",
-	KEY_0: "munitions_plant",
+## Menu key -> structure kind, in button order.
+const MENU_B := {
+	KEY_W: "wall", KEY_G: "machine_gun", KEY_A: "autocannon", KEY_M: "mortar",
+	KEY_C: "conveyor", KEY_H: "hub", KEY_D: "depot",
 }
+const MENU_V := {
+	KEY_S: "drill_small", KEY_L: "drill_large", KEY_C: "crystal_drill", KEY_P: "munitions_plant",
+	KEY_F: "factory_small", KEY_M: "factory_medium", KEY_H: "factory_large",
+}
+## One line per kind for the menu button tooltips.
+const TIPS := {
+	"wall": "Drag between two points. Blocks drones; carries a conveyor line.",
+	"machine_gun": "Fast fire, short range. Good against swarms.",
+	"autocannon": "Slower, harder hits, longer range.",
+	"mortar": "Shells an area at long range; has a minimum range.",
+	"conveyor": "Drag from a port to a port. Carries ore, crystals and shells; joins sites to the Core's store.",
+	"hub": "Splits and merges conveyor lines; filter and priority rules.",
+	"depot": "Holds ore far from the Core; sites near it build from it.",
+	"drill_small": "Mines ore from a deposit.",
+	"drill_large": "Mines ore faster from a deposit.",
+	"crystal_drill": "Mines crystals from a crystal deposit.",
+	"munitions_plant": "Turns ore into shells for the guns.",
+	"factory_small": "Builds builder bots, scouts and anti-swarm units.",
+	"factory_medium": "Builds walkers.",
+	"factory_large": "Builds heavy walkers.",
+}
+## Button names where the full name does not fit.
+const SHORT := {
+	"factory_small": "Small factory", "factory_medium": "Medium factory",
+	"factory_large": "Heavy factory", "munitions_plant": "Munitions plant",
+}
+const MENU_NAMES := {"menu_b": "Defense and logistics", "menu_v": "Mining and production"}
 const LABELS := {
 	"wall": "Wall",
 	"machine_gun": "Machine gun",
@@ -56,7 +74,8 @@ const LABELS := {
 	"factory_medium": "Medium robotics factory",
 	"factory_large": "Large robotics factory",
 	"depot": "Depot",
-	"menu": "Build",
+	"menu_b": "Defense and logistics",
+	"menu_v": "Mining and production",
 	"demolish": "Demolish",
 	"core": "Core",
 }
@@ -120,9 +139,9 @@ func _update_bar() -> void:
 		hud.build_text = ""
 		return
 	if mode == "":
-		hud.build_text = "B build   X demolish"
-	elif mode == "menu":
-		hud.build_text = "Build: 1 wall  2 MG  3 autocannon  4 mortar  5 conveyor  6 hub  7 small drill  8 large drill  9 crystal drill  0 plant  F/M/L small, medium, large factory  D depot   Esc close"
+		hud.build_text = "B defense and logistics   V mining and production   X demolish"
+	elif in_menu():
+		hud.build_text = "%s: pick a button or press its key   Esc close" % MENU_NAMES[mode]
 	else:
 		var extra := ""
 		match mode:
@@ -140,18 +159,22 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		var k := (event as InputEventKey).keycode
-		if k == KEY_B:
-			_set_mode("" if mode != "" else "menu")
+		# B and V open their menu, close it, or switch to the other one.
+		if k == KEY_B or k == KEY_V:
+			var m := "menu_b" if k == KEY_B else "menu_v"
+			_set_mode("" if mode == m else m)
 			get_viewport().set_input_as_handled()
 			return
 		if k == KEY_X:
 			_set_mode("" if mode == "demolish" else "demolish")
 			get_viewport().set_input_as_handled()
 			return
-		if mode != "" and MODES.has(k):
-			_set_mode("menu" if mode == MODES[k] else MODES[k])
-			get_viewport().set_input_as_handled()
-			return
+		if in_menu():
+			var menu: Dictionary = MENU_B if mode == "menu_b" else MENU_V
+			if menu.has(k):
+				choose(menu[k])
+				get_viewport().set_input_as_handled()
+				return
 		if mode == "":
 			return
 		match k:
@@ -169,7 +192,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 		get_viewport().set_input_as_handled()
 		return
-	if mode == "" or mode == "menu":
+	if mode == "" or in_menu():
 		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
@@ -218,7 +241,45 @@ func _unhandled_input(event: InputEvent) -> void:
 
 ## True while a placement or demolish tool takes clicks.
 func placing() -> bool:
-	return mode != "" and mode != "menu"
+	return mode != "" and not in_menu()
+
+
+func in_menu() -> bool:
+	return mode == "menu_b" or mode == "menu_v"
+
+
+## Starts placing `kind` from a menu, if it can be afforded.
+func choose(kind: String) -> void:
+	if unavailable(kind) == "":
+		_set_mode(kind)
+
+
+## Why `kind` cannot be built now, or "".
+func unavailable(kind: String) -> String:
+	var st: Dictionary = battle.stats()
+	if bool(st.get("debug", false)):
+		return ""
+	if float(st.get("ore", 0.0)) < Battle.ore_cost(kind) and kind != "wall" and kind != "conveyor":
+		return "Not enough ore (%d needed)" % int(Battle.ore_cost(kind))
+	if float(st.get("crystals", 0.0)) < Battle.crystal_cost(kind):
+		return "Not enough crystals (%d needed)" % int(Battle.crystal_cost(kind))
+	return ""
+
+
+## Buttons for the open menu: [key, label, tooltip, action, disabled reason].
+func menu_buttons() -> Array:
+	var out := []
+	var menu: Dictionary = MENU_B if mode == "menu_b" else MENU_V
+	for k in menu:
+		var kind: String = menu[k]
+		var cost := "%d ore/m" % int(Battle.ore_cost(kind)) if kind in ["wall", "conveyor"] else "%d ore" % int(Battle.ore_cost(kind))
+		if Battle.crystal_cost(kind) > 0.0:
+			cost += " %d cr" % int(Battle.crystal_cost(kind))
+		var why := unavailable(kind)
+		out.append([OS.get_keycode_string(k), SHORT.get(kind, LABELS[kind]), "%s: %s. %s" % [LABELS[kind], cost, TIPS.get(kind, "") if why == "" else why + "."],
+			"build:%s" % kind, why, cost])
+	out.append(["Esc", "Back", "Close this menu.", "menu_close", "", ""])
+	return out
 
 
 func _process(_delta: float) -> void:
@@ -258,8 +319,8 @@ func _process(_delta: float) -> void:
 				_label.position = r.pos + Vector3(0, 6, 0)
 		_:
 			_node_ghost(p)
-	if mode != "conveyor" and mode != "demolish" and mode != "depot" and not battle.in_reach(mode, p.x, p.y):
-		_label.text += "\nout of supply reach: build within %d m of the Core or %d m of a depot" % [
+	if mode != "conveyor" and mode != "demolish" and mode != "depot" and not battle.in_reach(mode, p.x, p.y, auto and mode != "wall"):
+		_label.text += "\nnot supplied: connect it by conveyor (Tab: Auto lays one), or build within %d m of the Core or %d m of a depot" % [
 			int(Battle.supply_reach().x), int(Battle.supply_reach().y)]
 		_label.modulate = Color(1, 0.8, 0.35)
 		_show_reach()
@@ -355,6 +416,9 @@ func _belt_ghost(plan: Dictionary) -> void:
 	var a := Vector2(plan.ax, plan.az)
 	var b := Vector2(plan.bx, plan.bz)
 	_add_belt(a, b, _link_mat if plan.ok else _bad_mat)
+	# The ports the ends attach to.
+	_add_marker(a, _link_mat if plan.ok else _bad_mat)
+	_add_marker(b, _link_mat if plan.ok else _bad_mat)
 	var mid := a.lerp(b, 0.5)
 	_label.position = Vector3(mid.x, battle.height_at(mid.x, mid.y) + 4.0, mid.y)
 	if plan.ok:

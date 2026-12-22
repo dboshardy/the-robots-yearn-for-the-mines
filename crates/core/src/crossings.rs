@@ -1,0 +1,176 @@
+//! Conveyor crossings. A new conveyor that crosses a built one carrying the
+//! same items joins it through an interleaver: a hub placed at the crossing
+//! that splits both lines, so items pass between the branches. Lines that
+//! carry different items, or cross too close to an end, bridge over each
+//! other and stay separate.
+
+use crate::economy::{plan_belt, BeltItem, BeltPlan, Link};
+use crate::math::V2;
+use crate::structures::{footprint_cells, StructKind, WALL_MIN};
+use crate::world::{World, NO_STRUCT};
+
+/// Where segment `a`-`b` crosses `c`-`d`: the fractions along each, both
+/// strictly inside.
+pub fn seg_cross(a: V2, b: V2, c: V2, d: V2) -> Option<(f32, f32)> {
+    let r = b - a;
+    let s = d - c;
+    let den = r.cross(s);
+    if den.abs() < 1e-6 {
+        return None;
+    }
+    let t = (c - a).cross(s) / den;
+    let u = (c - a).cross(r) / den;
+    (t > 0.0 && t < 1.0 && u > 0.0 && u < 1.0).then_some((t, u))
+}
+
+impl World {
+    /// Items a link sends: a node's own output and what it passes on, or
+    /// what a conveyor carries.
+    fn cargo(&self, l: Link) -> u8 {
+        match l {
+            Link::Node(n) | Link::Belt(n) => self.structure(n).map_or(0, |s| s.eco.provides),
+            Link::None => 0,
+        }
+    }
+
+    /// The first built conveyor `plan` crosses that carries what the new
+    /// one will, with room for an interleaver: (conveyor, crossing point).
+    fn interleave_at(&self, plan: &BeltPlan) -> Option<(u32, V2)> {
+        let mine = self.cargo(plan.from);
+        if mine == 0 {
+            return None;
+        }
+        let h = StructKind::Hub.footprint() as f32 * crate::terrain::NAV_CELL * 0.5;
+        let room = h + WALL_MIN + 1.0;
+        let mut best: Option<(f32, u32, V2)> = None;
+        for s in self.structures.iter().flatten() {
+            if s.kind != StructKind::Conveyor || !s.eco.built {
+                continue;
+            }
+            if plan.from == Link::Belt(s.id) || plan.to == Link::Belt(s.id) {
+                continue;
+            }
+            // Lines from or to the same node meet there already.
+            let ends = s
+                .eco
+                .belt
+                .as_ref()
+                .map(|b| [b.from, b.to])
+                .unwrap_or_default();
+            let node = |l: Link| matches!(l, Link::Node(_));
+            if ends
+                .iter()
+                .any(|&e| node(e) && (e == plan.from || e == plan.to))
+            {
+                continue;
+            }
+            let Some((t, _)) = seg_cross(plan.a, plan.b, s.a, s.b) else {
+                continue;
+            };
+            if s.eco.provides != mine {
+                continue;
+            }
+            let p = plan.a.lerp(plan.b, t);
+            if [plan.a, plan.b, s.a, s.b].iter().any(|e| e.dist(p) < room) {
+                continue;
+            }
+            if best.is_none_or(|(bt, _, _)| t < bt) {
+                best = Some((t, s.id, p));
+            }
+        }
+        let (_, id, p) = best?;
+        // The hub's cells: open ground, or under the conveyor it splits.
+        let (_, cells) = footprint_cells(&self.terrain, p, StructKind::Hub.footprint());
+        let free = cells.iter().all(|&c| {
+            c != usize::MAX
+                && !self.terrain.blocked[c]
+                && self.cell_kind[c] == NO_STRUCT
+                && (self.belt_occ[c] == 0 || self.belt_occ[c] == id + 1)
+        });
+        let ore = StructKind::Hub.ore_cost();
+        (free && (self.debug || self.bank.ore >= ore)).then_some((id, p))
+    }
+
+    /// Lays `plan`, joining a crossed line of the same cargo through an
+    /// interleaver when there is room. Returns the new conveyor (the half
+    /// that starts where the plan starts).
+    pub(crate) fn lay_belt(&mut self, plan: BeltPlan) -> u32 {
+        let Some((old, p)) = self.interleave_at(&plan) else {
+            return self.add_belt(plan, false);
+        };
+        // Take the crossed line out, keeping its items, upgrades and health.
+        let o = self.structures[old as usize]
+            .take()
+            .expect("crossed conveyor");
+        self.unlink(&o);
+        let (oa, ob) = (o.a, o.b);
+        // The interleaver: a hub, built at once, paid from the store.
+        let hub = match self.place(StructKind::Hub, p, p, 0.0) {
+            Ok(h) => h,
+            Err(_) => {
+                // Put the line back as it was, and bridge instead.
+                let back = plan_belt(&self.terrain, &self.cell_kind, &self.views(), oa, ob);
+                if let Ok(back) = back {
+                    let id = self.add_belt(back, true);
+                    self.copy_belt(&o, id, 0.0, f32::MAX);
+                }
+                return self.add_belt(plan, false);
+            }
+        };
+        if !self.debug {
+            self.bank.ore -= StructKind::Hub.ore_cost();
+        }
+        if let Some(h) = self.structures[hub as usize].as_mut() {
+            h.finish();
+        }
+        let hc = self.structure(hub).map_or(p, |h| h.pos);
+        // The crossed line, in two built halves.
+        let mut cut = 0.0;
+        if let Ok(p1) = plan_belt(&self.terrain, &self.cell_kind, &self.views(), oa, hc) {
+            cut = p1.len;
+            let id = self.add_belt(p1, true);
+            self.copy_belt(&o, id, 0.0, cut);
+        }
+        if let Ok(p2) = plan_belt(&self.terrain, &self.cell_kind, &self.views(), hc, ob) {
+            let id = self.add_belt(p2, true);
+            let start = o.a.dist(ob) - self.structure(id).map_or(0.0, |s| s.a.dist(s.b));
+            self.copy_belt(&o, id, start.max(cut), f32::MAX);
+        }
+        // The new line, in two halves to build.
+        let (na, nb) = (plan.a, plan.b);
+        let first = plan_belt(&self.terrain, &self.cell_kind, &self.views(), na, hc)
+            .map(|p| self.add_belt(p, false));
+        if let Ok(p2) = plan_belt(&self.terrain, &self.cell_kind, &self.views(), hc, nb) {
+            self.add_belt(p2, false);
+        }
+        self.links_dirty = true;
+        self.mods_dirty = true;
+        first.unwrap_or(hub)
+    }
+
+    /// Gives conveyor `id` the upgrades and health of `o`, and the items `o`
+    /// carried between `from` and `to` meters along it.
+    fn copy_belt(&mut self, o: &crate::structures::Structure, id: u32, from: f32, to: f32) {
+        let Some(s) = self.structures[id as usize].as_mut() else {
+            return;
+        };
+        s.level = o.level;
+        s.speed_level = o.speed_level;
+        s.hp = o.hp;
+        s.eco.block = o.eco.block;
+        let (Some(ob), Some(b)) = (o.eco.belt.as_ref(), s.eco.belt.as_mut()) else {
+            return;
+        };
+        let len = b.len;
+        b.items = ob
+            .items
+            .iter()
+            .filter(|it| it.pos >= from && it.pos < to)
+            .map(|it| BeltItem {
+                kind: it.kind,
+                pos: (it.pos - from).clamp(0.0, len),
+                prev: (it.prev - from).clamp(0.0, len),
+            })
+            .collect();
+    }
+}

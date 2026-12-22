@@ -410,6 +410,9 @@ pub struct BeltPlan {
     pub cost: f32,
 }
 
+/// A wall end within this distance of a node on the network builds from it.
+const WALL_NODE_JOIN: f32 = 4.0;
+
 /// Snap distance for conveyor ends to belt ends, meters.
 const BELT_SNAP: f32 = 2.0;
 
@@ -417,14 +420,17 @@ fn half_side(kind: StructKind) -> f32 {
     kind.footprint() as f32 * crate::terrain::NAV_CELL * 0.5
 }
 
-/// Building or gun at or next to `p`.
+/// How far outside a footprint a conveyor end still snaps to it.
+pub const PORT_SNAP: f32 = 3.0;
+
+/// Building or gun at or within `PORT_SNAP` of `p`.
 fn node_at(views: &[StructView], p: V2) -> Option<&StructView> {
     views
         .iter()
         .filter(|v| v.kind != StructKind::Wall && v.kind != StructKind::Conveyor)
         .filter(|v| {
             let c = V2::new(v.pos[0], v.pos[2]);
-            let h = half_side(v.kind) + 1.0;
+            let h = half_side(v.kind) + PORT_SNAP;
             (p.x - c.x).abs() <= h && (p.y - c.y).abs() <= h
         })
         .min_by(|a, b| {
@@ -432,6 +438,52 @@ fn node_at(views: &[StructView], p: V2) -> Option<&StructView> {
             let db = V2::new(b.pos[0], b.pos[2]).dist2(p);
             da.total_cmp(&db).then(a.id.cmp(&b.id))
         })
+}
+
+/// The port on a node's footprint edge where a conveyor toward `toward`
+/// attaches: on the side facing it, at the middle or a quarter from either
+/// corner, whichever free slot lies closest to the straight line. A slot is
+/// taken when another conveyor already ends within 0.75 m of it.
+pub fn port_point(views: &[StructView], kind: StructKind, center: V2, toward: V2) -> V2 {
+    let h = half_side(kind);
+    let d = toward - center;
+    let (normal, along) = if d.x.abs() >= d.y.abs() {
+        (V2::new(d.x.signum() * h, 0.0), V2::new(0.0, 1.0))
+    } else {
+        (V2::new(0.0, d.y.signum() * h), V2::new(1.0, 0.0))
+    };
+    let mid = center + normal;
+    let taken = |p: V2| {
+        views.iter().any(|v| {
+            v.kind == StructKind::Conveyor
+                && (V2::new(v.a[0], v.a[1]).dist(p) < 0.75
+                    || V2::new(v.b[0], v.b[1]).dist(p) < 0.75)
+        })
+    };
+    // Where the straight line from the center crosses this side.
+    let t = if along.x != 0.0 {
+        if d.y.abs() > 1e-4 {
+            d.x * (h / d.y.abs())
+        } else {
+            0.0
+        }
+    } else if d.x.abs() > 1e-4 {
+        d.y * (h / d.x.abs())
+    } else {
+        0.0
+    };
+    let mut best: Option<(f32, V2)> = None;
+    for k in [-0.5f32, 0.0, 0.5] {
+        let p = mid + along * (k * h);
+        if taken(p) {
+            continue;
+        }
+        let off = (k * h - t).abs();
+        if best.is_none_or(|(o, _)| off < o) {
+            best = Some((off, p));
+        }
+    }
+    best.map_or(mid, |(_, p)| p)
 }
 
 /// Resolves a conveyor from `a` to `b`. The start must be on a building
@@ -487,6 +539,10 @@ pub fn plan_belt(
     } else {
         (b, Link::None, None)
     };
+    // Node ends attach at a free port on the footprint edge.
+    let (ca, cb) = (a, b);
+    let a = from_kind.map_or(a, |k| port_point(views, k, ca, cb));
+    let b = to_kind.map_or(b, |k| port_point(views, k, cb, ca));
     let len = a.dist(b);
     if len < WALL_MIN {
         return Err(PlaceError::TooShort);
@@ -507,7 +563,7 @@ pub fn plan_belt(
             return Err(PlaceError::OffMap);
         }
         let p = t.cell_center(c);
-        if inside(p, a, from_kind) || inside(p, b, to_kind) {
+        if inside(p, ca, from_kind) || inside(p, cb, to_kind) {
             continue;
         }
         if t.blocked[c] {
@@ -621,6 +677,7 @@ impl World {
 
     /// Recomputes which item kinds each node and belt wants and provides.
     pub fn recompute_links(&mut self) {
+        self.recompute_net();
         let n = self.structures.len();
         let mut wants = vec![0u8; n];
         let mut prov = vec![0u8; n];
@@ -976,13 +1033,75 @@ impl World {
         self.statuses();
     }
 
+    /// Which structures the conveyor network joins to the Core, by id:
+    /// conveyors (built or not) and the nodes at their ends, followed both
+    /// ways from the Core.
+    pub(crate) fn recompute_net(&mut self) {
+        let n = self.structures.len();
+        let mut adj: Vec<Vec<u32>> = vec![Vec::new(); n];
+        for s in self.structures.iter().flatten() {
+            if let Some(b) = &s.eco.belt {
+                for l in [b.from, b.to] {
+                    if let Link::Node(x) | Link::Belt(x) = l {
+                        if (x as usize) < n {
+                            adj[s.id as usize].push(x);
+                            adj[x as usize].push(s.id);
+                        }
+                    }
+                }
+            }
+        }
+        let mut on = vec![false; n];
+        let mut stack: Vec<u32> = self.core_id.into_iter().collect();
+        while let Some(id) = stack.pop() {
+            if std::mem::replace(&mut on[id as usize], true) {
+                continue;
+            }
+            stack.extend(
+                adj[id as usize]
+                    .iter()
+                    .copied()
+                    .filter(|x| !on[*x as usize]),
+            );
+        }
+        self.on_net = on;
+    }
+
+    /// Whether a structure is joined to the Core by conveyor.
+    pub fn on_net(&self, id: u32) -> bool {
+        self.on_net.get(id as usize).copied().unwrap_or(false)
+    }
+
     /// Where a site of `kind` at `p` draws ore from. Conveyors and depots
     /// build from the Core's store anywhere: they are how the colony
-    /// reaches out. Everything else needs the Core or a built depot in
-    /// reach; of several depots, the best stocked.
+    /// reaches out. So does any site the conveyor network joins to the
+    /// Core. Everything else needs the Core or a built depot in reach; of
+    /// several depots, the best stocked.
     pub fn source_for(&self, kind: StructKind, p: V2) -> Option<Source> {
         if matches!(kind, StructKind::Conveyor | StructKind::Depot) || self.debug {
             return Some(Source::Bank);
+        }
+        let here = self
+            .structures
+            .iter()
+            .flatten()
+            .find(|s| s.kind == kind && s.pos == p);
+        if let Some(h) = here {
+            if self.on_net(h.id) {
+                return Some(Source::Bank);
+            }
+            // A wall builds from the network when an end meets a gun or
+            // building on it.
+            if kind == StructKind::Wall
+                && self.structures.iter().flatten().any(|o| {
+                    o.kind != StructKind::Wall
+                        && o.kind != StructKind::Conveyor
+                        && self.on_net(o.id)
+                        && (o.pos.dist(h.a) <= WALL_NODE_JOIN || o.pos.dist(h.b) <= WALL_NODE_JOIN)
+                })
+            {
+                return Some(Source::Bank);
+            }
         }
         if self.core_id.is_some() && p.dist(self.core_pos) <= CORE_REACH {
             return Some(Source::Bank);
@@ -2076,5 +2195,151 @@ mod tests {
         let (oa, ob) = (ore(&w, da), ore(&w, db));
         run(&mut w, 10.0);
         assert_eq!((ore(&w, da), ore(&w, db)), (oa, ob));
+    }
+
+    #[test]
+    fn a_site_joined_by_conveyor_builds_from_the_core() {
+        let mut w = landed();
+        w.apply(&Command::SetSpawning(false));
+        let core = w.core_id.unwrap();
+        // Core -> hub at 30 m (in reach) -> hub at 72 m (past the 64 m reach).
+        w.apply(&Command::Debug(true));
+        let mid = V2::new(-12.0, -28.0);
+        let far = V2::new(-28.0, -66.0);
+        let first = put(&mut w, StructKind::Hub, mid, mid);
+        run(&mut w, 0.1);
+        w.apply(&Command::Debug(false));
+        let hub = put(&mut w, StructKind::Hub, far, far);
+        let p = w.structure(hub).unwrap().pos;
+        assert_eq!(w.source_for(StructKind::Hub, p), None);
+        put(&mut w, StructKind::Conveyor, V2::ZERO, mid);
+        put(&mut w, StructKind::Conveyor, mid, far);
+        let _ = first;
+        run(&mut w, 0.2);
+        assert!(w.on_net(hub) && w.on_net(core));
+        assert_eq!(w.source_for(StructKind::Hub, p), Some(Source::Bank));
+        run(&mut w, 120.0);
+        assert!(w.structure(hub).unwrap().eco.built, "joined site not built");
+    }
+
+    #[test]
+    fn conveyors_end_at_separate_ports_on_the_footprint_edge() {
+        let mut w = landed();
+        w.apply(&Command::SetSpawning(false));
+        w.apply(&Command::Debug(true));
+        let hub_at = V2::new(-12.0, -28.0);
+        let hub = put(&mut w, StructKind::Hub, hub_at, hub_at);
+        let da = put(
+            &mut w,
+            StructKind::Depot,
+            V2::new(-12.0, -64.0),
+            V2::new(-12.0, -64.0),
+        );
+        let db = put(
+            &mut w,
+            StructKind::Depot,
+            V2::new(-20.0, -64.0),
+            V2::new(-20.0, -64.0),
+        );
+        run(&mut w, 0.1);
+        // Drawn from just outside the hub: still snaps to it.
+        let near = hub_at + V2::new(0.0, -(half_side(StructKind::Hub) + 2.0));
+        let (pa, pb) = (w.structure(da).unwrap().pos, w.structure(db).unwrap().pos);
+        let l1 = put(&mut w, StructKind::Conveyor, near, pa);
+        let l2 = put(&mut w, StructKind::Conveyor, near, pb);
+        let hp = w.structure(hub).unwrap().pos;
+        let h = half_side(StructKind::Hub);
+        let a1 = w.structure(l1).unwrap().a;
+        let a2 = w.structure(l2).unwrap().a;
+        for a in [a1, a2] {
+            assert!(
+                (a.y - (hp.y - h)).abs() < 1e-3,
+                "not on the hub's edge: {a:?} {hp:?}"
+            );
+        }
+        assert!(a1.dist(a2) > 0.75, "same port: {a1:?} {a2:?}");
+        let e = w.structure(hub).unwrap();
+        assert_eq!(e.eco.outs.len(), 2);
+    }
+
+    #[test]
+    fn crossing_lines_of_one_cargo_join_through_a_hub() {
+        let mut w = landed();
+        w.apply(&Command::SetSpawning(false));
+        w.apply(&Command::Debug(true));
+        let h1 = V2::new(-12.0, -28.0);
+        let h2 = V2::new(-40.0, -30.0);
+        put(&mut w, StructKind::Hub, h1, h1);
+        put(&mut w, StructKind::Hub, h2, h2);
+        let da = put(
+            &mut w,
+            StructKind::Depot,
+            V2::new(-12.0, -66.0),
+            V2::new(-12.0, -66.0),
+        );
+        let db = put(
+            &mut w,
+            StructKind::Depot,
+            V2::new(0.0, -52.0),
+            V2::new(0.0, -52.0),
+        );
+        run(&mut w, 0.1);
+        put(&mut w, StructKind::Conveyor, V2::ZERO, h1);
+        put(&mut w, StructKind::Conveyor, V2::ZERO, h2);
+        let (pa, pb) = (w.structure(da).unwrap().pos, w.structure(db).unwrap().pos);
+        let down = put(&mut w, StructKind::Conveyor, h1, pa);
+        run(&mut w, 1.0);
+        let hubs = ids(&w, StructKind::Hub).len();
+        let across = put(&mut w, StructKind::Conveyor, h2, pb);
+        let _ = across;
+        assert_eq!(ids(&w, StructKind::Hub).len(), hubs + 1, "no interleaver");
+        assert!(w.structure(down).is_none(), "crossed line not split");
+        run(&mut w, 60.0);
+        let ore = |w: &World, id: u32| w.structure(id).unwrap().eco.ore;
+        assert!(
+            ore(&w, da) > 0.0 && ore(&w, db) > 0.0,
+            "{} {}",
+            ore(&w, da),
+            ore(&w, db)
+        );
+    }
+
+    #[test]
+    fn crossing_lines_of_different_cargo_bridge() {
+        let mut w = landed();
+        w.apply(&Command::SetSpawning(false));
+        w.apply(&Command::Debug(true));
+        let h1 = V2::new(-12.0, -28.0);
+        let h2 = V2::new(-40.0, -30.0);
+        put(&mut w, StructKind::Hub, h1, h1);
+        put(&mut w, StructKind::Hub, h2, h2);
+        let da = put(
+            &mut w,
+            StructKind::Depot,
+            V2::new(-12.0, -66.0),
+            V2::new(-12.0, -66.0),
+        );
+        let db = put(
+            &mut w,
+            StructKind::Depot,
+            V2::new(0.0, -52.0),
+            V2::new(0.0, -52.0),
+        );
+        run(&mut w, 0.1);
+        put(&mut w, StructKind::Conveyor, V2::ZERO, h1);
+        put(&mut w, StructKind::Conveyor, V2::ZERO, h2);
+        let (pa, pb) = (w.structure(da).unwrap().pos, w.structure(db).unwrap().pos);
+        let down = put(&mut w, StructKind::Conveyor, h1, pa);
+        run(&mut w, 1.0);
+        // The crossed line carries something else.
+        w.structures[down as usize].as_mut().unwrap().eco.provides = AMMO;
+        let hubs = ids(&w, StructKind::Hub).len();
+        let across = put(&mut w, StructKind::Conveyor, h2, pb);
+        assert_eq!(
+            ids(&w, StructKind::Hub).len(),
+            hubs,
+            "joined lines of different cargo"
+        );
+        assert!(w.structure(down).is_some() && w.structure(across).is_some());
     }
 }
