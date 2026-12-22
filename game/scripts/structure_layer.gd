@@ -140,9 +140,13 @@ func _create(id: int, r: Dictionary, battle: Battle) -> void:
 			# up to 4 m.
 			var lanes := 1 + int(r.level)
 			var side := Vector2(-d.y, d.x).normalized() * LANE_GAP
+			# Where this conveyor bridges over older ones.
+			var over := _crossings(id, a, b)
+			if not over.is_empty():
+				steps = maxi(steps, ceili(length))
 			for lane in lanes:
 				var off := side * (lane - (lanes - 1) * 0.5)
-				_belt_run(root, a + off, b + off, steps, mat, battle, int(r.speed_level))
+				_belt_run(root, a + off, b + off, steps, mat, battle, int(r.speed_level), over)
 		"wall":
 			var a: Vector2 = r.a
 			var b: Vector2 = r.b
@@ -192,21 +196,57 @@ static func _look(r: Dictionary) -> String:
 
 
 func _belt_run(root: Node3D, a: Vector2, b: Vector2, steps: int, mat: Material, battle: Battle,
-		speed: int) -> void:
+		speed: int, over: Array = []) -> void:
 	var d := b - a
 	var length := d.length()
 	for k in steps:
 		var p0 := a + d * (float(k) / steps)
 		var p1 := a + d * (float(k + 1) / steps)
 		var c := (p0 + p1) * 0.5
-		var y0 := battle.height_at(p0.x, p0.y)
-		var y1 := battle.height_at(p1.x, p1.y)
+		var y0 := battle.height_at(p0.x, p0.y) + _lift(over, length * float(k) / steps)
+		var y1 := battle.height_at(p1.x, p1.y) + _lift(over, length * float(k + 1) / steps)
 		# Faster belts carry a chevron stripe per speed level.
 		var mi := _mesh("belt" if speed == 0 else "belt_fast", mat)
 		mi.position = Vector3(c.x, (y0 + y1) * 0.5, c.y)
 		mi.rotation = Vector3(0, -atan2(d.y, d.x), atan2(y1 - y0, length / steps))
 		mi.scale = Vector3(length / steps + 0.05, 1, 1)
 		root.add_child(mi)
+
+
+const BRIDGE_HEIGHT := 1.4
+const BRIDGE_RAMP := 3.5
+
+
+## Meters along conveyor `id` (from `a` to `b`) where it crosses an older
+## conveyor; it bridges over those.
+func _crossings(id: int, a: Vector2, b: Vector2) -> Array:
+	var out := []
+	var r := b - a
+	for o in records:
+		if o >= id or records[o].kind != "conveyor":
+			continue
+		var c: Vector2 = records[o].a
+		var e: Vector2 = records[o].b
+		# Lines that meet at a node already join there.
+		if minf(minf(c.distance_to(a), c.distance_to(b)), minf(e.distance_to(a), e.distance_to(b))) < 6.0:
+			continue
+		var s: Vector2 = e - c
+		var den := r.cross(s)
+		if absf(den) < 1e-6:
+			continue
+		var t := (c - a).cross(s) / den
+		var u := (c - a).cross(r) / den
+		if t > 0.02 and t < 0.98 and u > 0.02 and u < 0.98:
+			out.append(t * r.length())
+	return out
+
+
+## Height of a bridge `at` meters along a conveyor.
+func _lift(over: Array, at: float) -> float:
+	var h := 0.0
+	for x in over:
+		h = maxf(h, BRIDGE_HEIGHT * smoothstep(0.0, 1.0, 1.0 - absf(at - float(x)) / BRIDGE_RAMP))
+	return h
 
 
 ## The side of a wall away from the Core, as a unit vector on the ground.

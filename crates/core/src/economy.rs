@@ -420,14 +420,17 @@ fn half_side(kind: StructKind) -> f32 {
     kind.footprint() as f32 * crate::terrain::NAV_CELL * 0.5
 }
 
-/// Building or gun at or next to `p`.
+/// How far outside a footprint a conveyor end still snaps to it.
+pub const PORT_SNAP: f32 = 3.0;
+
+/// Building or gun at or within `PORT_SNAP` of `p`.
 fn node_at(views: &[StructView], p: V2) -> Option<&StructView> {
     views
         .iter()
         .filter(|v| v.kind != StructKind::Wall && v.kind != StructKind::Conveyor)
         .filter(|v| {
             let c = V2::new(v.pos[0], v.pos[2]);
-            let h = half_side(v.kind) + 1.0;
+            let h = half_side(v.kind) + PORT_SNAP;
             (p.x - c.x).abs() <= h && (p.y - c.y).abs() <= h
         })
         .min_by(|a, b| {
@@ -435,6 +438,52 @@ fn node_at(views: &[StructView], p: V2) -> Option<&StructView> {
             let db = V2::new(b.pos[0], b.pos[2]).dist2(p);
             da.total_cmp(&db).then(a.id.cmp(&b.id))
         })
+}
+
+/// The port on a node's footprint edge where a conveyor toward `toward`
+/// attaches: on the side facing it, at the middle or a quarter from either
+/// corner, whichever free slot lies closest to the straight line. A slot is
+/// taken when another conveyor already ends within 0.75 m of it.
+pub fn port_point(views: &[StructView], kind: StructKind, center: V2, toward: V2) -> V2 {
+    let h = half_side(kind);
+    let d = toward - center;
+    let (normal, along) = if d.x.abs() >= d.y.abs() {
+        (V2::new(d.x.signum() * h, 0.0), V2::new(0.0, 1.0))
+    } else {
+        (V2::new(0.0, d.y.signum() * h), V2::new(1.0, 0.0))
+    };
+    let mid = center + normal;
+    let taken = |p: V2| {
+        views.iter().any(|v| {
+            v.kind == StructKind::Conveyor
+                && (V2::new(v.a[0], v.a[1]).dist(p) < 0.75
+                    || V2::new(v.b[0], v.b[1]).dist(p) < 0.75)
+        })
+    };
+    // Where the straight line from the center crosses this side.
+    let t = if along.x != 0.0 {
+        if d.y.abs() > 1e-4 {
+            d.x * (h / d.y.abs())
+        } else {
+            0.0
+        }
+    } else if d.x.abs() > 1e-4 {
+        d.y * (h / d.x.abs())
+    } else {
+        0.0
+    };
+    let mut best: Option<(f32, V2)> = None;
+    for k in [-0.5f32, 0.0, 0.5] {
+        let p = mid + along * (k * h);
+        if taken(p) {
+            continue;
+        }
+        let off = (k * h - t).abs();
+        if best.is_none_or(|(o, _)| off < o) {
+            best = Some((off, p));
+        }
+    }
+    best.map_or(mid, |(_, p)| p)
 }
 
 /// Resolves a conveyor from `a` to `b`. The start must be on a building
@@ -490,6 +539,10 @@ pub fn plan_belt(
     } else {
         (b, Link::None, None)
     };
+    // Node ends attach at a free port on the footprint edge.
+    let (ca, cb) = (a, b);
+    let a = from_kind.map_or(a, |k| port_point(views, k, ca, cb));
+    let b = to_kind.map_or(b, |k| port_point(views, k, cb, ca));
     let len = a.dist(b);
     if len < WALL_MIN {
         return Err(PlaceError::TooShort);
@@ -510,7 +563,7 @@ pub fn plan_belt(
             return Err(PlaceError::OffMap);
         }
         let p = t.cell_center(c);
-        if inside(p, a, from_kind) || inside(p, b, to_kind) {
+        if inside(p, ca, from_kind) || inside(p, cb, to_kind) {
             continue;
         }
         if t.blocked[c] {
@@ -2167,5 +2220,126 @@ mod tests {
         assert_eq!(w.source_for(StructKind::Hub, p), Some(Source::Bank));
         run(&mut w, 120.0);
         assert!(w.structure(hub).unwrap().eco.built, "joined site not built");
+    }
+
+    #[test]
+    fn conveyors_end_at_separate_ports_on_the_footprint_edge() {
+        let mut w = landed();
+        w.apply(&Command::SetSpawning(false));
+        w.apply(&Command::Debug(true));
+        let hub_at = V2::new(-12.0, -28.0);
+        let hub = put(&mut w, StructKind::Hub, hub_at, hub_at);
+        let da = put(
+            &mut w,
+            StructKind::Depot,
+            V2::new(-12.0, -64.0),
+            V2::new(-12.0, -64.0),
+        );
+        let db = put(
+            &mut w,
+            StructKind::Depot,
+            V2::new(-20.0, -64.0),
+            V2::new(-20.0, -64.0),
+        );
+        run(&mut w, 0.1);
+        // Drawn from just outside the hub: still snaps to it.
+        let near = hub_at + V2::new(0.0, -(half_side(StructKind::Hub) + 2.0));
+        let (pa, pb) = (w.structure(da).unwrap().pos, w.structure(db).unwrap().pos);
+        let l1 = put(&mut w, StructKind::Conveyor, near, pa);
+        let l2 = put(&mut w, StructKind::Conveyor, near, pb);
+        let hp = w.structure(hub).unwrap().pos;
+        let h = half_side(StructKind::Hub);
+        let a1 = w.structure(l1).unwrap().a;
+        let a2 = w.structure(l2).unwrap().a;
+        for a in [a1, a2] {
+            assert!(
+                (a.y - (hp.y - h)).abs() < 1e-3,
+                "not on the hub's edge: {a:?} {hp:?}"
+            );
+        }
+        assert!(a1.dist(a2) > 0.75, "same port: {a1:?} {a2:?}");
+        let e = w.structure(hub).unwrap();
+        assert_eq!(e.eco.outs.len(), 2);
+    }
+
+    #[test]
+    fn crossing_lines_of_one_cargo_join_through_a_hub() {
+        let mut w = landed();
+        w.apply(&Command::SetSpawning(false));
+        w.apply(&Command::Debug(true));
+        let h1 = V2::new(-12.0, -28.0);
+        let h2 = V2::new(-40.0, -30.0);
+        put(&mut w, StructKind::Hub, h1, h1);
+        put(&mut w, StructKind::Hub, h2, h2);
+        let da = put(
+            &mut w,
+            StructKind::Depot,
+            V2::new(-12.0, -66.0),
+            V2::new(-12.0, -66.0),
+        );
+        let db = put(
+            &mut w,
+            StructKind::Depot,
+            V2::new(0.0, -52.0),
+            V2::new(0.0, -52.0),
+        );
+        run(&mut w, 0.1);
+        put(&mut w, StructKind::Conveyor, V2::ZERO, h1);
+        put(&mut w, StructKind::Conveyor, V2::ZERO, h2);
+        let (pa, pb) = (w.structure(da).unwrap().pos, w.structure(db).unwrap().pos);
+        let down = put(&mut w, StructKind::Conveyor, h1, pa);
+        run(&mut w, 1.0);
+        let hubs = ids(&w, StructKind::Hub).len();
+        let across = put(&mut w, StructKind::Conveyor, h2, pb);
+        let _ = across;
+        assert_eq!(ids(&w, StructKind::Hub).len(), hubs + 1, "no interleaver");
+        assert!(w.structure(down).is_none(), "crossed line not split");
+        run(&mut w, 60.0);
+        let ore = |w: &World, id: u32| w.structure(id).unwrap().eco.ore;
+        assert!(
+            ore(&w, da) > 0.0 && ore(&w, db) > 0.0,
+            "{} {}",
+            ore(&w, da),
+            ore(&w, db)
+        );
+    }
+
+    #[test]
+    fn crossing_lines_of_different_cargo_bridge() {
+        let mut w = landed();
+        w.apply(&Command::SetSpawning(false));
+        w.apply(&Command::Debug(true));
+        let h1 = V2::new(-12.0, -28.0);
+        let h2 = V2::new(-40.0, -30.0);
+        put(&mut w, StructKind::Hub, h1, h1);
+        put(&mut w, StructKind::Hub, h2, h2);
+        let da = put(
+            &mut w,
+            StructKind::Depot,
+            V2::new(-12.0, -66.0),
+            V2::new(-12.0, -66.0),
+        );
+        let db = put(
+            &mut w,
+            StructKind::Depot,
+            V2::new(0.0, -52.0),
+            V2::new(0.0, -52.0),
+        );
+        run(&mut w, 0.1);
+        put(&mut w, StructKind::Conveyor, V2::ZERO, h1);
+        put(&mut w, StructKind::Conveyor, V2::ZERO, h2);
+        let (pa, pb) = (w.structure(da).unwrap().pos, w.structure(db).unwrap().pos);
+        let down = put(&mut w, StructKind::Conveyor, h1, pa);
+        run(&mut w, 1.0);
+        // The crossed line carries something else.
+        w.structures[down as usize].as_mut().unwrap().eco.provides = AMMO;
+        let hubs = ids(&w, StructKind::Hub).len();
+        let across = put(&mut w, StructKind::Conveyor, h2, pb);
+        assert_eq!(
+            ids(&w, StructKind::Hub).len(),
+            hubs,
+            "joined lines of different cargo"
+        );
+        assert!(w.structure(down).is_some() && w.structure(across).is_some());
     }
 }

@@ -416,6 +416,9 @@ func _belt_ghost(plan: Dictionary) -> void:
 	var a := Vector2(plan.ax, plan.az)
 	var b := Vector2(plan.bx, plan.bz)
 	_add_belt(a, b, _link_mat if plan.ok else _bad_mat)
+	# The ports the ends attach to.
+	_add_marker(a, _link_mat if plan.ok else _bad_mat)
+	_add_marker(b, _link_mat if plan.ok else _bad_mat)
 	var mid := a.lerp(b, 0.5)
 	_label.position = Vector3(mid.x, battle.height_at(mid.x, mid.y) + 4.0, mid.y)
 	if plan.ok:

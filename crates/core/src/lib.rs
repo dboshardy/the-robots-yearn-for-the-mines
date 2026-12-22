@@ -10,6 +10,7 @@
 
 pub mod abilities;
 pub mod command;
+pub mod crossings;
 pub mod economy;
 pub mod flow;
 pub mod fog;

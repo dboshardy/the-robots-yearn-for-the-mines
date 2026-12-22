@@ -563,7 +563,7 @@ impl World {
     pub fn place(&mut self, kind: StructKind, a: V2, b: V2, yaw: f32) -> Result<u32, PlaceError> {
         if kind == StructKind::Conveyor {
             let plan = plan_belt(&self.terrain, &self.cell_kind, &self.views(), a, b)?;
-            return Ok(self.add_belt(plan, false));
+            return Ok(self.lay_belt(plan));
         }
         if kind == StructKind::Core && self.core_id.is_some() {
             return Err(PlaceError::Occupied);

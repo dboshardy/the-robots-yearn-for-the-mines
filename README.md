@@ -73,6 +73,11 @@ Other targets: `make help`. The ones you will use most:
   building on the network), within 64 m of the Core, or from a built depot's
   ore stock within 32 m of the depot. Conveyors and depots build from the
   Core's store anywhere. Other sites show "not supplied" and the reach rings.
+- Conveyor crossings: a new conveyor that crosses a built one carrying the
+  same items joins it through an interleaver, a hub placed at the crossing
+  (paid from the store, built at once) that splits both lines so items pass
+  between them. A crossing of lines with different items, of lines from the
+  same node, or within 5 m of a line's end bridges over instead.
 - Depots fill from conveyors up to a target stock of ore and ammunition
   crates, and hand crates to guns within 32 m that fall below 70%.
 - Upgrades: guns and walls go to level 3, hubs to level 3 (5 then 8 ports
@@ -121,7 +126,7 @@ Other targets: `make help`. The ones you will use most:
 | V | mining and production menu: S small drill, L large drill, C crystal drill, P munitions plant, F small robotics factory, M medium, H heavy (large, also 200 crystals) |
 | | Both menus show as buttons on the command card (bottom right) with key and cost; unaffordable ones are grey with the reason in the tooltip. With nothing selected the card has B, V and X buttons. B or V while placing returns to that menu. |
 | X | demolish mode (half the ore spent comes back) |
-| Left drag (wall, conveyor) | draw it; snaps to 15 degrees; wall ends snap to wall ends and guns, conveyor ends to buildings and conveyor ends |
+| Left drag (wall, conveyor) | draw it; snaps to 15 degrees; wall ends snap to wall ends and guns, conveyor ends to buildings (within 3 m of the footprint; the end attaches at a free port on the facing side) and conveyor ends |
 | G / Ctrl (wall, conveyor) | snapping on or off / free angle while held |
 | Left click (guns, buildings) | place it; a gun on a wall stands on top |
 | Tab (guns, buildings) | Auto (also lays the conveyor to the nearest node) or Manual (node only) |
