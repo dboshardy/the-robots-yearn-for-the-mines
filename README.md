@@ -152,6 +152,7 @@ Other targets: `make help`. The ones you will use most:
 | E (units selected) | use abilities: walker Overdrive (double fire rate 6 s, 40 s cooldown), scout Sprint (double speed 5 s, 25 s), builder bot Emergency repair (structures within 12 m regain 30% health, 45 s) |
 | F then left click (scouts selected) | Flare: lights up 20 m around a point within 80 m of the nearest ready scout for 15 s; 30 s cooldown |
 | Q then left click (mortar shown) | Barrage: 8 shells within 5 m of the point over 3 s; needs shells in the magazine; 60 s cooldown |
+| F1 | show or hide the guide to the first expansion (it opens after the first landing until finished or closed) |
 | P | production statistics: last minute and since landing |
 | F8 | debug mode: endless resources, instant construction |
 | R (after defeat or victory) | restart |
