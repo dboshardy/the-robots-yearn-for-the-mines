@@ -39,6 +39,12 @@ const TRACER_COLOR := {
 	7: Color(0.6, 0.9, 1.0),
 }
 
+## Fog of war bytes from the core (empty: fog off) and cells per side.
+## Hive deaths in fog leave no effect, so they do not give positions away.
+var fog := PackedByteArray()
+var fog_n := 0
+const FOG_CELL := 4.0
+
 var _tracers: Array = []  # [from, to, age, life, color]
 var _bits: Array = []  # [pos, vel, age, life, size, color, gravity]
 var _corpses: Array = []  # [transform, birth time]
@@ -125,13 +131,17 @@ func consume(battle: Battle) -> void:
 			1:
 				_impact(sub, a)
 			2:
-				_unit_died(sub, a, e[i + 8], int(e[i + 9]))
+				if _seen(a):
+					_unit_died(sub, a, e[i + 8], int(e[i + 9]))
 			3:
 				_structure_died(Battle.struct_kind_name(sub), a)
 			5:
 				_ability(sub, a)
+			6:
+				_flare(a)
 			4:
-				_sparks(a, 2, Color(0.9, 0.5, 0.6), 2.5)
+				if _seen(a):
+					_sparks(a, 2, Color(0.9, 0.5, 0.6), 2.5)
 	var shells := battle.shells()
 	_shell_mm.visible_instance_count = mini(shells.size(), _shell_mm.instance_count)
 	for k in _shell_mm.visible_instance_count:
@@ -182,6 +192,24 @@ func _impact(weapon: int, at: Vector3) -> void:
 			_sparks(at, 1, Color(0.8, 0.8, 0.8), 1.5)
 		_:
 			_sparks(at, 1, Color(1.0, 0.8, 0.4), 3.0)
+
+
+## Whether a point is in sight (always, with fog off).
+func _seen(at: Vector3) -> bool:
+	if fog.is_empty() or fog_n == 0:
+		return true
+	var half := fog_n * FOG_CELL * 0.5
+	var x := int(floor((at.x + half) / FOG_CELL))
+	var z := int(floor((at.z + half) / FOG_CELL))
+	if x < 0 or z < 0 or x >= fog_n or z >= fog_n:
+		return false
+	return fog[z * fog_n + x] == 2
+
+
+## A scout's flare: a bright ball high over the spot, sparks falling.
+func _flare(at: Vector3) -> void:
+	_add_bit(at + Vector3(0, 12, 0), Vector3.ZERO, 3.0, 1.2, Color(1.0, 0.95, 0.7), false)
+	_sparks(at + Vector3(0, 12, 0), 12, Color(1.0, 0.85, 0.5), 3.0)
 
 
 ## Ability numbers match game_core::abilities::Ability.

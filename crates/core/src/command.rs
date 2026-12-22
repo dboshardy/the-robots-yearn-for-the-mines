@@ -39,6 +39,11 @@ pub enum Command {
     CancelUpgrade(u32),
     /// Each listed unit uses its ability if it has one and it is ready.
     Ability(Vec<UnitId>),
+    /// A scout throws a flare that reveals a point for a while.
+    Flare {
+        unit: UnitId,
+        at: V2,
+    },
     /// A mortar shells a point (Barrage ability).
     Barrage {
         id: u32,

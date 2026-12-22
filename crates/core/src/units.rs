@@ -94,6 +94,8 @@ pub struct Units {
     /// its effect (see `abilities`).
     pub ability_cd: Vec<f32>,
     pub boost: Vec<f32>,
+    /// Scouts: seconds until the next flare.
+    pub flare_cd: Vec<f32>,
 
     // Id table.
     slot_dense: Vec<u32>,
@@ -144,6 +146,7 @@ impl Units {
         self.ammo.push(kind.magazine().unwrap_or(0.0));
         self.ability_cd.push(0.0);
         self.boost.push(0.0);
+        self.flare_cd.push(0.0);
         id
     }
 
@@ -183,6 +186,7 @@ impl Units {
         self.ammo.swap_remove(i);
         self.ability_cd.swap_remove(i);
         self.boost.swap_remove(i);
+        self.flare_cd.swap_remove(i);
         if i != last {
             let moved = self.id[i];
             self.slot_dense[moved.slot as usize] = i as u32;

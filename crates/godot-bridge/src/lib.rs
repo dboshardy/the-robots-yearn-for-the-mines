@@ -389,17 +389,50 @@ impl Battle {
     }
 
     /// Per Colony unit, in the order of `colony_ids`: seconds until its
-    /// ability is ready, and seconds left of its effect.
+    /// ability is ready, seconds left of its effect, and seconds until a
+    /// scout's next flare.
     #[func]
-    fn colony_abilities(&self) -> PackedVector2Array {
+    fn colony_abilities(&self) -> PackedVector3Array {
         self.snap
             .as_ref()
-            .map_or_else(PackedVector2Array::new, |s| {
+            .map_or_else(PackedVector3Array::new, |s| {
                 s.colony
                     .iter()
-                    .map(|c| Vector2::new(c.ability_cd, c.boost))
+                    .map(|c| Vector3::new(c.ability_cd, c.boost, c.flare_cd))
                     .collect()
             })
+    }
+
+    /// A scout throws a flare at a point within 80 m.
+    #[func]
+    fn flare(&self, id: i64, x: f32, z: f32) {
+        if let Some(r) = &self.runner {
+            r.command(Command::Flare {
+                unit: UnitId::from_bits(id as u64),
+                at: V2::new(x, z),
+            });
+        }
+    }
+
+    /// Fog of war, one byte per 4 m cell, row-major by z from (-half,
+    /// -half): 0 unexplored, 1 explored, 2 visible. Empty when fog is off
+    /// (before landing, debug mode).
+    #[func]
+    fn fog(&self) -> PackedByteArray {
+        match &self.snap {
+            Some(s) if !s.fog_off => PackedByteArray::from(&s.fog[..]),
+            _ => PackedByteArray::new(),
+        }
+    }
+
+    /// Fog cells per side, and the cell size in meters.
+    #[func]
+    fn fog_grid(&self) -> Vector2 {
+        let n = self
+            .snap
+            .as_ref()
+            .map_or(0, |s| (s.fog.len() as f32).sqrt() as usize);
+        Vector2::new(n as f32, game_core::fog::FOG_CELL)
     }
 
     /// A unit kind's ability: `name` ("" for none), `cooldown` and
@@ -752,7 +785,8 @@ impl Battle {
     /// x0, y0, z0, x1, y1, z1, a, b. Types: 0 shot (sub weapon, from, to),
     /// 1 impact (sub weapon, at), 2 unit died (sub unit kind, at, a heading,
     /// b weapon), 3 structure died (sub kind, at, b id), 4 melee strike (at),
-    /// 5 ability used (sub: 0 overdrive, 1 sprint, 2 emergency repair, at).
+    /// 5 ability used (sub: 0 overdrive, 1 sprint, 2 emergency repair, at),
+    /// 6 flare lit (at).
     #[func]
     fn take_events(&self) -> PackedFloat32Array {
         let Some(r) = &self.runner else {
@@ -816,6 +850,7 @@ impl Battle {
                     id as f32,
                 ],
                 Event::Melee { at } => [4.0, 0.0, at[0], at[1], at[2], 0.0, 0.0, 0.0, 0.0, 0.0],
+                Event::Flare { at } => [6.0, 0.0, at[0], at[1], at[2], 0.0, 0.0, 0.0, 0.0, 0.0],
                 Event::Ability { ability, at } => [
                     5.0,
                     ability as u8 as f32,

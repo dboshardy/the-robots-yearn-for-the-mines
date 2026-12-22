@@ -853,6 +853,7 @@ fn combat(world: &mut World, steered: &[Steer]) {
 
     // Wall add-ons: wire cuts, mines go off.
     world.traps_step();
+    world.fog_step();
 
     // Deaths, highest index first so swap-removal keeps the rest valid.
     let mut dead: Vec<usize> = (0..world.units.len())

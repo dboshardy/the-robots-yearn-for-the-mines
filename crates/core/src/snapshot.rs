@@ -40,6 +40,7 @@ pub struct ColonyUnit {
     /// Seconds until its ability is ready, and seconds left of its effect.
     pub ability_cd: f32,
     pub boost: f32,
+    pub flare_cd: f32,
 }
 
 /// A structure as the front end draws it.
@@ -232,6 +233,9 @@ pub struct Snapshot {
     pub prod_minute: [f32; PROD_STATS],
     pub prod_total: [f32; PROD_STATS],
     pub research: ResearchState,
+    /// Fog of war per cell (see `fog`), and whether it is off.
+    pub fog: Vec<u8>,
+    pub fog_off: bool,
 }
 
 /// Model forward is -Z (Godot convention). Our heading `a` points along
@@ -246,7 +250,11 @@ impl Snapshot {
         let start = std::time::Instant::now();
         let u = &world.units;
         let mut per_kind: Vec<Vec<u32>> = vec![Vec::new(); UnitKind::COUNT];
+        // Hive units outside the Colony's sight are not drawn.
         for (i, k) in u.kind.iter().enumerate() {
+            if u.team[i] == Team::Hive && !world.fog.visible(u.pos[i]) {
+                continue;
+            }
             per_kind[*k as usize].push(i as u32);
         }
         let batches = UnitKind::ALL
@@ -305,6 +313,7 @@ impl Snapshot {
                         .map_or(1.0, |m| (u.ammo[i] / m).clamp(0.0, 1.0)),
                     ability_cd: u.ability_cd[i],
                     boost: u.boost[i],
+                    flare_cd: u.flare_cd[i],
                     order: match u.order[i] {
                         crate::units::Order::Idle => 0,
                         crate::units::Order::Move(_) => 1,
@@ -368,6 +377,8 @@ impl Snapshot {
             prod_minute: world.prod.last_minute(),
             prod_total: world.prod.total,
             research: world.research.clone(),
+            fog: world.fog.state.clone(),
+            fog_off: world.fog.off,
         }
     }
 }

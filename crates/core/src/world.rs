@@ -57,6 +57,8 @@ pub enum Event {
     },
     /// A drone struck something.
     Melee { at: [f32; 3] },
+    /// A scout's flare lit up.
+    Flare { at: [f32; 3] },
     /// A unit used an ability.
     Ability {
         ability: crate::abilities::Ability,
@@ -97,6 +99,8 @@ pub struct World {
     pub events: Vec<Event>,
     /// Events from commands, added to the next tick's events.
     pub queued_events: Vec<Event>,
+    /// Fog of war.
+    pub fog: crate::fog::Fog,
     /// The Core was destroyed.
     pub defeated: bool,
     /// The Core's store reached the extraction target.
@@ -185,6 +189,7 @@ impl World {
             projectiles: Vec::new(),
             events: Vec::new(),
             queued_events: Vec::new(),
+            fog: crate::fog::Fog::new(terrain.half),
             defeated: false,
             won: false,
             extraction_target: crate::map::EXTRACTION_TARGET,
@@ -355,6 +360,7 @@ impl World {
             Command::CancelUpgrade(id) => self.cancel_upgrade(*id),
             Command::Ability(units) => self.use_ability(units),
             Command::Barrage { id, at } => self.order_barrage(*id, *at),
+            Command::Flare { unit, at } => self.flare(*unit, *at),
             Command::Retreat(units) => {
                 let home = self.retreat_point();
                 self.order(units, Order::Move(home), false);

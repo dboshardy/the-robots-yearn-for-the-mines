@@ -193,6 +193,7 @@ impl World {
         for i in 0..u.len() {
             u.ability_cd[i] = (u.ability_cd[i] - TICK_DT).max(0.0);
             u.boost[i] = (u.boost[i] - TICK_DT).max(0.0);
+            u.flare_cd[i] = (u.flare_cd[i] - TICK_DT).max(0.0);
         }
         let interval = BARRAGE_SECS / BARRAGE_SHELLS as f32;
         let mut shells = Vec::new();

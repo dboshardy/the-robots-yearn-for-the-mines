@@ -28,7 +28,8 @@ extends Node3D
 ## S conveyor speed, E conveyor durability; Backspace cancels it.
 ## Abilities: E makes every selected unit that has one use it (walker
 ## Overdrive, scout Sprint, builder bot Emergency repair). Mortars: Q then
-## click: Barrage, 8 shells on that point over 3 s.
+## click: Barrage, 8 shells on that point over 3 s. Scouts: F then click:
+## Flare, lights up 20 m around a point within 80 m for 15 s.
 ## Esc or right click cancels a pending order.
 
 const ABILITY_LABELS := {"builder_bot": "Repair"}
@@ -185,6 +186,42 @@ func _ability_card(out: Array) -> void:
 		var tip := "%s (%s). Ready: %d of %d. Cooldown %d s." % [info.name, ABILITY_TIPS.get(kind, ""),
 			seen[kind][2], seen[kind][1], int(info.cooldown)]
 		out.append(["E", label, tip, "ability:%s" % kind])
+	if seen.has("scout"):
+		var n := _scouts_ready()
+		out.append(["F", "Flare %d/%d" % [n, seen["scout"][1]],
+			"Flare: lights up 20 m around a point within 80 m of a scout for 15 s. Cooldown 30 s.",
+			"flare" if n > 0 else "wait"])
+
+
+## Selected scouts whose flare is ready.
+func _scouts_ready() -> int:
+	var ids := battle.colony_ids()
+	var kinds := battle.colony_kinds()
+	var ab := battle.colony_abilities()
+	var n := 0
+	for k in ids.size():
+		if k < ab.size() and selection.selected.has(ids[k]) and Battle.kind_name(kinds[k]) == "scout" and ab[k].z <= 0.0:
+			n += 1
+	return n
+
+
+## The nearest selected scout with a flare ready throws it at `p`.
+func _throw_flare(p: Vector2) -> void:
+	var ids := battle.colony_ids()
+	var kinds := battle.colony_kinds()
+	var pos := battle.colony_positions()
+	var ab := battle.colony_abilities()
+	var best := -1
+	var best_d := INF
+	for k in ids.size():
+		if k >= ab.size() or not selection.selected.has(ids[k]) or Battle.kind_name(kinds[k]) != "scout" or ab[k].z > 0.0:
+			continue
+		var d := Vector2(pos[k].x, pos[k].z).distance_to(p)
+		if d < best_d:
+			best_d = d
+			best = k
+	if best >= 0:
+		battle.flare(ids[best], p.x, p.y)
 
 
 ## Upgrade buttons for a built structure, or Cancel while one runs.
@@ -294,6 +331,8 @@ func _mouse_button(mb: InputEventMouseButton) -> void:
 			battle.fire_focus_at(id, p.x, p.y)
 		"barrage":
 			battle.barrage(id, p.x, p.y)
+		"flare":
+			_throw_flare(p)
 		"spot":
 			_spots.append(p)
 			if mb.shift_pressed:
@@ -330,6 +369,7 @@ func _key(k: InputEventKey) -> void:
 			KEY_G: action = "guard"
 			KEY_R: action = "retreat"
 			KEY_E: action = "ability"
+			KEY_F: action = "flare" if _scouts_ready() > 0 else ""
 	elif not r.is_empty() and r.built:
 		action = _upgrade_key(r, code)
 		if action != "":
@@ -416,7 +456,7 @@ func _act(a: String, _shift: bool) -> void:
 			battle.cancel_upgrade(id)
 		"cancelres":
 			battle.cancel_research()
-		"move", "patrol", "guard", "field", "cover", "focus", "spot", "barrage":
+		"move", "patrol", "guard", "field", "cover", "focus", "spot", "barrage", "flare":
 			pending = a
 			_spots = PackedVector2Array()
 		"hold":
@@ -543,7 +583,7 @@ func _process(_delta: float) -> void:
 	_had_units = has_units
 	if pending in ["field", "cover", "focus", "spot", "barrage"] and _inspected().is_empty():
 		_cancel()
-	if pending in ["move", "patrol", "guard"] and not has_units:
+	if pending in ["move", "patrol", "guard", "flare"] and not has_units:
 		_cancel()
 	hud.card_buttons = card()
 	hud.pending_text = _pending_text()
@@ -559,6 +599,7 @@ func _pending_text() -> String:
 		"cover": return "Click the point to cover"
 		"focus": return "Click a Hive unit to focus on"
 		"barrage": return "Click a point in range for the barrage"
+		"flare": return "Click where the flare goes (within 80 m of a scout)"
 		"spot": return "Click a spot to shell (Shift-click for more, Enter to finish)" if _spots.is_empty() else "%d spots: click the last one, or Enter" % _spots.size()
 	return ""
 

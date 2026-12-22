@@ -7,6 +7,31 @@ extends Node3D
 const M := preload("res://scripts/models.gd")
 const K := preload("res://scripts/model_kit.gd")
 
+var _mat: ShaderMaterial
+var _fog_img: Image
+var _fog_tex: ImageTexture
+
+
+## Copies the fog of war into the ground shader. Fog off: full brightness.
+func update_fog(battle: Battle) -> void:
+	if _mat == null:
+		return
+	var f := battle.fog()
+	if f.is_empty():
+		_mat.set_shader_parameter("fog_on", 0.0)
+		return
+	var g := battle.fog_grid()
+	var n := int(g.x)
+	if _fog_img == null or _fog_img.get_width() != n:
+		_fog_img = Image.create_from_data(n, n, false, Image.FORMAT_L8, f)
+		_fog_tex = ImageTexture.create_from_image(_fog_img)
+		_mat.set_shader_parameter("fog_tex", _fog_tex)
+		_mat.set_shader_parameter("fog_size", n * g.y)
+	else:
+		_fog_img.set_data(n, n, false, Image.FORMAT_L8, f)
+		_fog_tex.update(_fog_img)
+	_mat.set_shader_parameter("fog_on", 1.0)
+
 
 func build(battle: Battle, seed: int) -> void:
 	var n := battle.terrain_n()
@@ -27,6 +52,7 @@ func build(battle: Battle, seed: int) -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/terrain.gdshader")
 	mat.set_shader_parameter("noise", tex)
+	_mat = mat
 
 	# One triangle list with a normal per face: shared corners would smooth
 	# both the lighting and the rock-to-ground color edge.
