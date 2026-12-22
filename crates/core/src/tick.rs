@@ -631,14 +631,28 @@ fn combat(world: &mut World, steered: &[Steer]) {
             Strike::Structure(id) => {
                 let tick = world.tick;
                 let mut shock = false;
+                let mut alert = None;
                 if let Some(Some(st)) = world.structures.get_mut(id as usize) {
                     let wreck = st.kind == crate::structures::StructKind::Conveyor && !st.eco.built;
                     if !wreck {
                         st.hp -= claws.damage * crate::structures::StructKind::CLAW_FACTOR
                             / st.mods.armor;
+                        let gap =
+                            (crate::threats::ATTACK_ALERT_GAP_S * crate::TICK_HZ as f32) as u64;
+                        if tick.saturating_sub(st.eco.last_hit) > gap || st.eco.last_hit == 0 {
+                            alert = Some((st.kind, st.pos));
+                        }
                         st.eco.last_hit = tick;
                     }
                     shock = st.addon == Addon::Electric && st.eco.built;
+                }
+                if let Some((kind, p)) = alert {
+                    let y = world.terrain.height_at(p);
+                    world.events.push(Event::UnderAttack {
+                        id,
+                        kind,
+                        at: [p.x, y, p.y],
+                    });
                 }
                 // An electrified wall shocks what strikes it.
                 if shock {

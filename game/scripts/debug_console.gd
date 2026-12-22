@@ -15,6 +15,7 @@ const HELP := """Commands:
   debug on|off                 debug mode: endless resources, instant builds (F8)
   fortress                     milestone 2 test base: wall ring, guns never run dry
   wave <count>                 a wave of drones now, split over the spawn nodes
+  nextwave <seconds>           move the next scheduled wave to that many seconds from now
   stress <count>               remove all Hive, then wave <count>
   spawning on|off              scheduled spawning (trickle and waves)
   kill hive|colony             remove every unit of a side
@@ -112,6 +113,11 @@ func run(text: String) -> String:
 				return "usage: wave <count>"
 			battle.wave(int(a[1]))
 			return "wave of %d drones" % int(a[1])
+		"nextwave":
+			if a.size() < 2:
+				return "usage: nextwave <seconds>"
+			battle.wave_in(float(a[1]))
+			return "next wave in %d s" % int(a[1])
 		"stress":
 			if a.size() < 2:
 				return "usage: stress <count>"

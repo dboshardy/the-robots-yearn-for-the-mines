@@ -11,6 +11,9 @@ const M := preload("res://scripts/models.gd")
 const FX := preload("res://scripts/defenses/fx.gd")
 const P := preload("res://scripts/palette.gd")
 
+## Receives alert events (see alerts.gd), when set.
+var alerts: Node
+
 const MAX_TRACERS := 800
 const MAX_BITS := 4000
 const MAX_CORPSES := 3000
@@ -125,6 +128,8 @@ func consume(battle: Battle) -> void:
 		var sub := int(e[i + 1])
 		var a := Vector3(e[i + 2], e[i + 3], e[i + 4])
 		var b := Vector3(e[i + 5], e[i + 6], e[i + 7])
+		if alerts and type in [2, 3, 7, 8]:
+			alerts.on_event(type, sub, a, e[i + 9])
 		match type:
 			0:
 				_shot(sub, a, b)

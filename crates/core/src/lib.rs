@@ -23,6 +23,7 @@ pub mod snapshot;
 pub mod spawner;
 pub mod structures;
 pub mod terrain;
+pub mod threats;
 pub mod tick;
 pub mod units;
 pub mod upgrades;

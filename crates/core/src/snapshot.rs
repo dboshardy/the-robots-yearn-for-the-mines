@@ -238,6 +238,9 @@ pub struct Snapshot {
     pub research: ResearchState,
     /// Fog of war per cell (see `fog`), and whether it is off.
     pub fog: Vec<u8>,
+    /// Spawn nodes as the colony knows them, and Hive groups in sight.
+    pub threats: Vec<crate::threats::Threat>,
+    pub groups: Vec<crate::threats::Group>,
     pub fog_off: bool,
 }
 
@@ -381,6 +384,8 @@ impl Snapshot {
             prod_total: world.prod.total,
             research: world.research.clone(),
             fog: world.fog.state.clone(),
+            threats: world.threats(),
+            groups: world.seen_groups(),
             fog_off: world.fog.off,
         }
     }

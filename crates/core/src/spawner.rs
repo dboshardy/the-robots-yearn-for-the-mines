@@ -76,6 +76,8 @@ pub struct Spawner {
     pub nodes: Vec<SpawnNode>,
     /// Off until the battle turns it on (tests and the stress scene keep it off).
     pub enabled: bool,
+    /// Waves launched by the last `tick`: (node position, count).
+    pub launched: Vec<(V2, u32)>,
     rng: Rng,
 }
 
@@ -111,6 +113,7 @@ impl Spawner {
             config,
             nodes,
             enabled: false,
+            launched: Vec::new(),
             rng,
         }
     }
@@ -147,6 +150,7 @@ impl Spawner {
             if tick >= n.next_wave {
                 let count = self.config.wave_size(n.waves_sent);
                 out.push((n.kind, n.pos, count, wave_spread(count)));
+                self.launched.push((n.pos, count));
                 n.waves_sent += 1;
                 let j = self.config.jitter;
                 let gap = self.config.wave_interval_s * (1.0 + self.rng.range(-j, j));

@@ -418,7 +418,8 @@ func _draw_selection(font: Font) -> void:
 		lines.append(line)
 	var w := 280.0
 	var h := 12.0 + lines.size() * 20.0
-	var box := Rect2(Vector2(10, size.y - h - 46), Vector2(w, h))
+	# Right of the minimap.
+	var box := Rect2(Vector2(232, size.y - h - 46), Vector2(w, h))
 	draw_rect(box, Color(0, 0, 0, 0.72))
 	for i in lines.size():
 		draw_string(font, box.position + Vector2(10, 20 + i * 20), lines[i], HORIZONTAL_ALIGNMENT_LEFT, -1,

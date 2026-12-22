@@ -64,6 +64,15 @@ pub enum Event {
         ability: crate::abilities::Ability,
         at: [f32; 3],
     },
+    /// A spawn node launched a wave of `count`.
+    WaveLaunched { at: [f32; 3], count: u32 },
+    /// The Hive struck a structure that had not been struck for a while
+    /// (see `threats::ATTACK_ALERT_GAP_S`).
+    UnderAttack {
+        id: u32,
+        kind: StructKind,
+        at: [f32; 3],
+    },
 }
 
 pub struct World {
@@ -392,9 +401,21 @@ impl World {
             Command::QueueUnit { factory, kind } => self.queue_unit(*factory, *kind),
             Command::CancelUnit(factory) => self.cancel_unit(*factory),
             Command::SetSpawning(on) => self.spawner.enabled = *on,
+            Command::WaveIn(secs) => {
+                let at = self.tick + (secs.max(0.0) * crate::TICK_HZ as f32) as u64;
+                for n in &mut self.spawner.nodes {
+                    n.next_wave = at;
+                }
+            }
             Command::Wave(count) => {
                 for (kind, at, n, spread) in self.spawner.wave_now(*count) {
                     self.spawn_group(kind, at, n, spread);
+                    // Commands run before the tick clears its events.
+                    let y = self.terrain.height_at(at);
+                    self.queued_events.push(Event::WaveLaunched {
+                        at: [at.x, y, at.y],
+                        count: n,
+                    });
                 }
             }
         }
@@ -855,6 +876,13 @@ impl World {
         let tick = self.tick;
         for (kind, at, n, spread) in self.spawner.tick(tick) {
             self.spawn_group(kind, at, n, spread);
+        }
+        for (at, count) in std::mem::take(&mut self.spawner.launched) {
+            let y = self.terrain.height_at(at);
+            self.events.push(Event::WaveLaunched {
+                at: [at.x, y, at.y],
+                count,
+            });
         }
     }
 

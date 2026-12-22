@@ -28,6 +28,8 @@ const M := preload("res://scripts/models.gd")
 const K := preload("res://scripts/model_kit.gd")
 const P := preload("res://scripts/palette.gd")
 const TUTORIAL := preload("res://scripts/tutorial.gd")
+const MINIMAP := preload("res://scripts/minimap.gd")
+const ALERTS := preload("res://scripts/alerts.gd")
 
 var battle := Battle.new()
 var units: UnitLayer
@@ -45,6 +47,8 @@ var rig: CameraRig
 var console: DebugConsole
 var overlay: DebugOverlay
 var tutorial: PanelContainer
+var minimap: Control
+var alerts: Control
 var _args := {}
 var _seed := 1
 var _done := false
@@ -103,6 +107,9 @@ func _start_battle(threads: int) -> void:
 ## Landing from launch arguments, and the overview camera until then.
 func _after_start() -> void:
 	map_layer.set_landed(false)
+	minimap.visible = false
+	alerts.enabled = false
+	alerts.entries.clear()
 	build.enabled = false
 	build._update_bar()
 	hud.inspect_id = -1
@@ -141,6 +148,10 @@ func _on_landed(site: int) -> void:
 	build._update_bar()
 	if not (_args.has("smoke") or _args.has("shot")):
 		tutorial.on_landed()
+	minimap.selection = selection
+	minimap.build()
+	minimap.visible = true
+	alerts.enabled = true
 	if site >= 0 and site < map_layer.sites.size():
 		var s: Dictionary = map_layer.sites[site]
 		rig.home = Vector3(s.x, 0, s.z)
@@ -300,6 +311,19 @@ func _build_ui() -> void:
 	layer.add_child(box)
 	layer.move_child(box, 0)
 	layer.add_child(console)
+	alerts = ALERTS.new()
+	alerts.battle = battle
+	alerts.camera = rig.camera
+	alerts.rig = rig
+	layer.add_child(alerts)
+	layer.move_child(alerts, 1)
+	fx.alerts = alerts
+	minimap = MINIMAP.new()
+	minimap.battle = battle
+	minimap.structures = structures
+	minimap.rig = rig
+	minimap.alerts = alerts
+	layer.add_child(minimap)
 	tutorial = TUTORIAL.new()
 	tutorial.structures = structures
 	layer.add_child(tutorial)
