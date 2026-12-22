@@ -410,6 +410,9 @@ pub struct BeltPlan {
     pub cost: f32,
 }
 
+/// A wall end within this distance of a node on the network builds from it.
+const WALL_NODE_JOIN: f32 = 4.0;
+
 /// Snap distance for conveyor ends to belt ends, meters.
 const BELT_SNAP: f32 = 2.0;
 
@@ -621,6 +624,7 @@ impl World {
 
     /// Recomputes which item kinds each node and belt wants and provides.
     pub fn recompute_links(&mut self) {
+        self.recompute_net();
         let n = self.structures.len();
         let mut wants = vec![0u8; n];
         let mut prov = vec![0u8; n];
@@ -976,13 +980,75 @@ impl World {
         self.statuses();
     }
 
+    /// Which structures the conveyor network joins to the Core, by id:
+    /// conveyors (built or not) and the nodes at their ends, followed both
+    /// ways from the Core.
+    pub(crate) fn recompute_net(&mut self) {
+        let n = self.structures.len();
+        let mut adj: Vec<Vec<u32>> = vec![Vec::new(); n];
+        for s in self.structures.iter().flatten() {
+            if let Some(b) = &s.eco.belt {
+                for l in [b.from, b.to] {
+                    if let Link::Node(x) | Link::Belt(x) = l {
+                        if (x as usize) < n {
+                            adj[s.id as usize].push(x);
+                            adj[x as usize].push(s.id);
+                        }
+                    }
+                }
+            }
+        }
+        let mut on = vec![false; n];
+        let mut stack: Vec<u32> = self.core_id.into_iter().collect();
+        while let Some(id) = stack.pop() {
+            if std::mem::replace(&mut on[id as usize], true) {
+                continue;
+            }
+            stack.extend(
+                adj[id as usize]
+                    .iter()
+                    .copied()
+                    .filter(|x| !on[*x as usize]),
+            );
+        }
+        self.on_net = on;
+    }
+
+    /// Whether a structure is joined to the Core by conveyor.
+    pub fn on_net(&self, id: u32) -> bool {
+        self.on_net.get(id as usize).copied().unwrap_or(false)
+    }
+
     /// Where a site of `kind` at `p` draws ore from. Conveyors and depots
     /// build from the Core's store anywhere: they are how the colony
-    /// reaches out. Everything else needs the Core or a built depot in
-    /// reach; of several depots, the best stocked.
+    /// reaches out. So does any site the conveyor network joins to the
+    /// Core. Everything else needs the Core or a built depot in reach; of
+    /// several depots, the best stocked.
     pub fn source_for(&self, kind: StructKind, p: V2) -> Option<Source> {
         if matches!(kind, StructKind::Conveyor | StructKind::Depot) || self.debug {
             return Some(Source::Bank);
+        }
+        let here = self
+            .structures
+            .iter()
+            .flatten()
+            .find(|s| s.kind == kind && s.pos == p);
+        if let Some(h) = here {
+            if self.on_net(h.id) {
+                return Some(Source::Bank);
+            }
+            // A wall builds from the network when an end meets a gun or
+            // building on it.
+            if kind == StructKind::Wall
+                && self.structures.iter().flatten().any(|o| {
+                    o.kind != StructKind::Wall
+                        && o.kind != StructKind::Conveyor
+                        && self.on_net(o.id)
+                        && (o.pos.dist(h.a) <= WALL_NODE_JOIN || o.pos.dist(h.b) <= WALL_NODE_JOIN)
+                })
+            {
+                return Some(Source::Bank);
+            }
         }
         if self.core_id.is_some() && p.dist(self.core_pos) <= CORE_REACH {
             return Some(Source::Bank);
@@ -2076,5 +2142,30 @@ mod tests {
         let (oa, ob) = (ore(&w, da), ore(&w, db));
         run(&mut w, 10.0);
         assert_eq!((ore(&w, da), ore(&w, db)), (oa, ob));
+    }
+
+    #[test]
+    fn a_site_joined_by_conveyor_builds_from_the_core() {
+        let mut w = landed();
+        w.apply(&Command::SetSpawning(false));
+        let core = w.core_id.unwrap();
+        // Core -> hub at 30 m (in reach) -> hub at 72 m (past the 64 m reach).
+        w.apply(&Command::Debug(true));
+        let mid = V2::new(-12.0, -28.0);
+        let far = V2::new(-28.0, -66.0);
+        let first = put(&mut w, StructKind::Hub, mid, mid);
+        run(&mut w, 0.1);
+        w.apply(&Command::Debug(false));
+        let hub = put(&mut w, StructKind::Hub, far, far);
+        let p = w.structure(hub).unwrap().pos;
+        assert_eq!(w.source_for(StructKind::Hub, p), None);
+        put(&mut w, StructKind::Conveyor, V2::ZERO, mid);
+        put(&mut w, StructKind::Conveyor, mid, far);
+        let _ = first;
+        run(&mut w, 0.2);
+        assert!(w.on_net(hub) && w.on_net(core));
+        assert_eq!(w.source_for(StructKind::Hub, p), Some(Source::Bank));
+        run(&mut w, 120.0);
+        assert!(w.structure(hub).unwrap().eco.built, "joined site not built");
     }
 }

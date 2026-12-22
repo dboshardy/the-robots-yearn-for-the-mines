@@ -68,10 +68,11 @@ Other targets: `make help`. The ones you will use most:
   is dim, and only ground in sight now is lit. Hive units outside sight are
   not drawn. Colony units, structures and flares give sight; guns see as
   far as they shoot. Fog is off in debug mode (F8).
-- Supply reach: a site builds from the Core's store within 64 m of the Core,
-  or from a built depot's ore stock within 32 m of the depot. Conveyors and
-  depots build from the Core's store anywhere. Sites with neither show OUT OF
-  REACH.
+- Supply reach: a site builds from the Core's store when the conveyor
+  network joins it to the Core (a wall: when an end is within 4 m of a gun or
+  building on the network), within 64 m of the Core, or from a built depot's
+  ore stock within 32 m of the depot. Conveyors and depots build from the
+  Core's store anywhere. Other sites show "not supplied" and the reach rings.
 - Depots fill from conveyors up to a target stock of ore and ammunition
   crates, and hand crates to guns within 32 m that fall below 70%.
 - Upgrades: guns and walls go to level 3, hubs to level 3 (5 then 8 ports
@@ -116,12 +117,9 @@ Other targets: `make help`. The ones you will use most:
 | Number | select that control group; press twice quickly to center the camera on it |
 | Esc | clear the selection, or cancel an order waiting for a click |
 | 1-4 or click a marker (before landing) | land at that site |
-| B | open the build menu; then: |
-| 1 / 2 / 3 / 4 | wall, machine gun, autocannon, mortar |
-| 5 / 6 | conveyor, hub |
-| 7 / 8 / 9 / 0 | small drill, large drill, crystal drill, munitions plant |
-| F / M / L | small, medium, large robotics factory (the large one also costs 200 crystals) |
-| D | depot |
+| B | defense and logistics menu: W wall, G machine gun, A autocannon, M mortar, C conveyor, H hub, D depot |
+| V | mining and production menu: S small drill, L large drill, C crystal drill, P munitions plant, F small robotics factory, M medium, H heavy (large, also 200 crystals) |
+| | Both menus show as buttons on the command card (bottom right) with key and cost; unaffordable ones are grey with the reason in the tooltip. With nothing selected the card has B, V and X buttons. B or V while placing returns to that menu. |
 | X | demolish mode (half the ore spent comes back) |
 | Left drag (wall, conveyor) | draw it; snaps to 15 degrees; wall ends snap to wall ends and guns, conveyor ends to buildings and conveyor ends |
 | G / Ctrl (wall, conveyor) | snapping on or off / free angle while held |
@@ -141,8 +139,8 @@ Other targets: `make help`. The ones you will use most:
 | Q / W / E (factory shown) | queue a unit: small factory builder bot, scout, anti-swarm unit; medium walker; large heavy walker |
 | C (factory shown) | cancel the last queued unit (its cost comes back) |
 | U (gun, wall or hub shown) | upgrade one level |
-| U / V (conveyor shown) | add a parallel line / raise its speed |
-| W / O / C / V / Z (wall shown) | add-on: concertina wire, obstacles, claymores, bouncing betties, electrified |
+| U / S (conveyor shown) | add a parallel line / raise its speed |
+| W / O / C / E / Z (wall shown) | add-on: concertina wire, obstacles, claymores, bouncing betties, electrified |
 | Backspace (structure shown) | cancel the upgrade in progress (its cost comes back) |
 | R / D / A / W / S / E (Core shown) | research turret range, turret damage, turret health and armor, wall durability, conveyor speed, conveyor durability |
 | Backspace (Core shown) | cancel the research in progress |

@@ -1214,17 +1214,34 @@ impl Battle {
         Vector2::new(CORE_REACH, DEPOT_REACH)
     }
 
-    /// Whether a site of `kind` at (x, z) has the Core or a built depot in
-    /// reach to build from.
+    /// Whether a site of `kind` at (x, z) can build: the Core or a built
+    /// depot in reach, or (with `linked`) the conveyor Auto placement lays
+    /// joins it to a node on the network.
     #[func]
-    fn in_reach(&self, kind: GString, x: f32, z: f32) -> bool {
-        let Some(s) = &self.snap else {
+    fn in_reach(&self, kind: GString, x: f32, z: f32, linked: bool) -> bool {
+        let (Some(r), Some(s)) = (&self.runner, &self.snap) else {
             return false;
         };
         if s.debug || matches!(kind.to_string().as_str(), "conveyor" | "depot") {
             return true;
         }
         let p = V2::new(x, z);
+        if linked {
+            if let Some(k) = StructKind::from_name(&kind.to_string()) {
+                if let Some(plan) = plan_link(r.terrain(), &s.cell_kind, &s.structures, k, p) {
+                    let other = match (plan.from, plan.to) {
+                        (Link::Node(a), Link::Node(b)) => [a, b],
+                        _ => [u32::MAX, u32::MAX],
+                    };
+                    if s.structures
+                        .iter()
+                        .any(|v| other.contains(&v.id) && v.on_net)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
         s.structures.iter().any(|v| {
             let at = V2::new(v.pos[0], v.pos[2]);
             match v.kind {

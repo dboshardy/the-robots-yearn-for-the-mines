@@ -68,6 +68,8 @@ pub struct StructView {
     /// Conveyors: nothing feeds the start / the end leads nowhere.
     pub start_free: bool,
     pub end_free: bool,
+    /// Joined to the Core by conveyor.
+    pub on_net: bool,
     pub wants: u8,
     pub provides: u8,
     /// Factories: units queued and progress on the first.
@@ -118,6 +120,7 @@ impl StructView {
             None => (false, false, 0.0),
         };
         StructView {
+            on_net: false,
             id: s.id,
             kind: s.kind,
             pos: [s.pos.x, t.height_at(s.pos), s.pos.y],

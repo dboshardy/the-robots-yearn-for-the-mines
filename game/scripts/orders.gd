@@ -21,8 +21,8 @@ extends Node3D
 ## ore target by 50, E and R the crate target by 4.
 ## Factories: Q, W, E queue the units the factory builds, C cancels the last.
 ## Upgrades: U raises a gun's, wall's or hub's level, or adds a conveyor
-## line; V speeds a conveyor up. Walls take one add-on: W concertina wire,
-## O obstacles, C claymores, V bouncing betties, Z electrified. Backspace
+## line; S speeds a conveyor up. Walls take one add-on: W concertina wire,
+## O obstacles, C claymores, E bouncing betties, Z electrified. Backspace
 ## cancels an upgrade in progress (its cost comes back).
 ## Core: research R range, D damage, A health and armor, W wall durability,
 ## S conveyor speed, E conveyor durability; Backspace cancels it.
@@ -50,7 +50,7 @@ const ADDONS := [
 	[KEY_W, "W", "concertina", "Wire", "Two strips of wire outside the wall: the Hive crossing it is slowed by half and cut."],
 	[KEY_O, "O", "obstacles", "Obstacles", "Two rows of steel obstacles outside the wall: the Hive is slowed most and paths around them."],
 	[KEY_C, "C", "claymore", "Claymores", "Directional mines outside the wall that fire outward once at the Hive in front. Crew rearm them."],
-	[KEY_V, "V", "betty", "Betties", "Mines outside the wall that burst at waist height when the Hive steps close. Crew rearm them."],
+	[KEY_E, "E", "betty", "Betties", "Mines outside the wall that burst at waist height when the Hive steps close. Crew rearm them."],
 	[KEY_Z, "Z", "electric", "Electrified", "Shocks whatever strikes the wall."],
 ]
 ## Research topics in game_core::upgrades::Research order: key, key text,
@@ -103,6 +103,10 @@ func _inspected() -> Dictionary:
 ## Buttons for the HUD's command card: [key text, label, tooltip, action].
 func card() -> Array:
 	var out := []
+	if build.in_menu():
+		return build.menu_buttons()
+	if build.placing():
+		return out
 	if not selection.selected.is_empty():
 		out.append(["RMB", "Move", "Right click a point (Shift: add a waypoint). M then click works too.", "move"])
 		out.append(["H", "Hold ground", "Stay here and fight anything that comes close.", "hold"])
@@ -112,7 +116,12 @@ func card() -> Array:
 		_ability_card(out)
 		return out
 	var r := _inspected()
-	if r.is_empty() or not r.built:
+	if r.is_empty():
+		out.append(["B", "Defense", "Defense and logistics: walls, guns, conveyors, hubs, depots.", "menu_b"])
+		out.append(["V", "Production", "Mining and production: drills, munitions plant, robotics factories.", "menu_v"])
+		out.append(["X", "Demolish", "Click a structure to remove it; half its ore comes back.", "demolish"])
+		return out
+	if not r.built:
 		return out
 	if r.kind == "core":
 		_research_card(out)
@@ -249,7 +258,7 @@ func _upgrade_card(r: Dictionary, out: Array) -> void:
 	if r.kind == "conveyor":
 		var c := battle.upgrade_cost(id, "speed")
 		if c.x >= 0.0:
-			out.append(["V", "Speed", "Speed %d of 3: items move faster. %s." % [int(r.speed_level) + 1, _price(c.x, c.y)], "up:speed"])
+			out.append(["S", "Speed", "Speed %d of 3: items move faster. %s." % [int(r.speed_level) + 1, _price(c.x, c.y)], "up:speed"])
 	if r.kind == "wall":
 		for a in ADDONS:
 			var c := battle.upgrade_cost(id, a[2])
@@ -355,7 +364,7 @@ func _key(k: InputEventKey) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	var g := GROUP_KEYS.find(code)
-	if g >= 0 and not build.placing() and build.mode != "menu":
+	if g >= 0 and not build.placing() and not build.in_menu():
 		_group_key(g, k.ctrl_pressed or k.meta_pressed, k.shift_pressed)
 		get_viewport().set_input_as_handled()
 		return
@@ -424,7 +433,7 @@ func _upgrade_key(r: Dictionary, code: int) -> String:
 		return "cancelup" if int(r.upgrading) != 0 else ""
 	if code == KEY_U and r.kind in GUNS + ["wall", "hub", "conveyor"]:
 		return "up:level"
-	if code == KEY_V and r.kind == "conveyor":
+	if code == KEY_S and r.kind == "conveyor":
 		return "up:speed"
 	if r.kind == "wall":
 		for a in ADDONS:
@@ -441,6 +450,15 @@ func _act(a: String, _shift: bool) -> void:
 		_use_ability(a.substr(8) if a.begins_with("ability:") else "")
 		return
 	if a == "wait":
+		return
+	if a.begins_with("build:"):
+		build.choose(a.substr(6))
+		return
+	if a in ["menu_b", "menu_v", "demolish"]:
+		build._set_mode(a)
+		return
+	if a == "menu_close":
+		build._set_mode("")
 		return
 	if a.begins_with("unit:"):
 		battle.queue_unit(id, a.substr(5))
@@ -586,6 +604,7 @@ func _process(_delta: float) -> void:
 	if pending in ["move", "patrol", "guard", "flare"] and not has_units:
 		_cancel()
 	hud.card_buttons = card()
+	hud.card_title = String(build.MENU_NAMES.get(build.mode, ""))
 	hud.pending_text = _pending_text()
 	_draw_overlay()
 

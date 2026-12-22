@@ -99,6 +99,8 @@ pub struct World {
     pub events: Vec<Event>,
     /// Events from commands, added to the next tick's events.
     pub queued_events: Vec<Event>,
+    /// Per structure id: joined to the Core by conveyor (see `source_for`).
+    pub on_net: Vec<bool>,
     /// Fog of war.
     pub fog: crate::fog::Fog,
     /// The Core was destroyed.
@@ -190,6 +192,7 @@ impl World {
             events: Vec::new(),
             queued_events: Vec::new(),
             fog: crate::fog::Fog::new(terrain.half),
+            on_net: Vec::new(),
             defeated: false,
             won: false,
             extraction_target: crate::map::EXTRACTION_TARGET,
@@ -546,7 +549,11 @@ impl World {
         self.structures
             .iter()
             .flatten()
-            .map(|s| StructView::of(s, &self.terrain))
+            .map(|s| {
+                let mut v = StructView::of(s, &self.terrain);
+                v.on_net = self.on_net(s.id);
+                v
+            })
             .collect()
     }
 
