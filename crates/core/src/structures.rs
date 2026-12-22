@@ -302,6 +302,10 @@ pub struct Structure {
     pub upgrade: Option<crate::upgrades::UpgradeJob>,
     /// Stat multipliers from upgrades and research.
     pub mods: crate::upgrades::Mods,
+    /// Seconds until the gun's ability is ready again, and a barrage in
+    /// progress (see `abilities`).
+    pub ability_cd: f32,
+    pub barrage: Option<crate::abilities::Barrage>,
 }
 
 impl Structure {
@@ -346,6 +350,8 @@ impl Structure {
             mines: Vec::new(),
             upgrade: None,
             mods: crate::upgrades::Mods::default(),
+            ability_cd: 0.0,
+            barrage: None,
         }
     }
 

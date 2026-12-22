@@ -266,6 +266,9 @@ pub fn step(world: &mut World) -> StageTimes {
     let t0 = Instant::now();
     let mut times = StageTimes::default();
     world.events.clear();
+    let queued = std::mem::take(&mut world.queued_events);
+    world.events.extend(queued);
+    world.abilities_step();
 
     // Stage 0: flow fields for new orders and structure changes (parallel).
     world.update_fields();
@@ -509,6 +512,12 @@ pub fn step(world: &mut World) -> StageTimes {
                 } else {
                     1.0
                 };
+                // Sprint speeds a scout up.
+                let slow = if hive {
+                    slow
+                } else {
+                    crate::abilities::unit_speed(w, i)
+                };
                 desired = desired * slow;
                 let max = stats.speed * 1.25 * slow;
                 let vel = (u.vel[i] + (desired - u.vel[i]) * 0.5).clamp_len(max);
@@ -691,7 +700,10 @@ fn combat(world: &mut World, steered: &[Steer]) {
                         (0.0, std::f32::consts::PI),
                         armed,
                         &FireOrder::Free,
-                        Mods::default(),
+                        Mods {
+                            rate: crate::abilities::unit_rate(w, i),
+                            ..Mods::default()
+                        },
                     );
                     if armed && f.shot.is_none() && f.target != 0 {
                         // Ready and in range: fire without turning.
@@ -700,7 +712,7 @@ fn combat(world: &mut World, steered: &[Steer]) {
                                 let ws = weapon.stats();
                                 let tp = u.pos[j];
                                 f.shot = Some((u.pos[i], muzzle, tp, f.target));
-                                f.cooldown += 1.0 / ws.rate;
+                                f.cooldown += 1.0 / (ws.rate * crate::abilities::unit_rate(w, i));
                             }
                         }
                     }

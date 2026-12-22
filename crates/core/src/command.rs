@@ -37,6 +37,13 @@ pub enum Command {
         what: crate::upgrades::UpKind,
     },
     CancelUpgrade(u32),
+    /// Each listed unit uses its ability if it has one and it is ready.
+    Ability(Vec<UnitId>),
+    /// A mortar shells a point (Barrage ability).
+    Barrage {
+        id: u32,
+        at: V2,
+    },
     /// Walk back to the Core.
     Retreat(Vec<UnitId>),
     /// Set a gun's fire order.

@@ -128,6 +128,8 @@ func consume(battle: Battle) -> void:
 				_unit_died(sub, a, e[i + 8], int(e[i + 9]))
 			3:
 				_structure_died(Battle.struct_kind_name(sub), a)
+			5:
+				_ability(sub, a)
 			4:
 				_sparks(a, 2, Color(0.9, 0.5, 0.6), 2.5)
 	var shells := battle.shells()
@@ -180,6 +182,21 @@ func _impact(weapon: int, at: Vector3) -> void:
 			_sparks(at, 1, Color(0.8, 0.8, 0.8), 1.5)
 		_:
 			_sparks(at, 1, Color(1.0, 0.8, 0.4), 3.0)
+
+
+## Ability numbers match game_core::abilities::Ability.
+func _ability(ability: int, at: Vector3) -> void:
+	match ability:
+		0:  # Overdrive: a hot flash over the walker.
+			_sparks(at + Vector3(0, 2.4, 0), 8, Color(1.0, 0.45, 0.15), 4.0)
+		1:  # Sprint: a puff of dust.
+			for k in 4:
+				_add_bit(at + Vector3(0, 0.2, 0), Vector3(randf_range(-1, 1), 0.6, randf_range(-1, 1)),
+					0.6, 0.4, Color(0.6, 0.55, 0.5), false)
+		2:  # Emergency repair: a green ring of sparks, 12 m out.
+			for k in 24:
+				var d := Vector3.FORWARD.rotated(Vector3.UP, TAU * k / 24.0)
+				_add_bit(at + Vector3(0, 0.6, 0), d * 12.0, 1.0, 0.35, Color(0.35, 1.0, 0.5), false)
 
 
 func _unit_died(kind: int, at: Vector3, heading: float, weapon: int) -> void:

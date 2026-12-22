@@ -57,6 +57,11 @@ pub enum Event {
     },
     /// A drone struck something.
     Melee { at: [f32; 3] },
+    /// A unit used an ability.
+    Ability {
+        ability: crate::abilities::Ability,
+        at: [f32; 3],
+    },
 }
 
 pub struct World {
@@ -90,6 +95,8 @@ pub struct World {
     pub projectiles: Vec<Projectile>,
     /// Events of the last tick.
     pub events: Vec<Event>,
+    /// Events from commands, added to the next tick's events.
+    pub queued_events: Vec<Event>,
     /// The Core was destroyed.
     pub defeated: bool,
     /// The Core's store reached the extraction target.
@@ -177,6 +184,7 @@ impl World {
             fields_dirty: false,
             projectiles: Vec::new(),
             events: Vec::new(),
+            queued_events: Vec::new(),
             defeated: false,
             won: false,
             extraction_target: crate::map::EXTRACTION_TARGET,
@@ -345,6 +353,8 @@ impl World {
             Command::CancelResearch => self.cancel_research(),
             Command::Upgrade { id, what } => self.order_upgrade(*id, *what),
             Command::CancelUpgrade(id) => self.cancel_upgrade(*id),
+            Command::Ability(units) => self.use_ability(units),
+            Command::Barrage { id, at } => self.order_barrage(*id, *at),
             Command::Retreat(units) => {
                 let home = self.retreat_point();
                 self.order(units, Order::Move(home), false);

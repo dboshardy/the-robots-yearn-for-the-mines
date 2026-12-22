@@ -27,7 +27,8 @@ var battle: Battle
 ## on_wall, built, progress, status, mag, free_in, free_out, queue, queue_t,
 ## load, start_free, end_free, fire, site, filter, priority, stock_ore,
 ## stock_ammo, target_ore, target_ammo, level, speed_level, addon,
-## mines_armed, mines, upgrading, up_addon, up_progress, up_kit}.
+## mines_armed, mines, upgrading, up_addon, up_progress, up_kit, ability_cd,
+## barrage}.
 var records := {}
 var _built := {}  # id -> look the node was made for (built, level, add-on)
 static var _blueprint: StandardMaterial3D
@@ -89,6 +90,8 @@ func upload(battle: Battle) -> void:
 			"up_addon": int(f[i + 38]),
 			"up_progress": f[i + 39],
 			"up_kit": f[i + 40] > 0.5,
+			"ability_cd": f[i + 41],
+			"barrage": f[i + 42] > 0.5,
 		}
 		records[id] = r
 		seen[id] = true

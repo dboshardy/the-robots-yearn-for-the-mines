@@ -37,6 +37,9 @@ pub struct ColonyUnit {
     pub order: u8,
     /// Ammunition carried, 0 to 1 (1 for units that never run dry).
     pub ammo: f32,
+    /// Seconds until its ability is ready, and seconds left of its effect.
+    pub ability_cd: f32,
+    pub boost: f32,
 }
 
 /// A structure as the front end draws it.
@@ -96,6 +99,9 @@ pub struct StructView {
     pub up_addon: Addon,
     pub up_progress: f32,
     pub up_kit: bool,
+    /// Seconds until the gun's ability is ready; 1 while a barrage fires.
+    pub ability_cd: f32,
+    pub barrage: bool,
 }
 
 impl StructView {
@@ -167,6 +173,8 @@ impl StructView {
                 .upgrade
                 .map_or(0.0, |u| (u.paid / u.cost.max(1.0)).clamp(0.0, 1.0)),
             up_kit: s.upgrade.is_some_and(|u| u.kit),
+            ability_cd: s.ability_cd,
+            barrage: s.barrage.is_some(),
         }
     }
 }
@@ -295,6 +303,8 @@ impl Snapshot {
                     ammo: u.kind[i]
                         .magazine()
                         .map_or(1.0, |m| (u.ammo[i] / m).clamp(0.0, 1.0)),
+                    ability_cd: u.ability_cd[i],
+                    boost: u.boost[i],
                     order: match u.order[i] {
                         crate::units::Order::Idle => 0,
                         crate::units::Order::Move(_) => 1,

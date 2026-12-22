@@ -7,6 +7,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use game_core::abilities::Ability;
 use game_core::command::Command;
 use game_core::economy::{plan_belt, plan_link, Link, SiteStatus, CORE_REACH, DEPOT_REACH};
 use game_core::kinds::{Team, UnitKind};
@@ -45,7 +46,7 @@ impl Battle {
     const INSTANCE_FLOATS: i64 = INSTANCE_FLOATS as i64;
     /// Floats per structure in `structures`.
     #[constant]
-    const STRUCT_FLOATS: i64 = 41;
+    const STRUCT_FLOATS: i64 = 43;
     /// Floats per item in `items_buffer` (transform 12 + color 4).
     #[constant]
     const ITEM_FLOATS: i64 = 16;
@@ -387,6 +388,62 @@ impl Battle {
             })
     }
 
+    /// Per Colony unit, in the order of `colony_ids`: seconds until its
+    /// ability is ready, and seconds left of its effect.
+    #[func]
+    fn colony_abilities(&self) -> PackedVector2Array {
+        self.snap
+            .as_ref()
+            .map_or_else(PackedVector2Array::new, |s| {
+                s.colony
+                    .iter()
+                    .map(|c| Vector2::new(c.ability_cd, c.boost))
+                    .collect()
+            })
+    }
+
+    /// A unit kind's ability: `name` ("" for none), `cooldown` and
+    /// `duration` in seconds.
+    #[func]
+    fn unit_ability(kind: GString) -> VarDictionary {
+        let a = UnitKind::from_name(&kind.to_string()).and_then(Ability::of_unit);
+        Self::ability_dict(a)
+    }
+
+    /// A structure kind's ability, as `unit_ability`.
+    #[func]
+    fn structure_ability(kind: GString) -> VarDictionary {
+        let a = StructKind::from_name(&kind.to_string()).and_then(Ability::of_structure);
+        Self::ability_dict(a)
+    }
+
+    fn ability_dict(a: Option<Ability>) -> VarDictionary {
+        vdict! {
+            "name" => a.map_or("", |a| a.name()),
+            "cooldown" => a.map_or(0.0, |a| a.cooldown()),
+            "duration" => a.map_or(0.0, |a| a.duration()),
+        }
+    }
+
+    /// Each listed unit uses its ability if it has one and it is ready.
+    #[func]
+    fn use_ability(&self, ids: PackedInt64Array) {
+        if let Some(r) = &self.runner {
+            r.command(Command::Ability(to_ids(&ids)));
+        }
+    }
+
+    /// A mortar's Barrage on a point in its range.
+    #[func]
+    fn barrage(&self, id: i64, x: f32, z: f32) {
+        if let Some(r) = &self.runner {
+            r.command(Command::Barrage {
+                id: id as u32,
+                at: V2::new(x, z),
+            });
+        }
+    }
+
     /// Queues a builder bot at a factory.
     #[func]
     fn queue_bot(&self, factory: i64) {
@@ -620,7 +677,8 @@ impl Battle {
     /// crates in stock, depot ore and crate targets, upgrade level, conveyor
     /// speed level, wall add-on (see `addon_name`), mines armed, mines,
     /// upgrade in progress (0 none, 1 level, 2 speed, 3 add-on), the add-on
-    /// it fits, its progress, 1 if its kit is in place.
+    /// it fits, its progress, 1 if its kit is in place, seconds until its
+    /// ability is ready, 1 while a barrage fires.
     #[func]
     fn structures(&self) -> PackedFloat32Array {
         let Some(s) = &self.snap else {
@@ -670,6 +728,8 @@ impl Battle {
                 v.up_addon as u8 as f32,
                 v.up_progress,
                 if v.up_kit { 1.0 } else { 0.0 },
+                v.ability_cd,
+                if v.barrage { 1.0 } else { 0.0 },
             ]);
         }
         PackedFloat32Array::from(&out[..])
@@ -691,7 +751,8 @@ impl Battle {
     /// Events since the last call, `EVENT_FLOATS` floats each: type, sub,
     /// x0, y0, z0, x1, y1, z1, a, b. Types: 0 shot (sub weapon, from, to),
     /// 1 impact (sub weapon, at), 2 unit died (sub unit kind, at, a heading,
-    /// b weapon), 3 structure died (sub kind, at, b id), 4 melee strike (at).
+    /// b weapon), 3 structure died (sub kind, at, b id), 4 melee strike (at),
+    /// 5 ability used (sub: 0 overdrive, 1 sprint, 2 emergency repair, at).
     #[func]
     fn take_events(&self) -> PackedFloat32Array {
         let Some(r) = &self.runner else {
@@ -755,6 +816,18 @@ impl Battle {
                     id as f32,
                 ],
                 Event::Melee { at } => [4.0, 0.0, at[0], at[1], at[2], 0.0, 0.0, 0.0, 0.0, 0.0],
+                Event::Ability { ability, at } => [
+                    5.0,
+                    ability as u8 as f32,
+                    at[0],
+                    at[1],
+                    at[2],
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                ],
             };
             out.extend_from_slice(&rec);
         }

@@ -8,6 +8,7 @@
 //! The crate has no Godot types. The front end talks to it through
 //! [`runner::Runner`]: commands go in, [`snapshot::Snapshot`]s come out.
 
+pub mod abilities;
 pub mod command;
 pub mod economy;
 pub mod flow;
