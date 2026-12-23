@@ -28,7 +28,7 @@ var battle: Battle
 ## load, start_free, end_free, fire, site, filter, priority, stock_ore,
 ## stock_ammo, target_ore, target_ammo, level, speed_level, addon,
 ## mines_armed, mines, upgrading, up_addon, up_progress, up_kit, ability_cd,
-## barrage}.
+## barrage, spacing}.
 var records := {}
 var _built := {}  # id -> look the node was made for (built, level, add-on)
 static var _blueprint: StandardMaterial3D
@@ -92,6 +92,7 @@ func upload(battle: Battle) -> void:
 			"up_kit": f[i + 40] > 0.5,
 			"ability_cd": f[i + 41],
 			"barrage": f[i + 42] > 0.5,
+			"spacing": f[i + 43],
 		}
 		records[id] = r
 		seen[id] = true
@@ -171,6 +172,18 @@ func _create(id: int, r: Dictionary, battle: Battle) -> void:
 					root.add_child(e)
 			if r.built and int(r.addon) > 0:
 				_addon(root, r, mat, battle)
+		"trench":
+			var a: Vector2 = r.a
+			var b: Vector2 = r.b
+			var length := a.distance_to(b)
+			var pieces := maxi(1, ceili(length / WALL_PIECE - 0.15))
+			var d := (b - a) / pieces
+			var yaw := -atan2(d.y, d.x)
+			for k in pieces:
+				var c := a + d * (k + 0.5)
+				_place(root, "trench", mat, battle, c, yaw, Vector3(d.length() / WALL_PIECE * 1.01, 1, 1))
+		"mine_field":
+			_mine_field(id, root, r, mat, battle)
 		_:
 			var pos: Vector3 = r.pos
 			if r.on_wall:
@@ -262,6 +275,26 @@ func _wall_out(r: Dictionary) -> Vector2:
 	return n if ((a + b) * 0.5 - core).dot(n) >= 0.0 else -n
 
 
+## Border posts with warning tape around the field, and its armed mines.
+func _mine_field(id: int, root: Node3D, r: Dictionary, mat: Material, battle: Battle) -> void:
+	var lo: Vector2 = r.a
+	var hi: Vector2 = r.b
+	var corners := [lo, Vector2(hi.x, lo.y), hi, Vector2(lo.x, hi.y)]
+	for k in 4:
+		var p0: Vector2 = corners[k]
+		var p1: Vector2 = corners[(k + 1) % 4]
+		var n := maxi(1, ceili(p0.distance_to(p1) / 4.0))
+		var yaw := -atan2(p1.y - p0.y, p1.x - p0.x)
+		for j in n:
+			var q0 := p0.lerp(p1, float(j) / n)
+			var q1 := p0.lerp(p1, float(j + 1) / n)
+			_place(root, "field_post", mat, battle, q0, yaw, Vector3.ONE)
+			_place(root, "field_tape", mat, battle, (q0 + q1) * 0.5, yaw, Vector3(q0.distance_to(q1), 1, 1))
+	for m in battle.field_mines(id):
+		if m.z > 0.5:
+			_place(root, "field_mine", mat, battle, Vector2(m.x, m.y), 0.0, Vector3.ONE)
+
+
 ## Wire, obstacles or mines outside a wall.
 func _addon(root: Node3D, r: Dictionary, mat: Material, battle: Battle) -> void:
 	var a: Vector2 = r.a
@@ -333,8 +366,12 @@ func structure_near(p: Vector2, radius: float) -> int:
 	for id in records:
 		var r: Dictionary = records[id]
 		var d: float
-		if r.kind == "wall" or r.kind == "conveyor":
+		if r.kind == "wall" or r.kind == "conveyor" or r.kind == "trench":
 			d = p.distance_to(Geometry2D.get_closest_point_to_segment(p, r.a, r.b))
+		elif r.kind == "mine_field":
+			var lo: Vector2 = r.a
+			var hi: Vector2 = r.b
+			d = p.distance_to(p.clamp(lo, hi))
 		else:
 			d = p.distance_to(Vector2(r.pos.x, r.pos.z))
 		if d < best_d:

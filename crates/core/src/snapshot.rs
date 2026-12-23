@@ -96,6 +96,10 @@ pub struct StructView {
     /// Mines armed, of all mines on the wall.
     pub mines_armed: u8,
     pub mines: u8,
+    /// Mine fields: meters between mines, and which mines are armed (bit
+    /// k of word k / 64).
+    pub spacing: f32,
+    pub mine_mask: [u64; 3],
     /// Upgrade in progress: 0 none, 1 level, 2 speed, 3 add-on; the add-on
     /// it fits; progress 0 to 1 (0 until the kit arrives); kit in place.
     pub upgrading: u8,
@@ -163,6 +167,16 @@ impl StructView {
             addon: s.addon,
             mines_armed: s.mines.iter().filter(|m| **m).count() as u8,
             mines: s.mines.len() as u8,
+            spacing: s.spacing,
+            mine_mask: {
+                let mut m = [0u64; 3];
+                for (k, &on) in s.mines.iter().enumerate().take(192) {
+                    if on {
+                        m[k / 64] |= 1 << (k % 64);
+                    }
+                }
+                m
+            },
             upgrading: match s.upgrade.map(|u| u.what) {
                 None => 0,
                 Some(UpKind::Level) => 1,

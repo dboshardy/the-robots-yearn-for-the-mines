@@ -123,7 +123,7 @@ impl World {
                 }
                 let mut best: Option<(f32, u32, V2)> = None;
                 for s in self.structures.iter().flatten() {
-                    if s.kind == StructKind::Conveyor {
+                    if s.kind == StructKind::Conveyor || s.kind.on_ground() {
                         continue;
                     }
                     let (d, t) = point_segment(p, s.a, s.b);
@@ -192,10 +192,11 @@ impl World {
                 s.hp -= dmg / s.mods.armor;
             }
         }
-        let u = &mut self.units;
-        for j in 0..u.len() {
-            if u.team[j] == Team::Colony && u.pos[j].dist(at) <= r {
-                u.hp[j] -= BREACH_UNIT_DAMAGE;
+        for j in 0..self.units.len() {
+            if self.units.team[j] == Team::Colony && self.units.pos[j].dist(at) <= r {
+                let cover = self.cover_at(self.units.pos[j]);
+                let u = &mut self.units;
+                u.hp[j] -= BREACH_UNIT_DAMAGE * cover;
                 u.last_hit[j] = WeaponKind::Burst;
             }
         }
@@ -244,6 +245,7 @@ impl World {
         let mut best: Option<(usize, f32, V2, usize)> = None;
         for s in self.structures.iter().flatten() {
             if s.kind == StructKind::Wall
+                || s.kind.on_ground()
                 || s.kind == StructKind::Core
                 || s.kind == StructKind::Conveyor
                 || s.kind.weapon().is_some()

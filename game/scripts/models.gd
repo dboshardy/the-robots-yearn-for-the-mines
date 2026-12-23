@@ -54,6 +54,11 @@ static func parts_of(name: String) -> Array:
 		"builder_bot": return builder_bot()
 		"item": return item()
 		"wall": return wall()
+		"trench": return trench()
+		"field_mine": return field_mine()
+		"mine_field": return mine_field()
+		"field_post": return field_post()
+		"field_tape": return field_tape()
 		"autocannon": return autocannon()
 		"machine_gun": return machine_gun()
 		"mortar": return mortar()
@@ -510,6 +515,70 @@ static func wall() -> Array:
 	for k in 4:
 		parts.append(K.box(Vector3(1.2, 0.9, 0.5), Vector3(-3.3 + k * 2.2, 4.05, -0.65), P.CONCRETE))
 	return parts
+
+
+## Trench piece, 8 m along X and 2 m across: a dark dug floor with
+## duckboards, plank revetments and sandbag parapets on both edges.
+static func trench() -> Array:
+	var earth := Color(0.22, 0.18, 0.14)
+	var plank := Color(0.45, 0.34, 0.22)
+	var sand := Color(0.66, 0.58, 0.42)
+	var parts := [
+		K.box(Vector3(8.0, 0.04, 1.7), Vector3(0, 0.02, 0), earth),
+		K.box(Vector3(8.0, 0.05, 0.5), Vector3(0, 0.06, 0), plank),
+	]
+	for side in [-1.0, 1.0]:
+		parts.append(K.box(Vector3(8.0, 0.35, 0.08), Vector3(0, 0.18, side * 0.86), plank, Vector3(side * 12.0, 0, 0)))
+		for k in 7:
+			var x := -3.45 + k * 1.15
+			parts.append(K.box(Vector3(1.05, 0.3, 0.45), Vector3(x, 0.15, side * 1.15), sand))
+			if k % 2 == 0:
+				parts.append(K.box(Vector3(1.0, 0.26, 0.42), Vector3(x + 0.55, 0.42, side * 1.15), sand))
+	# Slats across the duckboard.
+	for k in 8:
+		parts.append(K.box(Vector3(0.12, 0.07, 0.55), Vector3(-3.5 + k * 1.0, 0.09, 0), earth.lightened(0.15)))
+	return parts
+
+
+## Buried mine of a mine field: a flat disc with a hazard pressure plate.
+static func field_mine() -> Array:
+	return [
+		K.cyl(0.38, 0.42, 0.07, Vector3(0, 0.035, 0), P.OLIVE_DARK, 10),
+		K.cyl(0.16, 0.16, 0.05, Vector3(0, 0.09, 0), P.HAZARD, 8),
+	]
+
+
+## Icon of a mine field: posts, tape and a few mines.
+static func mine_field() -> Array:
+	var parts := []
+	for c in [Vector3(-1.6, 0, -1.6), Vector3(1.6, 0, -1.6), Vector3(1.6, 0, 1.6), Vector3(-1.6, 0, 1.6)]:
+		for p in field_post():
+			var q: Dictionary = p.duplicate()
+			q.xform = Transform3D(q.xform.basis, q.xform.origin + c)
+			parts.append(q)
+	for x in [-1.6, 1.6]:
+		parts.append(K.box(Vector3(0.02, 0.06, 3.2), Vector3(x, 0.75, 0), P.HAZARD))
+	for z in [-1.6, 1.6]:
+		parts.append(K.box(Vector3(3.2, 0.06, 0.02), Vector3(0, 0.75, z), P.HAZARD))
+	for c in [Vector3(-0.7, 0, -0.6), Vector3(0.7, 0, -0.6), Vector3(0, 0, 0.7)]:
+		for p in field_mine():
+			var q: Dictionary = p.duplicate()
+			q.xform = Transform3D(q.xform.basis, q.xform.origin + c)
+			parts.append(q)
+	return parts
+
+
+## Border post of a mine field.
+static func field_post() -> Array:
+	return [
+		K.box(Vector3(0.12, 1.1, 0.12), Vector3(0, 0.55, 0), P.GUNMETAL_DARK),
+		K.box(Vector3(0.45, 0.32, 0.04), Vector3(0, 0.95, 0), Color(0.85, 0.18, 0.14)),
+	]
+
+
+## Warning tape between two posts, 1 m along X (scaled to length).
+static func field_tape() -> Array:
+	return [K.box(Vector3(1.0, 0.06, 0.02), Vector3(0, 0.75, 0), P.HAZARD)]
 
 
 static func autocannon() -> Array:

@@ -167,9 +167,13 @@ pub const WIRE_SLOW: f32 = 0.5;
 pub const OBSTACLE_SLOW: f32 = 0.35;
 /// Extra Hive path cost per obstacle cell.
 pub const OBSTACLE_COST: f32 = 12.0;
+/// `World::slow` code of a trench cell (1 wire, 2 obstacles).
+pub const TRENCH_CODE: u8 = 3;
 /// Mines go off when a Hive unit comes this close (claymore, betty).
 const CLAYMORE_TRIGGER: f32 = 8.0;
 const BETTY_TRIGGER: f32 = 3.5;
+/// A buried mine goes off when a Hive unit is this close.
+pub const MINE_TRIGGER: f32 = 2.0;
 /// Half angle of a claymore's blast cone.
 const CLAYMORE_HALF: f32 = 0.7;
 /// Rearming a mine costs this much ore, standing in for its ammunition.
@@ -511,9 +515,21 @@ impl World {
                 let a = s.a + out * off;
                 let b = s.b + out * off;
                 for c in crate::structures::wall_cells(&self.terrain, a, b) {
-                    if c < n && !self.terrain.blocked[c] && self.occupant[c] == 0 {
+                    if c < n
+                        && !self.terrain.blocked[c]
+                        && self.occupant[c] == 0
+                        && self.cell_kind[c] == crate::world::NO_STRUCT
+                    {
                         slow[c] = code;
                     }
+                }
+            }
+        }
+        // Built trenches.
+        for s in self.structures.iter().flatten() {
+            if s.kind == StructKind::Trench && s.eco.built {
+                for &c in &s.cells {
+                    slow[c] = TRENCH_CODE;
                 }
             }
         }
@@ -531,6 +547,14 @@ impl World {
         self.slow = std::sync::Arc::new(slow);
         if had || has {
             self.fields_dirty = true;
+        }
+    }
+
+    /// Damage factor for a Colony unit at `p`: less in a built trench.
+    pub fn cover_at(&self, p: V2) -> f32 {
+        match self.terrain.cell_of(p) {
+            Some(c) if self.slow.get(c) == Some(&TRENCH_CODE) => crate::structures::TRENCH_COVER,
+            _ => 1.0,
         }
     }
 
@@ -557,29 +581,43 @@ impl World {
         }
         let core = self.core_pos;
         let mut blasts: Vec<(WeaponKind, V2, V2)> = Vec::new();
+        let tick = self.tick;
         for s in self.structures.iter_mut().flatten() {
-            if !matches!(s.addon, Addon::Claymore | Addon::Betty) || !s.eco.built {
+            let field = s.kind == StructKind::MineField;
+            if !(field || matches!(s.addon, Addon::Claymore | Addon::Betty)) || !s.eco.built {
                 continue;
             }
-            let spots = mine_spots(s, core);
-            let out = wall_out(s, core);
+            if !s.mines.contains(&true) {
+                continue;
+            }
+            let (spots, out) = if field {
+                (
+                    crate::structures::field_mines(s.a, s.b, s.spacing),
+                    V2::new(1.0, 0.0),
+                )
+            } else {
+                (mine_spots(s, core), wall_out(s, core))
+            };
+            let (w, r) = if field {
+                (WeaponKind::Mine, MINE_TRIGGER)
+            } else if s.addon == Addon::Claymore {
+                (WeaponKind::Claymore, CLAYMORE_TRIGGER)
+            } else {
+                (WeaponKind::Betty, BETTY_TRIGGER)
+            };
             for (k, p) in spots.iter().enumerate() {
                 if !s.mines.get(k).copied().unwrap_or(false) {
                     continue;
                 }
-                let (w, r) = if s.addon == Addon::Claymore {
-                    (WeaponKind::Claymore, CLAYMORE_TRIGGER)
-                } else {
-                    (WeaponKind::Betty, BETTY_TRIGGER)
-                };
                 let u = &self.units;
                 let near = self.grid.nearest(*p, r, &u.pos, |j| {
                     j < u.len()
                         && u.team[j] == Team::Hive
-                        && (w == WeaponKind::Betty || (u.pos[j] - *p).dot(out) > 0.0)
+                        && (w != WeaponKind::Claymore || (u.pos[j] - *p).dot(out) > 0.0)
                 });
                 if near.is_some() {
                     s.mines[k] = false;
+                    s.eco.last_hit = tick;
                     blasts.push((w, *p, out));
                 }
             }
@@ -1018,5 +1056,167 @@ mod tests {
         });
         run(&mut w, 25.0);
         assert!(w.unit_ammo(id) > 0.5, "{}", w.unit_ammo(id));
+    }
+
+    /// Ticks a lone Hive unit of `kind` takes to walk from x = 66 to x = 52
+    /// toward the Core, with or without a trench across x = 58.
+    fn crossing_ticks(kind: UnitKind, trench: bool) -> usize {
+        let mut w = landed();
+        w.apply(&Command::Debug(true));
+        if trench {
+            let t = w
+                .place(
+                    StructKind::Trench,
+                    V2::new(58.0, -24.0),
+                    V2::new(58.0, 24.0),
+                    0.0,
+                )
+                .unwrap();
+            run(&mut w, 0.1);
+            assert!(w.structure(t).unwrap().eco.built);
+        }
+        w.apply(&Command::Debug(false));
+        let before = w.units.len();
+        w.apply(&Command::Spawn {
+            kind,
+            center: V2::new(66.0, 0.0),
+            count: 1,
+            spread: 0.0,
+        });
+        let id = w.units.id[before];
+        for t in 0..2000 {
+            step(&mut w);
+            let i = w.units.index_of(id).expect("alive");
+            if w.units.pos[i].x < 52.0 {
+                return t;
+            }
+        }
+        panic!("never crossed");
+    }
+
+    #[test]
+    fn trenches_hold_small_hive_units_longer_than_large_ones() {
+        let delay = |k| crossing_ticks(k, true) as f32 / crossing_ticks(k, false) as f32;
+        let drone = delay(UnitKind::Drone);
+        let warrior = delay(UnitKind::Warrior);
+        assert!(drone > 1.4, "drone {drone}");
+        assert!(
+            warrior > 1.02 && warrior < drone,
+            "warrior {warrior} drone {drone}"
+        );
+    }
+
+    #[test]
+    fn trenches_cover_colony_units_and_block_other_building() {
+        let mut w = landed();
+        w.apply(&Command::Debug(true));
+        let t = w
+            .place(
+                StructKind::Trench,
+                V2::new(58.0, -10.0),
+                V2::new(58.0, 10.0),
+                0.0,
+            )
+            .unwrap();
+        // Not covering until dug.
+        assert_eq!(w.cover_at(V2::new(58.5, 0.0)), 1.0);
+        run(&mut w, 0.1);
+        assert!(w.structure(t).unwrap().eco.built);
+        assert_eq!(
+            w.cover_at(V2::new(58.5, 0.0)),
+            crate::structures::TRENCH_COVER
+        );
+        assert_eq!(w.cover_at(V2::new(50.0, 0.0)), 1.0);
+        // Nothing else goes on a trench; units walk over it.
+        let wall = w.place(
+            StructKind::Wall,
+            V2::new(50.0, 0.0),
+            V2::new(66.0, 0.0),
+            0.0,
+        );
+        assert_eq!(wall, Err(crate::structures::PlaceError::Occupied));
+        let c = w.terrain.cell_of(V2::new(58.5, 0.0)).unwrap();
+        assert_eq!(w.occupant[c], 0);
+        // Demolished: the ground is free again.
+        w.apply(&Command::Demolish(t));
+        run(&mut w, 0.1);
+        assert_eq!(w.cover_at(V2::new(58.5, 0.0)), 1.0);
+        assert!(w
+            .place(
+                StructKind::Wall,
+                V2::new(50.0, 0.0),
+                V2::new(66.0, 0.0),
+                0.0
+            )
+            .is_ok());
+    }
+
+    #[test]
+    fn mine_fields_go_off_under_the_hive_and_crew_rearm_them() {
+        let mut w = landed();
+        w.apply(&Command::Debug(true));
+        let f = w
+            .place(
+                StructKind::MineField,
+                V2::new(46.0, -7.0),
+                V2::new(59.0, 7.0),
+                3.0,
+            )
+            .unwrap();
+        run(&mut w, 0.1);
+        w.apply(&Command::Debug(false));
+        let s = w.structure(f).unwrap();
+        let n = s.mines.len();
+        let spots = crate::structures::field_mines(s.a, s.b, s.spacing);
+        assert_eq!(n, spots.len());
+        assert!(n >= 16, "{n}");
+        assert!(s.mines.iter().all(|m| *m));
+        let d = hive_at(&mut w, spots[n / 2], 6);
+        run(&mut w, 0.5);
+        assert_eq!(alive(&w, &d), 0);
+        let armed = w.structure(f).unwrap().mines.iter().filter(|m| **m).count();
+        assert!(armed < n && armed > 0, "{armed} of {n}");
+        run(&mut w, 40.0);
+        assert!(w.structure(f).unwrap().mines.iter().all(|m| *m));
+    }
+
+    #[test]
+    fn mine_fields_snap_and_check_size() {
+        let mut w = landed();
+        let too_big = w.place(
+            StructKind::MineField,
+            V2::new(60.0, -20.0),
+            V2::new(100.0, 20.0),
+            0.0,
+        );
+        assert_eq!(too_big, Err(crate::structures::PlaceError::TooLong));
+        let f = w
+            .place(
+                StructKind::MineField,
+                V2::new(60.3, -5.2),
+                V2::new(70.1, 5.9),
+                0.0,
+            )
+            .unwrap();
+        let s = w.structure(f).unwrap();
+        let cell = w.terrain.cell;
+        for v in [s.a.x, s.a.y, s.b.x, s.b.y] {
+            let k = (v + w.terrain.half) / cell;
+            assert!((k - k.round()).abs() < 1e-4, "{v}");
+        }
+        assert_eq!(s.spacing, crate::structures::MINE_SPACING);
+        assert_eq!(
+            s.eco.cost,
+            crate::structures::field_mines(s.a, s.b, s.spacing).len() as f32
+                * crate::structures::MINE_ORE
+        );
+        // Not on top of another field.
+        let over = w.place(
+            StructKind::MineField,
+            V2::new(66.0, 0.0),
+            V2::new(76.0, 8.0),
+            0.0,
+        );
+        assert_eq!(over, Err(crate::structures::PlaceError::Occupied));
     }
 }

@@ -531,6 +531,13 @@ pub fn step(world: &mut World) -> StageTimes {
                     match terrain.cell_of(p).map(|c| w.slow[c]) {
                         Some(1) => WIRE_SLOW,
                         Some(2) => OBSTACLE_SLOW,
+                        Some(crate::upgrades::TRENCH_CODE) => {
+                            if stats.radius >= crate::structures::TRENCH_LARGE_RADIUS {
+                                crate::structures::TRENCH_SLOW_LARGE
+                            } else {
+                                crate::structures::TRENCH_SLOW_SMALL
+                            }
+                        }
                         _ => 1.0,
                     }
                 } else {
@@ -675,7 +682,7 @@ fn combat(world: &mut World, steered: &[Steer]) {
         let at = match s.hit {
             Strike::None => continue,
             Strike::Unit(j) => {
-                world.units.hp[j] -= damage;
+                world.units.hp[j] -= damage * world.cover_at(world.units.pos[j]);
                 world.units.pos[j]
             }
             Strike::Structure(id) => {
@@ -906,7 +913,11 @@ fn combat(world: &mut World, steered: &[Steer]) {
                 u.last_hit[j] = p.weapon;
             }
         } else if let Some(j) = u.index_of(UnitId::from_bits(p.target)) {
-            u.hp[j] -= p.damage;
+            let pos = u.pos[j];
+            let colony = u.team[j] == Team::Colony;
+            let cover = if colony { world.cover_at(pos) } else { 1.0 };
+            let u = &mut world.units;
+            u.hp[j] -= p.damage * cover;
             u.last_hit[j] = p.weapon;
         } else if p.structure != 0 {
             if let Some(Some(st)) = world.structures.get_mut(p.structure as usize - 1) {

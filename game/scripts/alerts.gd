@@ -27,6 +27,7 @@ const STRUCT_NAMES := {
 	"factory_small": "Small robotics factory", "conveyor": "Conveyor", "hub": "Hub",
 	"depot": "Depot", "factory_medium": "Medium robotics factory",
 	"factory_large": "Large robotics factory", "seismic_sensor": "Seismic sensor",
+	"trench": "Trench", "mine_field": "Mine field",
 }
 const C_TUNNEL := Color(1.0, 0.3, 0.2)
 

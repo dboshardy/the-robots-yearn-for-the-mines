@@ -33,6 +33,8 @@ pub enum WeaponKind {
     Spit = 12,
     /// A breacher going off on a wall.
     Burst = 13,
+    /// A buried mine in a mine field (see `upgrades::traps_step`).
+    Mine = 14,
 }
 
 #[derive(Clone, Debug)]
@@ -60,13 +62,13 @@ pub struct WeaponStats {
 }
 
 impl WeaponKind {
-    pub const COUNT: usize = 14;
+    pub const COUNT: usize = 15;
 
     pub fn from_u8(v: u8) -> Option<WeaponKind> {
         use WeaponKind::*;
         [
             MachineGun, Autocannon, Mortar, WalkerGun, Rifle, Claws, Scatter, Lance, Claymore,
-            Betty, Shock, Wire, Spit, Burst,
+            Betty, Shock, Wire, Spit, Burst, Mine,
         ]
         .get(v as usize)
         .copied()
@@ -238,6 +240,18 @@ const STATS: [WeaponStats; WeaponKind::COUNT] = [
         min_range: 0.0,
         rate: 0.0,
         damage: 1000.0,
+        splash: 4.0,
+        speed: 0.0,
+        flight: 0.0,
+        turn_rate: 0.0,
+        sweep: 0.0,
+    },
+    // Mine: buried charge, splash around it.
+    WeaponStats {
+        range: 0.0,
+        min_range: 0.0,
+        rate: 0.0,
+        damage: 150.0,
         splash: 4.0,
         speed: 0.0,
         flight: 0.0,

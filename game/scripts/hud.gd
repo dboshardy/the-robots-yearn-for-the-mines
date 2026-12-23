@@ -62,6 +62,7 @@ const NAMES := {
 	"factory_small": "Small robotics factory", "conveyor": "Conveyor", "hub": "Hub",
 	"depot": "Depot", "factory_medium": "Medium robotics factory",
 	"factory_large": "Large robotics factory", "seismic_sensor": "Seismic sensor",
+	"trench": "Trench", "mine_field": "Mine field",
 }
 
 var _defeat: PanelContainer
@@ -283,7 +284,7 @@ func _draw_panel(font: Font) -> void:
 		lines.append("Load %d%%" % roundi(float(r.load) * 100.0))
 		if r.end_free:
 			lines.append("End leads nowhere")
-	elif int(r.free_in) + int(r.free_out) > 0 or r.kind != "wall":
+	elif int(r.free_in) + int(r.free_out) > 0 or not r.kind in ["wall", "trench", "mine_field"]:
 		lines.append("Free ports: %d in, %d out" % [r.free_in, r.free_out])
 	if r.kind.begins_with("factory"):
 		lines.append("Queue %d/5   %d%%" % [r.queue, roundi(float(r.queue_t) * 100.0)])
@@ -295,6 +296,10 @@ func _draw_panel(font: Font) -> void:
 			lines.append("Level %d/3" % (int(r.level) + 1))
 		"conveyor":
 			lines.append("Lines %d/4   Speed %d/3" % [int(r.level) + 1, int(r.speed_level)])
+	if r.kind == "mine_field":
+		lines.append("Mines armed %d/%d   %.1f m apart" % [int(r.mines_armed), int(r.mines), float(r.spacing)])
+	if r.kind == "trench":
+		lines.append("Drones, breachers x0.2 speed; warriors, tunnelers x0.7; Colony units in it take half damage")
 	if int(r.addon) > 0:
 		var add := "Add-on: %s" % Battle.addon_name(int(r.addon)).capitalize()
 		if int(r.mines) > 0:

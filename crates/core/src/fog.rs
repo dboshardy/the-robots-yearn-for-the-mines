@@ -112,7 +112,8 @@ pub fn structure_sight(kind: StructKind, range_mod: f32) -> f32 {
     match kind {
         StructKind::Core => 70.0,
         StructKind::Depot => 32.0,
-        StructKind::Wall => 18.0,
+        StructKind::Wall | StructKind::Trench => 18.0,
+        StructKind::MineField => 12.0,
         StructKind::Conveyor => 8.0,
         _ => 20.0,
     }
@@ -142,7 +143,7 @@ impl World {
             }
         }
         for s in self.structures.iter().flatten() {
-            if s.kind == StructKind::Wall || s.kind == StructKind::Conveyor {
+            if s.kind.is_line() || s.kind == StructKind::Conveyor {
                 // Along the line, every 8 m.
                 let len = s.a.dist(s.b);
                 let steps = (len / 8.0).ceil().max(1.0) as usize;
