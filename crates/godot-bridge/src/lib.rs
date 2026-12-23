@@ -142,6 +142,41 @@ impl Battle {
             })
     }
 
+    /// Spawn nodes as the colony knows them: per node a dictionary with
+    /// `x`, `z` (exact only when `seen`), `bearing` from the Core (radians,
+    /// atan2 of z and x), `spread` (half-width of the arc it may come from;
+    /// 0 when seen), `seen`, `next_wave_s` and `next_size`.
+    #[func]
+    fn threats(&self) -> VarArray {
+        let mut out = VarArray::new();
+        if let Some(s) = &self.snap {
+            for t in &s.threats {
+                out.push(
+                    &vdict! {
+                        "x" => t.pos[0], "z" => t.pos[1], "bearing" => t.bearing,
+                        "spread" => t.spread, "seen" => t.seen,
+                        "next_wave_s" => t.next_wave_s, "next_size" => t.next_size as i64,
+                    }
+                    .to_variant(),
+                );
+            }
+        }
+        out
+    }
+
+    /// Hive groups in sight: (x, z, count) each, largest first.
+    #[func]
+    fn hive_groups(&self) -> PackedVector3Array {
+        self.snap
+            .as_ref()
+            .map_or_else(PackedVector3Array::new, |s| {
+                s.groups
+                    .iter()
+                    .map(|g| Vector3::new(g.at[0], g.at[1], g.count as f32))
+                    .collect()
+            })
+    }
+
     /// Ids of every Colony unit in the current snapshot.
     #[func]
     fn colony_ids(&self) -> PackedInt64Array {
@@ -851,6 +886,30 @@ impl Battle {
                 ],
                 Event::Melee { at } => [4.0, 0.0, at[0], at[1], at[2], 0.0, 0.0, 0.0, 0.0, 0.0],
                 Event::Flare { at } => [6.0, 0.0, at[0], at[1], at[2], 0.0, 0.0, 0.0, 0.0, 0.0],
+                Event::WaveLaunched { at, count } => [
+                    7.0,
+                    0.0,
+                    at[0],
+                    at[1],
+                    at[2],
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    count as f32,
+                ],
+                Event::UnderAttack { id, kind, at } => [
+                    8.0,
+                    kind as u8 as f32,
+                    at[0],
+                    at[1],
+                    at[2],
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    id as f32,
+                ],
                 Event::Ability { ability, at } => [
                     5.0,
                     ability as u8 as f32,
@@ -946,6 +1005,14 @@ impl Battle {
     fn set_spawning(&self, on: bool) {
         if let Some(r) = &self.runner {
             r.command(Command::SetSpawning(on));
+        }
+    }
+
+    /// Moves every spawn node's next scheduled wave to `secs` from now.
+    #[func]
+    fn wave_in(&self, secs: f32) {
+        if let Some(r) = &self.runner {
+            r.command(Command::WaveIn(secs));
         }
     }
 

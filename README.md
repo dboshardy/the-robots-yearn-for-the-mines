@@ -64,6 +64,21 @@ Other targets: `make help`. The ones you will use most:
   `crates/core/src/map.rs`). Each landing site's major vein holds three
   times that. Ore spent on building does not count.
 - Lose: the Core is destroyed.
+- Threat awareness:
+  - Minimap, bottom left: terrain, fog, structures, Colony units (green),
+    Hive groups in sight (red), alert pings, and the camera's view. Left
+    click or drag moves the camera; right click moves the selected units
+    (Shift queues).
+  - Threat arcs on the minimap point from the Core toward spawn nodes not
+    yet scouted (about 30 degrees each side); a scouted node shows as a
+    diamond. Arcs brighten when the node's wave is due within 30 s.
+  - Wave warning, top center, 30 s before a wave: size and direction.
+  - Arrows at the screen edge point to Hive groups in sight that are off
+    screen (with their count) and to spawn nodes whose wave is due or
+    launched in the last 20 s.
+  - Alert log above the minimap: wave launched, structure under attack
+    (once per structure per 10 s), structure or drill lost, conveyor
+    wrecked, Colony unit killed. Repeats within 5 s add a count.
 - Fog of war: ground the colony has never seen is dark, ground seen before
   is dim, and only ground in sight now is lit. Hive units outside sight are
   not drawn. Colony units, structures and flares give sight; guns see as
@@ -153,6 +168,7 @@ Other targets: `make help`. The ones you will use most:
 | F then left click (scouts selected) | Flare: lights up 20 m around a point within 80 m of the nearest ready scout for 15 s; 30 s cooldown |
 | Q then left click (mortar shown) | Barrage: 8 shells within 5 m of the point over 3 s; needs shells in the magazine; 60 s cooldown |
 | F1 | show or hide the guide to the first expansion (it opens after the first landing until finished or closed) |
+| Space | move the camera to the latest alert |
 | P | production statistics: last minute and since landing |
 | F8 | debug mode: endless resources, instant construction |
 | R (after defeat or victory) | restart |
@@ -168,6 +184,7 @@ land <n>                              land at site n
 debug on|off                          debug mode (F8)
 fortress                              milestone 2 test base: wall ring, guns never run dry
 wave <count>                          a wave of drones now, split over the spawn nodes
+nextwave <seconds>                    move the next scheduled wave to that many seconds from now
 stress <count>                        remove all Hive, then wave <count>
 spawning on|off                       scheduled spawning (trickle and waves)
 kill hive|colony                      remove every unit of a side

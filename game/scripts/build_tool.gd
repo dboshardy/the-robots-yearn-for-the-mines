@@ -276,7 +276,7 @@ func menu_buttons() -> Array:
 		if Battle.crystal_cost(kind) > 0.0:
 			cost += " %d cr" % int(Battle.crystal_cost(kind))
 		var why := unavailable(kind)
-		out.append([OS.get_keycode_string(k), SHORT.get(kind, LABELS[kind]), "%s: %s. %s" % [LABELS[kind], cost, TIPS.get(kind, "") if why == "" else why + "."],
+		out.append([OS.get_keycode_string(k), SHORT.get(kind, LABELS[kind]), TIPS.get(kind, ""),
 			"build:%s" % kind, why, cost])
 	out.append(["Esc", "Back", "Close this menu.", "menu_close", "", ""])
 	return out

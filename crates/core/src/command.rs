@@ -107,4 +107,7 @@ pub enum Command {
     SetSpawning(bool),
     /// Launch a wave of this many units now, split over the spawn nodes.
     Wave(u32),
+    /// Move every spawn node's next scheduled wave to this many seconds
+    /// from now (testing).
+    WaveIn(f32),
 }

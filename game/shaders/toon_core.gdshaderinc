@@ -1,5 +1,7 @@
-// Shared toon shading: albedo from CUSTOM1 (see ModelKit), flat (faceted) normals, two
-// light bands. Define UNIT_INTERP before including to interpolate MultiMesh
+// Shared model shading, stylized realistic: albedo from CUSTOM1.rgb (see
+// ModelKit), metallic from CUSTOM1.a and roughness from CUSTOM0.w; subtle
+// paint mottling and grime toward the ground in object space; standard
+// physically based lighting. Define UNIT_INTERP before including to interpolate MultiMesh
 // instances between game ticks using INSTANCE_CUSTOM. Define FX for per-object
 // damage charring (`char_amount`) and barrel heat glow (`heat`).
 
@@ -8,10 +10,14 @@ global uniform float tick_alpha;
 #include "res://shaders/walk.gdshaderinc"
 #endif
 varying vec3 v_albedo;
+varying vec3 v_local;
+varying float v_metal;
+varying float v_rough;
 #ifdef FX
 uniform float char_amount : hint_range(0.0, 1.0) = 0.0;
 uniform float heat : hint_range(0.0, 1.0) = 0.0;
 varying vec3 v_world;
+#endif
 
 float cell_hash(vec3 p) {
 	return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
@@ -28,10 +34,12 @@ float value_noise(vec3 p) {
 	float d = mix(cell_hash(i + vec3(0, 1, 1)), cell_hash(i + vec3(1, 1, 1)), f.x);
 	return mix(mix(a, b, f.y), mix(c, d, f.y), f.z);
 }
-#endif
 
 void vertex() {
 	v_albedo = CUSTOM1.rgb;
+	v_metal = CUSTOM1.a;
+	v_rough = CUSTOM0.w;
+	v_local = VERTEX;
 #ifdef FX
 	v_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 #endif
@@ -62,15 +70,14 @@ void fragment() {
 	vec3 glow = mix(vec3(0.55, 0.06, 0.0), vec3(1.0, 0.62, 0.15), heat);
 	EMISSION = glow * smoothstep(0.15, 1.0, heat) * 2.5;
 #endif
-	// Faceted look: normal of the triangle, facing the camera.
-	vec3 n = normalize(cross(dFdx(VERTEX), dFdy(VERTEX)));
-	NORMAL = dot(n, -VERTEX) < 0.0 ? -n : n;
-	ROUGHNESS = 1.0;
-	SPECULAR = 0.0;
-}
-
-void light() {
-	float ndl = dot(NORMAL, LIGHT);
-	float band = smoothstep(-0.02, 0.02, ndl) * 0.6 + smoothstep(0.45, 0.5, ndl) * 0.4;
-	DIFFUSE_LIGHT += band * ATTENUATION * LIGHT_COLOR / PI * 1.8;
+	// Paint mottling, and dust and grime toward the ground.
+	float m = value_noise(v_local * 2.3) * 0.6 + value_noise(v_local * 7.0) * 0.4;
+	ALBEDO *= 0.88 + 0.22 * m;
+	float low = 1.0 - smoothstep(0.0, 0.9, v_local.y);
+	ALBEDO = mix(ALBEDO, vec3(0.30, 0.25, 0.20), low * 0.35 * (0.5 + m));
+	METALLIC = v_metal;
+	// Roughness above 1 marks a glowing part (see ModelKit.surface_of).
+	EMISSION += v_albedo * max(v_rough - 1.0, 0.0);
+	ROUGHNESS = v_rough > 1.0 ? 0.4 : clamp(v_rough + (m - 0.5) * 0.2, 0.05, 1.0);
+	SPECULAR = 0.5;
 }

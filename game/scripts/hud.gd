@@ -324,67 +324,108 @@ func _draw_panel(font: Font) -> void:
 		lines.append("Supplies sites and guns within %d m" % int(Battle.supply_reach().y))
 	if (r.kind == "depot" or r.kind == "core") and int(r.get("site", 0)) > 0:
 		lines.append("Area: %s" % Battle.site_name(int(r.site)))
-	var w := 300.0
-	var h := 14.0 + lines.size() * 20.0
-	var box := Rect2(Vector2(size.x - w - 10, size.y - h - 46 - _card_height()), Vector2(w, h))
-	draw_rect(box, Color(0, 0, 0, 0.72))
+	# Name and health go beside the picture; the rest in two columns.
+	lines.remove_at(0)
+	lines = lines.filter(func(l: String) -> bool: return not l.begins_with("HP "))
+	var box := _info_box(INFO_H + maxf(0.0, ceilf(lines.size() / 2.0) - 6.0) * 18.0)
+	_portrait(box, r.kind, NAMES.get(r.kind, r.kind), float(r.hp), font)
+	var col_w := (box.size.x - 150.0) * 0.5
 	for i in lines.size():
-		draw_string(font, box.position + Vector2(10, 22 + i * 20), lines[i], HORIZONTAL_ALIGNMENT_LEFT, -1,
-			16 if i == 0 else 14, Color(1, 1, 1) if i == 0 else Color(0.85, 0.88, 0.92))
+		var at := box.position + Vector2(150.0 + (i / ceili(lines.size() / 2.0)) * col_w, 62 + (i % ceili(lines.size() / 2.0)) * 18)
+		draw_string(font, at, lines[i], HORIZONTAL_ALIGNMENT_LEFT, col_w - 8, 13, Color(0.85, 0.88, 0.92))
 
 
-const CARD_W := 340.0
-const CARD_ROW := 26.0
-
-
-## Build menu buttons carry a cost line (sixth entry) and are taller.
-func _row_h() -> float:
-	return 42.0 if not card_buttons.is_empty() and card_buttons[0].size() > 5 else CARD_ROW
+const ICONS := preload("res://scripts/icons.gd")
+const CARD_COLS := 5
+const BTN := 70.0
+const BTN_GAP := 4.0
+const CARD_W := CARD_COLS * (BTN + BTN_GAP) + 8.0
+const INFO_H := 150.0
 
 
 func _card_height() -> float:
-	return 0.0 if card_buttons.is_empty() else 12.0 + ceilf(card_buttons.size() / 2.0) * _row_h()
+	if card_buttons.is_empty():
+		return 0.0
+	return 8.0 + ceilf(card_buttons.size() / float(CARD_COLS)) * (BTN + BTN_GAP)
 
 
-## Command card, bottom right: two columns of buttons with their hotkeys.
-## Hovering a button shows what it does.
+## Command card, bottom right: a grid of picture buttons, each with its
+## hotkey (top left) and name (bottom); a build button also shows its cost.
+## It shows the orders of what is selected. Hovering a button shows what it
+## does; an unavailable one is grey and its tooltip says why.
 func _draw_card(font: Font) -> void:
 	if card_buttons.is_empty():
 		return
 	var h := _card_height()
 	var box := Rect2(Vector2(size.x - CARD_W - 10, size.y - h - 40), Vector2(CARD_W, h))
-	draw_rect(box, Color(0, 0, 0, 0.72))
+	draw_rect(box, Color(0.03, 0.04, 0.05, 0.85))
+	draw_rect(box, Color(0.45, 0.5, 0.55, 0.9), false, 1.0)
 	if card_title != "":
-		draw_rect(Rect2(box.position - Vector2(0, 24), Vector2(CARD_W, 24)), Color(0, 0, 0, 0.72))
+		draw_rect(Rect2(box.position - Vector2(0, 24), Vector2(CARD_W, 24)), Color(0, 0, 0, 0.8))
 		draw_string(font, box.position + Vector2(8, -7), card_title, HORIZONTAL_ALIGNMENT_LEFT, CARD_W - 16, 14, Color(1.0, 0.85, 0.4))
 	var mouse := get_viewport().get_mouse_position()
-	var tip := ""
-	var rh := _row_h()
+	var tip_b: Array = []
 	for i in card_buttons.size():
 		var b: Array = card_buttons[i]
-		var col := i % 2
-		var row := i / 2
-		var r := Rect2(box.position + Vector2(6 + col * (CARD_W - 6) * 0.5, 6 + row * rh),
-			Vector2((CARD_W - 18) * 0.5, rh - 4))
+		var r := Rect2(box.position + Vector2(6 + (i % CARD_COLS) * (BTN + BTN_GAP), 6 + (i / CARD_COLS) * (BTN + BTN_GAP)),
+			Vector2(BTN, BTN))
 		var hover := r.has_point(mouse)
 		# A fifth entry, when not empty, says why the button is unavailable.
 		var off: bool = b.size() > 4 and String(b[4]) != ""
-		draw_rect(r, Color(0.25, 0.3, 0.36, 0.95) if hover and not off else Color(0.14, 0.17, 0.2, 0.95))
-		draw_string(font, r.position + Vector2(6, 16), b[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 12,
+		var bg := Color(0.24, 0.29, 0.34) if not off else Color(0.1, 0.1, 0.11)
+		if hover and not off:
+			bg = Color(0.26, 0.33, 0.4)
+		draw_rect(r, bg)
+		var action: String = b[3]
+		var tex: Texture2D = ICONS.for_action(action)
+		var tint := Color(1, 1, 1) if not off else Color(0.35, 0.35, 0.35)
+		var pic := Rect2(r.position + Vector2(4, 2), Vector2(BTN - 8, BTN - 18))
+		if tex:
+			var side := minf(pic.size.x, pic.size.y)
+			draw_texture_rect(tex, Rect2(pic.get_center() - Vector2(side, side) * 0.5, Vector2(side, side)), false, tint)
+		else:
+			ICONS.draw_glyph(self, action, pic, Color(0.85, 0.9, 0.95) * tint)
+		# Hotkey, top left.
+		var key: String = b[0]
+		var kw := font.get_string_size(key, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
+		draw_rect(Rect2(r.position, Vector2(kw + 6, 15)), Color(0, 0, 0, 0.7))
+		draw_string(font, r.position + Vector2(3, 12), key, HORIZONTAL_ALIGNMENT_LEFT, -1, 12,
 			Color(0.55, 0.5, 0.4) if off else Color(1.0, 0.85, 0.4))
-		draw_string(font, r.position + Vector2(40, 16), b[1], HORIZONTAL_ALIGNMENT_LEFT, (CARD_W - 18) * 0.5 - 44, 13,
+		# Name, bottom; two lines when it does not fit on one.
+		var name: String = b[1]
+		var two := font.get_string_size(name, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x > BTN - 4
+		var nh := 25.0 if two else 14.0
+		draw_rect(Rect2(r.position + Vector2(0, BTN - nh), Vector2(BTN, nh)), Color(0, 0, 0, 0.65))
+		draw_multiline_string(font, r.position + Vector2(2, BTN - nh + 10), name, HORIZONTAL_ALIGNMENT_CENTER, BTN - 4, 10, 2,
 			Color(0.5, 0.5, 0.5) if off else Color(1, 1, 1))
-		if b.size() > 5:
-			draw_string(font, r.position + Vector2(40, 32), b[5], HORIZONTAL_ALIGNMENT_LEFT, (CARD_W - 18) * 0.5 - 44, 11,
-				Color(0.9, 0.5, 0.4) if off else Color(0.7, 0.75, 0.8))
-		card_rects.append([r, b[3]])
+		draw_rect(r, Color(1.0, 0.85, 0.4) if hover and not off else Color(0.4, 0.45, 0.5), false, 1.0)
+		card_rects.append([r, action])
 		if hover:
-			tip = b[2]
-	if tip != "":
-		var tw := minf(font.get_string_size(tip, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 16, 520.0)
-		var at := Vector2(minf(mouse.x, size.x - tw - 8), box.position.y - (54 if card_title != "" else 30))
-		draw_rect(Rect2(at, Vector2(tw, 24)), Color(0, 0, 0, 0.85))
-		draw_string(font, at + Vector2(8, 17), tip, HORIZONTAL_ALIGNMENT_LEFT, tw - 16, 13, Color(0.9, 0.92, 0.95))
+			tip_b = b
+	if not tip_b.is_empty():
+		_draw_tip(font, tip_b, mouse, box.position.y - (24.0 if card_title != "" else 0.0))
+
+
+## Tooltip over the card: name and hotkey, cost, what it does, and why it
+## is unavailable.
+func _draw_tip(font: Font, b: Array, mouse: Vector2, bottom: float) -> void:
+	var lines: Array = [["%s  (%s)" % [b[1], b[0]], 15, Color(1, 1, 1)]]
+	if b.size() > 5 and String(b[5]) != "":
+		lines.append([String(b[5]), 13, Color(1.0, 0.85, 0.4)])
+	var w := 360.0
+	var body: String = b[2]
+	var off: bool = b.size() > 4 and String(b[4]) != ""
+	var h := 12.0 + lines.size() * 20.0 + font.get_multiline_string_size(body, HORIZONTAL_ALIGNMENT_LEFT, w - 16, 13).y + (20.0 if off else 0.0)
+	var at := Vector2(clampf(mouse.x - w * 0.5, 8.0, size.x - w - 8.0), bottom - h - 6.0)
+	draw_rect(Rect2(at, Vector2(w, h)), Color(0, 0, 0, 0.9))
+	draw_rect(Rect2(at, Vector2(w, h)), Color(0.45, 0.5, 0.55), false, 1.0)
+	var y := at.y + 20.0
+	for l in lines:
+		draw_string(font, Vector2(at.x + 8, y), l[0], HORIZONTAL_ALIGNMENT_LEFT, w - 16, l[1], l[2])
+		y += 20.0
+	draw_multiline_string(font, Vector2(at.x + 8, y - 4), body, HORIZONTAL_ALIGNMENT_LEFT, w - 16, 13, -1, Color(0.85, 0.88, 0.92))
+	if off:
+		draw_string(font, Vector2(at.x + 8, at.y + h - 8), String(b[4]), HORIZONTAL_ALIGNMENT_LEFT, w - 16, 13, Color(1.0, 0.5, 0.4))
 
 
 ## Selected units, bottom left: count per kind and what they are doing.
@@ -409,20 +450,75 @@ func _draw_selection(font: Font) -> void:
 		if kind in ARMED_UNITS and k < ammo.size():
 			ammo_sum[key] = float(ammo_sum.get(key, 0.0)) + ammo[k]
 			armed[key] = true
-	var lines: Array[String] = ["Selected: %d" % selection.selected.size()]
+	var box := _info_box(INFO_H)
+	var n := selection.selected.size()
+	if counts.size() == 1:
+		# One kind: its picture, name, and what it is doing.
+		var key: String = counts.keys()[0]
+		var parts: PackedStringArray = key.split("|")
+		var kind := ""
+		for k in UNIT_NAMES:
+			if UNIT_NAMES[k] == parts[0]:
+				kind = k
+		_portrait(box, kind, parts[0] if n == 1 else "%s x%d" % [parts[0], n], -1.0, font)
+		var at := box.position + Vector2(150, 48)
+		draw_string(font, at, "Orders: %s" % parts[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.85, 0.88, 0.92))
+		if armed.has(key):
+			_bar(Rect2(at + Vector2(0, 12), Vector2(200, 8)), float(ammo_sum[key]) / int(counts[key]), Color(1.0, 0.8, 0.3))
+			draw_string(font, at + Vector2(208, 20), "ammunition", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.8, 0.8, 0.8))
+		return
+	# Several kinds: one tile per kind and order with its count.
+	draw_string(font, box.position + Vector2(12, 22), "%d selected" % n, HORIZONTAL_ALIGNMENT_LEFT, -1, 16)
+	var i := 0
 	for key in counts:
 		var parts: PackedStringArray = (key as String).split("|")
-		var line := "%s x%d   %s" % [parts[0], counts[key], parts[1]]
+		var kind := ""
+		for k in UNIT_NAMES:
+			if UNIT_NAMES[k] == parts[0]:
+				kind = k
+		var t := Rect2(box.position + Vector2(12 + (i % 8) * 70, 32 + (i / 8) * 58), Vector2(64, 54))
+		if t.end.x > box.end.x:
+			break
+		draw_rect(t, Color(0.12, 0.15, 0.18))
+		var tex: Texture2D = ICONS.cache.get(kind)
+		if tex:
+			draw_texture_rect(tex, Rect2(t.position + Vector2(12, 0), Vector2(40, 40)), false)
+		draw_string(font, t.position + Vector2(3, 13), "x%d" % counts[key], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.85, 0.4))
+		draw_string(font, t.position + Vector2(0, 51), parts[1], HORIZONTAL_ALIGNMENT_CENTER, 64, 10, Color(0.8, 0.85, 0.9))
 		if armed.has(key):
-			line += "   ammo %d%%" % roundi(float(ammo_sum[key]) / int(counts[key]) * 100.0)
-		lines.append(line)
-	var w := 280.0
-	var h := 12.0 + lines.size() * 20.0
-	var box := Rect2(Vector2(10, size.y - h - 46), Vector2(w, h))
-	draw_rect(box, Color(0, 0, 0, 0.72))
-	for i in lines.size():
-		draw_string(font, box.position + Vector2(10, 20 + i * 20), lines[i], HORIZONTAL_ALIGNMENT_LEFT, -1,
-			15 if i == 0 else 14, Color(1, 1, 1) if i == 0 else Color(0.85, 0.88, 0.92))
+			_bar(Rect2(t.position + Vector2(4, 40), Vector2(56, 3)), float(ammo_sum[key]) / int(counts[key]), Color(1.0, 0.8, 0.3))
+		draw_rect(t, Color(0.4, 0.45, 0.5), false, 1.0)
+		i += 1
+
+
+## The selection panel, bottom center between the minimap and the card.
+func _info_box(h: float) -> Rect2:
+	var x0 := 232.0
+	var x1 := size.x - CARD_W - 20.0
+	var w := minf(x1 - x0, 620.0)
+	var box := Rect2(Vector2(x0 + (x1 - x0 - w) * 0.5, size.y - h - 40.0), Vector2(w, h))
+	draw_rect(box, Color(0.03, 0.04, 0.05, 0.85))
+	draw_rect(box, Color(0.45, 0.5, 0.55, 0.9), false, 1.0)
+	return box
+
+
+## Picture of `kind`, its name, and a health bar when `hp` >= 0.
+func _portrait(box: Rect2, kind: String, name: String, hp: float, font: Font) -> void:
+	var pic := Rect2(box.position + Vector2(10, 10), Vector2(128, 128))
+	draw_rect(pic, Color(0.12, 0.15, 0.18))
+	var tex: Texture2D = ICONS.cache.get(kind)
+	if tex:
+		draw_texture_rect(tex, pic, false)
+	draw_rect(pic, Color(0.4, 0.45, 0.5), false, 1.0)
+	draw_string(font, box.position + Vector2(150, 24), name, HORIZONTAL_ALIGNMENT_LEFT, box.size.x - 160, 17)
+	if hp >= 0.0:
+		_bar(Rect2(box.position + Vector2(150, 30), Vector2(200, 8)), hp, _hp_color(hp))
+		draw_string(font, box.position + Vector2(358, 38), "%d%%" % roundi(hp * 100.0), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.85, 0.88, 0.92))
+
+
+func _bar(r: Rect2, f: float, col: Color) -> void:
+	draw_rect(r, Color(0, 0, 0, 0.8))
+	draw_rect(Rect2(r.position, Vector2(r.size.x * clampf(f, 0.0, 1.0), r.size.y)), col)
 
 
 ## Production statistics (P): the last minute and since landing.

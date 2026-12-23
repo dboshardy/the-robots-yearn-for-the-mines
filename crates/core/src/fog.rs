@@ -61,6 +61,11 @@ impl Fog {
         Some(z as usize * self.n + x as usize)
     }
 
+    /// Whether a point's ground has ever been seen.
+    pub fn explored(&self, p: V2) -> bool {
+        self.off || self.cell_of(p).is_some_and(|c| self.state[c] != UNEXPLORED)
+    }
+
     /// Whether a point is in sight now.
     pub fn visible(&self, p: V2) -> bool {
         self.off || self.cell_of(p).is_some_and(|c| self.state[c] == VISIBLE)
