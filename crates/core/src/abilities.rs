@@ -243,6 +243,7 @@ impl World {
                 from_y,
                 to,
                 target: 0,
+                structure: 0,
                 t: 0.0,
                 flight: ws.flight,
                 damage: ws.damage * dmg,

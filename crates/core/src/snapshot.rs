@@ -242,6 +242,8 @@ pub struct Snapshot {
     pub threats: Vec<crate::threats::Threat>,
     pub groups: Vec<crate::threats::Group>,
     pub fog_off: bool,
+    /// Tunnels the colony knows about (see `hive::TunnelView`).
+    pub tunnels: Vec<crate::hive::TunnelView>,
 }
 
 /// Model forward is -Z (Godot convention). Our heading `a` points along
@@ -387,6 +389,7 @@ impl Snapshot {
             threats: world.threats(),
             groups: world.seen_groups(),
             fog_off: world.fog.off,
+            tunnels: world.tunnel_views(),
         }
     }
 }

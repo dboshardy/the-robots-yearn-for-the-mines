@@ -29,10 +29,12 @@ pub enum StructKind {
     Depot = 12,
     FactoryMedium = 13,
     FactoryLarge = 14,
+    /// Detects Hive tunnels in range and predicts their exits (see `hive`).
+    Seismic = 15,
 }
 
 impl StructKind {
-    pub const ALL: [StructKind; 15] = [
+    pub const ALL: [StructKind; 16] = [
         StructKind::Core,
         StructKind::Wall,
         StructKind::MachineGun,
@@ -48,6 +50,7 @@ impl StructKind {
         StructKind::Depot,
         StructKind::FactoryMedium,
         StructKind::FactoryLarge,
+        StructKind::Seismic,
     ];
 
     pub fn from_u8(v: u8) -> Option<StructKind> {
@@ -75,6 +78,7 @@ impl StructKind {
             StructKind::Depot => "depot",
             StructKind::FactoryMedium => "factory_medium",
             StructKind::FactoryLarge => "factory_large",
+            StructKind::Seismic => "seismic_sensor",
         }
     }
 
@@ -94,6 +98,7 @@ impl StructKind {
             StructKind::Depot => 1000.0,
             StructKind::FactoryMedium => 2200.0,
             StructKind::FactoryLarge => 3200.0,
+            StructKind::Seismic => 400.0,
         }
     }
 
@@ -115,6 +120,7 @@ impl StructKind {
             StructKind::Depot => 150.0,
             StructKind::FactoryMedium => 600.0,
             StructKind::FactoryLarge => 1200.0,
+            StructKind::Seismic => 100.0,
         }
     }
 
@@ -141,7 +147,7 @@ impl StructKind {
             StructKind::Factory => 4,
             StructKind::FactoryMedium => 5,
             StructKind::FactoryLarge => 6,
-            StructKind::Hub | StructKind::DrillSmall => 2,
+            StructKind::Hub | StructKind::DrillSmall | StructKind::Seismic => 2,
         }
     }
 
@@ -160,7 +166,8 @@ impl StructKind {
             | StructKind::Conveyor
             | StructKind::Factory
             | StructKind::FactoryMedium
-            | StructKind::FactoryLarge => (0, 0),
+            | StructKind::FactoryLarge
+            | StructKind::Seismic => (0, 0),
         }
     }
 

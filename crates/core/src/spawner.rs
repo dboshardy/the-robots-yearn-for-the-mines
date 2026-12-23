@@ -25,6 +25,9 @@ pub struct SpawnConfig {
     pub wave_sizes: Vec<u32>,
     /// Random spread of each interval, as a fraction (0.2 = +-20%).
     pub jitter: f32,
+    /// Specialists that join each wave on top of its drones: (from wave
+    /// index, kind, one per this many drones, at least one).
+    pub mix: Vec<(u32, UnitKind, u32)>,
 }
 
 impl SpawnConfig {
@@ -38,6 +41,11 @@ impl SpawnConfig {
             wave_interval_s: 75.0,
             wave_sizes: vec![1, 2, 4, 8, 10, 15, 30, 50, 100],
             jitter: 0.2,
+            mix: vec![
+                (3, UnitKind::Breacher, 8),
+                (4, UnitKind::Warrior, 25),
+                (5, UnitKind::Tunneler, 30),
+            ],
         }
     }
 }
@@ -47,6 +55,15 @@ impl SpawnConfig {
     pub fn wave_size(&self, sent: u32) -> u32 {
         let s = &self.wave_sizes;
         s.get(sent as usize).or(s.last()).copied().unwrap_or(0)
+    }
+
+    /// Specialists in a node's wave number `sent` of `drones` drones.
+    pub fn specialists(&self, sent: u32, drones: u32) -> Vec<(UnitKind, u32)> {
+        self.mix
+            .iter()
+            .filter(|(from, _, _)| sent >= *from)
+            .map(|&(_, k, per)| (k, (drones / per.max(1)).max(1)))
+            .collect()
     }
 
     /// Trickle rate, units per minute, after `sent` waves.
@@ -150,7 +167,12 @@ impl Spawner {
             if tick >= n.next_wave {
                 let count = self.config.wave_size(n.waves_sent);
                 out.push((n.kind, n.pos, count, wave_spread(count)));
-                self.launched.push((n.pos, count));
+                let mut total = count;
+                for (k, c) in self.config.specialists(n.waves_sent, count) {
+                    out.push((k, n.pos, c, wave_spread(count) * 0.6));
+                    total += c;
+                }
+                self.launched.push((n.pos, total));
                 n.waves_sent += 1;
                 let j = self.config.jitter;
                 let gap = self.config.wave_interval_s * (1.0 + self.rng.range(-j, j));
@@ -233,6 +255,21 @@ mod tests {
         }
         assert!(waves >= nodes);
         assert!(trickle > 0);
+    }
+
+    #[test]
+    fn specialists_join_later_waves() {
+        let c = SpawnConfig::hive();
+        assert!(c.specialists(2, 4).is_empty());
+        assert_eq!(c.specialists(3, 8), [(UnitKind::Breacher, 1)]);
+        assert_eq!(
+            c.specialists(8, 100),
+            [
+                (UnitKind::Breacher, 12),
+                (UnitKind::Warrior, 4),
+                (UnitKind::Tunneler, 3)
+            ]
+        );
     }
 
     #[test]

@@ -164,6 +164,27 @@ impl Battle {
         out
     }
 
+    /// Tunnels the colony knows about: dicts with head and exit (Vector3),
+    /// error (exit circle radius), eta (seconds), detected (false: an
+    /// undetected tunnel cracking the ground just before it opens).
+    #[func]
+    fn tunnels(&self) -> VarArray {
+        let mut out = VarArray::new();
+        if let Some(s) = &self.snap {
+            for t in &s.tunnels {
+                let v = |p: [f32; 3]| Vector3::new(p[0], p[1], p[2]);
+                out.push(
+                    &vdict! {
+                        "id" => t.id as i64, "head" => v(t.head), "exit" => v(t.exit),
+                        "error" => t.error, "eta" => t.eta, "detected" => t.detected,
+                    }
+                    .to_variant(),
+                );
+            }
+        }
+        out
+    }
+
     /// Hive groups in sight: (x, z, count) each, largest first.
     #[func]
     fn hive_groups(&self) -> PackedVector3Array {
@@ -909,6 +930,36 @@ impl Battle {
                     0.0,
                     0.0,
                     id as f32,
+                ],
+                // 9 burrowed, 10 tunnel detected (eta in [9]), 11 surfaced,
+                // 12 collapsed (count in [9]).
+                Event::Burrowed { at } => [9.0, 0.0, at[0], at[1], at[2], 0.0, 0.0, 0.0, 0.0, 0.0],
+                Event::TunnelDetected { at, eta } => {
+                    [10.0, 0.0, at[0], at[1], at[2], 0.0, 0.0, 0.0, 0.0, eta]
+                }
+                Event::TunnelSurfaced { at, count } => [
+                    11.0,
+                    0.0,
+                    at[0],
+                    at[1],
+                    at[2],
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    count as f32,
+                ],
+                Event::TunnelCollapsed { at, count } => [
+                    12.0,
+                    0.0,
+                    at[0],
+                    at[1],
+                    at[2],
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    count as f32,
                 ],
                 Event::Ability { ability, at } => [
                     5.0,
