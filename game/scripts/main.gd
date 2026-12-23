@@ -33,6 +33,7 @@ const ALERTS := preload("res://scripts/alerts.gd")
 const ICONS := preload("res://scripts/icons.gd")
 const TUNNELS := preload("res://scripts/tunnel_layer.gd")
 const WAVE_EDITOR := preload("res://scripts/wave_editor.gd")
+const BATTLE_REPORT := preload("res://scripts/battle_report.gd")
 
 var battle := Battle.new()
 var units: UnitLayer
@@ -44,6 +45,7 @@ var orders: OrderTool
 var fx: CombatFx
 var tunnels: Node3D
 var wave_editor: Control
+var report: Control
 var hud: Hud
 var build: BuildTool
 var terrain: TerrainLayer
@@ -106,6 +108,8 @@ func _start_battle(threads: int) -> void:
 	fx.reset()
 	if tunnels:
 		tunnels.reset()
+	if report:
+		report.reset()
 	battle.start(_seed, threads)
 	_landed = false
 	if map_layer:
@@ -364,6 +368,11 @@ func _build_ui() -> void:
 	wave_editor = WAVE_EDITOR.new()
 	wave_editor.battle = battle
 	layer.add_child(wave_editor)
+	report = BATTLE_REPORT.new()
+	report.battle = battle
+	layer.add_child(report)
+	hud.report = report
+	report.restart_requested.connect(func() -> void: _start_battle(int(_args.get("threads", "0"))))
 	tutorial = TUTORIAL.new()
 	tutorial.structures = structures
 	layer.add_child(tutorial)

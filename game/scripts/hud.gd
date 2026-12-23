@@ -8,6 +8,8 @@ extends Control
 signal restart_requested
 
 var battle: Battle
+## The battle report; the end panels hide while it is open.
+var report: Control
 var camera: Camera3D
 var structures: StructureLayer
 ## Text for the build bar (set by BuildTool).
@@ -101,11 +103,13 @@ func _process(_delta: float) -> void:
 	if battle == null:
 		return
 	var s := battle.stats()
-	var defeated: bool = not s.is_empty() and bool(s.defeated)
+	var covered := report != null and report.visible
+	var defeated: bool = not s.is_empty() and bool(s.defeated) and not covered
 	if defeated != _defeat.visible:
 		_defeat.visible = defeated
 		_defeat.position = (size - _defeat.size) * 0.5
-	var won: bool = not s.is_empty() and bool(s.won) and not defeated and not _victory.has_meta("dismissed")
+	var won: bool = not s.is_empty() and bool(s.won) and not defeated and not covered \
+		and not _victory.has_meta("dismissed")
 	if won != _victory.visible:
 		var why := "Extraction target reached: %d ore held." % int(s.extraction_target)
 		match String(s.get("victory", "extraction")):

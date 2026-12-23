@@ -954,6 +954,9 @@ fn combat(world: &mut World, steered: &[Steer]) {
             let (wave, nearest) = (u.wave[i], u.nearest[i]);
             world.sentry.unit_gone(wave, nearest);
         }
+        let (kind, team, weapon) = (u.kind[i], u.team[i], u.last_hit[i]);
+        world.report_death(kind, team, weapon);
+        let u = &world.units;
         let y = world.terrain.height_at(p);
         world.events.push(Event::UnitDied {
             kind: u.kind[i],
@@ -986,6 +989,7 @@ fn combat(world: &mut World, steered: &[Steer]) {
         }
     }
     world.victory_step();
+    world.report_step();
 }
 
 fn ms(a: Instant, b: Instant) -> f32 {

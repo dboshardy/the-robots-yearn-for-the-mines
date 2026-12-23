@@ -260,6 +260,8 @@ pub struct Snapshot {
     pub extraction_target: f32,
     /// How it was won (see `victory::Victory`).
     pub victory: crate::victory::Victory,
+    /// The battle report so far.
+    pub report: crate::report::Report,
     /// Nest spots as (x, z, HP fraction, 0 once destroyed), and how many
     /// stand.
     pub nests: Vec<[f32; 3]>,
@@ -434,6 +436,7 @@ impl Snapshot {
             won: world.won,
             extraction_target: world.extraction_target,
             victory: world.victory,
+            report: world.report.clone(),
             nests: world.nest_states(),
             nests_left: world.nests_left(),
             stable_streak: world.stability.streak,

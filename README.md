@@ -76,6 +76,19 @@ Other targets: `make help`. The ones you will use most:
   - The top-left panel shows nests standing and the stability count with
     this wave's losses and ammunition.
 - Lose: the Core is destroyed.
+- Battle report (F7; opens on its own when the battle ends;
+  `crates/core/src/report.rs`, `game/scripts/battle_report.gd`):
+  - Outcome, time since landing, wave reached.
+  - Curves sampled every 10 s (after 720 samples, every other one is
+    dropped and the interval doubles): ore and crystals in the Core's store;
+    rounds made and fired per minute; Colony and Hive unit counts. Hover a
+    curve for its values. No samples are taken while debug mode is on.
+  - Hive units killed per weapon, and per kind.
+  - Structures and conveyors destroyed per sector: eight 45° sectors
+    around the Core (E, SE, S, SW, W, NW, N, NE). Demolished ones do not
+    count.
+  - Colony units lost per kind.
+  - Esc or F7 closes it; R starts a new battle once it has ended.
 - Threat awareness:
   - Minimap, bottom left: terrain, fog, structures, Colony units (green),
     Hive groups in sight (red), alert pings, and the camera's view. Left
@@ -250,6 +263,7 @@ Other targets: `make help`. The ones you will use most:
 | `` ` `` | debug console |
 | F3 | performance overlay |
 | F6 | wave curve editor |
+| F7 | battle report |
 | F9 | wave of 2,000 drones |
 
 ### Debug console

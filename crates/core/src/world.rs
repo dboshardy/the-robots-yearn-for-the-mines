@@ -145,6 +145,8 @@ pub struct World {
     /// Structures destroyed by the Hive (conveyors not counted).
     pub structures_lost: u32,
     pub stability: crate::victory::Stability,
+    /// The battle report (see `report`).
+    pub report: crate::report::Report,
     /// Ore the Core must hold at once to win.
     pub extraction_target: f32,
     /// Production over the last minute.
@@ -239,6 +241,7 @@ impl World {
             nest_spots: Vec::new(),
             structures_lost: 0,
             stability: Default::default(),
+            report: Default::default(),
             extraction_target: crate::map::EXTRACTION_TARGET,
             prod: Default::default(),
             research: Default::default(),
@@ -802,6 +805,7 @@ impl World {
             if s.kind != StructKind::Conveyor {
                 self.structures_lost += 1;
             }
+            self.report_lost(s.kind, s.pos);
             let y = self.terrain.height_at(s.pos);
             self.events.push(Event::StructureDied {
                 id,

@@ -74,6 +74,28 @@ impl WeaponKind {
         .copied()
     }
 
+    /// Name for reports.
+    pub fn name(self) -> &'static str {
+        use WeaponKind::*;
+        match self {
+            MachineGun => "machine gun",
+            Autocannon => "autocannon",
+            Mortar => "mortar",
+            WalkerGun => "walker gun",
+            Rifle => "crew rifle",
+            Claws => "Hive claws",
+            Scatter => "scatter gun",
+            Lance => "lance",
+            Claymore => "claymore",
+            Betty => "bouncing betty",
+            Shock => "electrified wall",
+            Wire => "concertina wire",
+            Spit => "warrior spit",
+            Burst => "breacher blast",
+            Mine => "mine field",
+        }
+    }
+
     pub fn stats(self) -> &'static WeaponStats {
         &STATS[self as usize]
     }

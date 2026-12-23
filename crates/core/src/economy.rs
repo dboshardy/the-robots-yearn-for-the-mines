@@ -870,6 +870,7 @@ impl World {
             b.stalled = false;
         }
         self.links_dirty = true;
+        self.report_lost(StructKind::Conveyor, at);
         let y = self.terrain.height_at(at);
         self.events.push(Event::StructureDied {
             id,

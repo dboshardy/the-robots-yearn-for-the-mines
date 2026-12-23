@@ -21,6 +21,7 @@ use game_core::structures::{
 };
 use game_core::units::{Order, UnitId};
 use game_core::upgrades::{upgrade_cost_for, Addon, Research, UpKind};
+use game_core::weapons::WeaponKind;
 use game_core::world::{check_place, Event};
 use game_core::TICK_HZ;
 use godot::prelude::*;
@@ -50,6 +51,8 @@ impl Battle {
     /// Floats per structure in `structures`.
     #[constant]
     const STRUCT_FLOATS: i64 = 44;
+    #[constant]
+    const REPORT_FLOATS: i64 = 9;
     /// Floats per item in `items_buffer` (transform 12 + color 4).
     #[constant]
     const ITEM_FLOATS: i64 = 16;
@@ -143,6 +146,74 @@ impl Battle {
                     .map(|p| Vector2::new(p.x, p.y))
                     .collect()
             })
+    }
+
+    /// The battle report: `samples` (`REPORT_FLOATS` each: seconds since
+    /// landing, ore, crystals, rounds in guns, ore mined, rounds made and
+    /// rounds fired over the last minute, Colony units, Hive units),
+    /// `every_s`, `duration_s`, `wave`, `ended`, `victory`, `defeated`,
+    /// `kills` (weapon name to Hive units killed, most first), `hive_killed`
+    /// and `colony_lost` (kind name to count), `sectors` (names),
+    /// `lost_by_sector` and `belts_lost_by_sector`.
+    #[func]
+    fn report(&self) -> VarDictionary {
+        let Some(s) = &self.snap else {
+            return VarDictionary::new();
+        };
+        let r = &s.report;
+        let mut samples = Vec::with_capacity(r.samples.len() * Self::REPORT_FLOATS as usize);
+        for p in &r.samples {
+            samples.extend_from_slice(&[
+                p.t,
+                p.ore,
+                p.crystals,
+                p.ammo,
+                p.mined,
+                p.made,
+                p.fired,
+                p.colony as f32,
+                p.hive as f32,
+            ]);
+        }
+        let mut kills: Vec<(WeaponKind, u32)> = (0..WeaponKind::COUNT)
+            .filter_map(|k| WeaponKind::from_u8(k as u8).map(|w| (w, r.kills[k])))
+            .filter(|(_, n)| *n > 0)
+            .collect();
+        kills.sort_by_key(|k| std::cmp::Reverse(k.1));
+        let mut kd = VarDictionary::new();
+        for (w, n) in kills {
+            kd.set(w.name(), n as i64);
+        }
+        let by_kind = |a: &[u32]| {
+            let mut d = VarDictionary::new();
+            for k in UnitKind::ALL {
+                if a[k as usize] > 0 {
+                    d.set(k.name(), a[k as usize] as i64);
+                }
+            }
+            d
+        };
+        let ints = |a: &[u32]| a.iter().map(|&n| n as i32).collect::<PackedInt32Array>();
+        let sectors: PackedStringArray = (0..game_core::report::SECTORS)
+            .map(|k| GString::from(game_core::report::sector_name(k)))
+            .collect();
+        let start = r.start_tick.unwrap_or(s.tick);
+        let end = r.end_tick.unwrap_or(s.tick);
+        vdict! {
+            "samples" => &PackedFloat32Array::from(&samples[..]),
+            "every_s" => r.every_s as i64,
+            "duration_s" => end.saturating_sub(start) as f32 / TICK_HZ as f32,
+            "wave" => r.wave as i64,
+            "ended" => r.end_tick.is_some(),
+            "victory" => s.victory.name(),
+            "defeated" => s.defeated,
+            "kills" => &kd,
+            "hive_killed" => &by_kind(&r.hive_killed),
+            "colony_lost" => &by_kind(&r.colony_lost),
+            "sectors" => &sectors,
+            "lost_by_sector" => &ints(&r.lost_by_sector),
+            "belts_lost_by_sector" => &ints(&r.belts_lost_by_sector),
+        }
     }
 
     /// Hive nests: (x, z, HP fraction) each, HP 0 once destroyed.
