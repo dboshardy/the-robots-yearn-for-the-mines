@@ -292,8 +292,13 @@ impl World {
             };
             let from = self.units.pos[i];
             let unit_hp = self.units.hp[i];
+            let wave = self.units.wave[i];
             self.units.remove_at(i);
             let exit = self.tunnel_exit(from);
+            // For the sentry it got as far as its exit.
+            if wave != 0 {
+                self.sentry.unit_gone(wave, exit.dist(self.core_pos));
+            }
             self.next_tunnel += 1;
             self.tunnels.push(Tunnel {
                 id: self.next_tunnel,

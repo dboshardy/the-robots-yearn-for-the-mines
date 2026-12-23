@@ -171,9 +171,6 @@ func _draw_top(font: Font, s: Dictionary) -> void:
 		int(s.ore), int(s.extraction_target), int(s.crystals), roundi(float(s.ammo) / ammo_cap * 100.0)]
 	if bool(s.debug):
 		line += "    DEBUG MODE"
-	draw_rect(Rect2(Vector2(8, 8), Vector2(560, 52)), Color(0, 0, 0, 0.6))
-	draw_string(font, Vector2(16, 28), line, HORIZONTAL_ALIGNMENT_LEFT, -1, 15,
-		Color(1, 0.9, 0.7))
 	var wave := ""
 	var t: float = s.next_wave_s
 	if not bool(s.spawning):
@@ -182,10 +179,21 @@ func _draw_top(font: Font, s: Dictionary) -> void:
 		wave = "Hive arrives in %d:%02d" % [int(t) / 60, int(t) % 60]
 	else:
 		wave = "Wave %d    Next wave in %d:%02d" % [int(s.waves_sent), int(t) / 60, int(t) % 60]
+	if int(s.get("plan_curve", -1)) >= 0:
+		var pt := int(s.plan_t)
+		wave += "    Curve %d:%02d, %d supply per wave%s" % [pt / 60, pt % 60, roundi(float(s.plan_supply)),
+			" (holding)" if bool(s.plan_holding) else ""]
+	if String(s.get("difficulty", "off")) != "off":
+		wave += "    Sentry x%.2f" % float(s.sentry_mult)
 	if bool(s.spawning) and float(s.escalate_every_s) > 0.0:
 		var e := int(s.next_escalation_s)
 		wave += "    Spawning x%.2f, x%s in %d:%02d" % [float(s.spawn_scale),
 			String.num(float(s.escalate_factor), 2), e / 60, e % 60]
+	var box_w := maxf(font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x,
+		font.get_string_size(wave, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x) + 18.0
+	draw_rect(Rect2(Vector2(8, 8), Vector2(box_w, 52)), Color(0, 0, 0, 0.6))
+	draw_string(font, Vector2(16, 28), line, HORIZONTAL_ALIGNMENT_LEFT, -1, 15,
+		Color(1, 0.9, 0.7))
 	var urgent: bool = bool(s.spawning) and t < 30.0
 	draw_string(font, Vector2(16, 50), wave, HORIZONTAL_ALIGNMENT_LEFT, -1, 15,
 		Color(1, 0.4, 0.35) if urgent else Color(0.85, 0.85, 0.9))

@@ -98,6 +98,10 @@ pub struct Units {
     pub flare_cd: Vec<f32>,
     /// Tunnelers: has dug in and surfaced already.
     pub surfaced: Vec<bool>,
+    /// Hive units: sentry wave id (0: not tracked) and the closest they
+    /// came to the Core, meters (see `sentry`).
+    pub wave: Vec<u32>,
+    pub nearest: Vec<f32>,
 
     // Id table.
     slot_dense: Vec<u32>,
@@ -150,6 +154,8 @@ impl Units {
         self.boost.push(0.0);
         self.flare_cd.push(0.0);
         self.surfaced.push(false);
+        self.wave.push(0);
+        self.nearest.push(f32::INFINITY);
         id
     }
 
@@ -191,6 +197,8 @@ impl Units {
         self.boost.swap_remove(i);
         self.flare_cd.swap_remove(i);
         self.surfaced.swap_remove(i);
+        self.wave.swap_remove(i);
+        self.nearest.swap_remove(i);
         if i != last {
             let moved = self.id[i];
             self.slot_dense[moved.slot as usize] = i as u32;

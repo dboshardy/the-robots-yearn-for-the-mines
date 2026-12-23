@@ -1088,6 +1088,77 @@ impl Battle {
         }
     }
 
+    /// Sets the wave curves (see `game_core::waves`). Curve `k` is named
+    /// `names[k]`, lasts `lengths_s[k]` seconds and has `bar_counts[k]`
+    /// bars, taken in order from `bars`. `ends[k]`: 0 repeat, 1 hold, 2 + i
+    /// continue with curve i. `weights`: chance of drone, breacher, warrior,
+    /// tunneler when splitting supply. `carries[k]`: supply added to every
+    /// bar of each pass after curve k runs out. An empty `names` goes back
+    /// to the scripted waves.
+    #[func]
+    #[allow(clippy::too_many_arguments)]
+    fn set_wave_plan(
+        &self,
+        names: PackedStringArray,
+        lengths_s: PackedFloat32Array,
+        bar_counts: PackedInt32Array,
+        bars: PackedFloat32Array,
+        ends: PackedInt32Array,
+        weights: PackedFloat32Array,
+        carries: PackedFloat32Array,
+    ) {
+        use game_core::waves::{EndRule, WaveCurve, WavePlan};
+        let Some(r) = &self.runner else { return };
+        if names.is_empty() {
+            r.command(Command::WavePlan(None));
+            return;
+        }
+        let bars = bars.as_slice();
+        let mut at = 0usize;
+        let mut curves = Vec::new();
+        for k in 0..names.len() {
+            let n = bar_counts.get(k).unwrap_or(0).max(0) as usize;
+            let end = (at + n).min(bars.len());
+            let rule = match ends.get(k).unwrap_or(0) {
+                0 => EndRule::Repeat,
+                1 => EndRule::Hold,
+                i => EndRule::Next((i - 2).max(0) as usize),
+            };
+            curves.push(WaveCurve {
+                name: names.get(k).map(|g| g.to_string()).unwrap_or_default(),
+                length_s: lengths_s.get(k).unwrap_or(0.0),
+                bars: bars[at..end].to_vec(),
+                end: rule,
+                carry: carries.get(k).unwrap_or(0.0),
+            });
+            at = end;
+        }
+        let mut w = WavePlan::DEFAULT_WEIGHTS;
+        for (k, v) in weights.as_slice().iter().take(4).enumerate() {
+            w[k] = v.max(0.0);
+        }
+        r.command(Command::WavePlan(Some(WavePlan { curves, weights: w })));
+    }
+
+    /// Sentry difficulty by name: off, easiest, easy, normal, hard,
+    /// hardest. Returns false for an unknown name.
+    #[func]
+    fn set_difficulty(&self, name: GString) -> bool {
+        let Some(d) = game_core::sentry::Difficulty::from_name(&name.to_string()) else {
+            return false;
+        };
+        if let Some(r) = &self.runner {
+            r.command(Command::Difficulty(d));
+        }
+        true
+    }
+
+    /// Supply cost of one unit of a Hive kind (0 for other kinds).
+    #[func]
+    fn supply(kind: GString) -> i64 {
+        UnitKind::from_name(&kind.to_string()).map_or(0, |k| game_core::waves::supply(k) as i64)
+    }
+
     /// Launches a wave of `count` units now, split over the spawn nodes.
     #[func]
     fn wave(&self, count: i64) {
@@ -1195,6 +1266,13 @@ impl Battle {
             "next_escalation_s" => s.next_escalation_s,
             "escalate_every_s" => s.escalate_every_s,
             "escalate_factor" => s.escalate_factor,
+            "plan_curve" => s.plan.map_or(-1, |p| p.0 as i64),
+            "plan_t" => s.plan.map_or(0.0, |p| p.1),
+            "plan_holding" => s.plan.is_some_and(|p| p.2),
+            "plan_supply" => s.plan.map_or(0.0, |p| p.3),
+            "difficulty" => s.difficulty.name(),
+            "sentry_mult" => s.sentry_mult,
+            "sentry_score" => s.sentry_score.unwrap_or(-1.0),
             "ore" => s.ore,
             "crystals" => s.crystals,
             "ammo" => s.ammo,

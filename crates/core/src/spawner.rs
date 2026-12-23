@@ -101,8 +101,13 @@ pub struct Spawner {
     pub enabled: bool,
     /// Waves launched by the last `tick`: (node position, count).
     pub launched: Vec<(V2, u32)>,
-    /// Ticks spawning has been on, for escalation.
+    /// Ticks spawning has been on, for escalation and wave curves.
     pub active_ticks: u64,
+    /// The designer's wave curves; when set, they decide each wave's
+    /// supply and its mix instead of `wave_sizes` and `mix`.
+    pub plan: Option<crate::waves::WavePlan>,
+    /// Sentry multiplier on wave sizes (see `sentry`).
+    pub sentry_mult: f32,
     rng: Rng,
 }
 
@@ -140,6 +145,8 @@ impl Spawner {
             enabled: false,
             launched: Vec::new(),
             active_ticks: 0,
+            plan: None,
+            sentry_mult: 1.0,
             rng,
         }
     }
@@ -166,6 +173,7 @@ impl Spawner {
         }
         self.active_ticks += 1;
         let scale = self.scale();
+        let node_count = self.nodes.len().max(1);
         for n in &mut self.nodes {
             // The trickle starts with the node's first wave.
             let rate = self.config.trickle_rate(n.waves_sent) * scale;
@@ -173,15 +181,34 @@ impl Spawner {
             if n.trickle_acc >= 1.0 {
                 let k = n.trickle_acc.floor();
                 n.trickle_acc -= k;
-                out.push((n.kind, n.pos, k as u32, 3.0));
+                out.push((n.kind, n.pos, k as u32, TRICKLE_SPREAD));
             }
             if tick >= n.next_wave {
-                let count = scaled(self.config.wave_size(n.waves_sent), scale);
-                out.push((n.kind, n.pos, count, wave_spread(count)));
-                let mut total = count;
-                for (k, c) in self.config.specialists(n.waves_sent, count) {
-                    out.push((k, n.pos, c, wave_spread(count) * 0.6));
-                    total += c;
+                let mut total = 0;
+                if let Some(plan) = &self.plan {
+                    let secs = self.active_ticks as f32 / TICK_HZ as f32;
+                    let share = plan.supply_at(secs) * scale * self.sentry_mult / node_count as f32;
+                    let mix =
+                        crate::waves::split(share.round() as u32, &plan.weights, &mut self.rng);
+                    let spread = wave_spread(mix[0]);
+                    for (k, &c) in mix.iter().enumerate() {
+                        if c > 0 {
+                            let kind = crate::waves::HIVE_KINDS[k];
+                            out.push((kind, n.pos, c, if k == 0 { spread } else { spread * 0.6 }));
+                            total += c;
+                        }
+                    }
+                } else {
+                    let count = scaled(
+                        self.config.wave_size(n.waves_sent),
+                        scale * self.sentry_mult,
+                    );
+                    out.push((n.kind, n.pos, count, wave_spread(count)));
+                    total = count;
+                    for (k, c) in self.config.specialists(n.waves_sent, count) {
+                        out.push((k, n.pos, c, wave_spread(count) * 0.6));
+                        total += c;
+                    }
                 }
                 self.launched.push((n.pos, total));
                 n.waves_sent += 1;
@@ -215,9 +242,28 @@ impl Spawner {
         Some(every - secs.rem_euclid(every))
     }
 
-    /// Size of a node's next wave, with escalation.
-    pub fn next_size(&self, node: &SpawnNode) -> u32 {
-        scaled(self.config.wave_size(node.waves_sent), self.scale())
+    /// Size of a node's next wave, with escalation: units, or supply when
+    /// a wave plan is set. `tick` is now.
+    pub fn next_size(&self, node: &SpawnNode, tick: u64) -> u32 {
+        match &self.plan {
+            Some(plan) => {
+                let wait = node.next_wave.saturating_sub(tick) as f32 / TICK_HZ as f32;
+                let secs = self.active_ticks as f32 / TICK_HZ as f32 + wait;
+                let n = self.nodes.len().max(1) as f32;
+                (plan.supply_at(secs) * self.scale() * self.sentry_mult / n).round() as u32
+            }
+            None => scaled(
+                self.config.wave_size(node.waves_sent),
+                self.scale() * self.sentry_mult,
+            ),
+        }
+    }
+
+    /// Where the wave plan is now, and the supply per wave there.
+    pub fn plan_status(&self) -> Option<(crate::waves::PlanPos, f32)> {
+        let plan = self.plan.as_ref()?;
+        let secs = self.active_ticks as f32 / TICK_HZ as f32;
+        Some((plan.pos_at(secs)?, plan.supply_at(secs)))
     }
 
     /// Seconds until the next scheduled wave from any node.
@@ -246,6 +292,9 @@ impl Spawner {
 fn scaled(n: u32, scale: f32) -> u32 {
     (n as f32 * scale).round() as u32
 }
+
+/// Spread of trickle spawns; waves spread wider (see `wave_spread`).
+pub const TRICKLE_SPREAD: f32 = 3.0;
 
 /// Radius a wave spawns over: grows with its size so drones do not start
 /// packed on top of each other.
@@ -347,11 +396,46 @@ mod tests {
         assert!((s.next_escalation_in().unwrap() - 60.0).abs() < 0.1);
         let n = s.nodes[0].clone();
         assert_eq!(
-            s.next_size(&n),
+            s.next_size(&n, 0),
             scaled(s.config.wave_size(n.waves_sent), 2.25)
         );
         s.config.escalate_every_s = 0.0;
         assert_eq!(s.scale(), 1.0);
+    }
+
+    #[test]
+    fn a_wave_plan_spends_its_supply_over_the_nodes() {
+        use crate::waves::{supply, EndRule, WaveCurve, WavePlan};
+        let t = Terrain::flat(160.0);
+        let mut c = SpawnConfig::hive();
+        c.escalate_every_s = 0.0;
+        c.trickle = vec![];
+        let mut s = Spawner::generate(8, &t, c, V2::new(120.0, 0.0), 36.0);
+        let nodes = s.nodes.len() as u32;
+        s.plan = Some(WavePlan {
+            curves: vec![WaveCurve {
+                name: "flat".into(),
+                length_s: 60.0,
+                bars: vec![nodes as f32 * 30.0],
+                end: EndRule::Repeat,
+                carry: 0.0,
+            }],
+            weights: WavePlan::DEFAULT_WEIGHTS,
+        });
+        s.start(0);
+        assert_eq!(s.next_size(&s.nodes[0].clone(), 0), 30);
+        let mut spent = 0;
+        let mut kinds = std::collections::HashSet::new();
+        for tick in 0..(30 * 60 * TICK_HZ as u64) {
+            for (k, _, n, _) in s.tick(tick) {
+                spent += supply(k) * n;
+                kinds.insert(k);
+            }
+        }
+        let waves: u32 = s.nodes.iter().map(|n| n.waves_sent).sum();
+        assert!(waves > nodes * 5);
+        assert_eq!(spent, waves * 30);
+        assert!(kinds.len() >= 3, "{kinds:?}");
     }
 
     #[test]
