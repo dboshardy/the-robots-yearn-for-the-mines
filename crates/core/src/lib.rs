@@ -20,6 +20,7 @@ pub mod kinds;
 pub mod map;
 pub mod math;
 pub mod runner;
+pub mod sentry;
 pub mod snapshot;
 pub mod spawner;
 pub mod structures;
@@ -28,6 +29,7 @@ pub mod threats;
 pub mod tick;
 pub mod units;
 pub mod upgrades;
+pub mod waves;
 pub mod weapons;
 pub mod world;
 

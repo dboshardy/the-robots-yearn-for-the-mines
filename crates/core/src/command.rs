@@ -115,4 +115,9 @@ pub enum Command {
         every_s: f32,
         factor: f32,
     },
+    /// Use these wave curves from now on (their time counts from when
+    /// spawning started); `None` goes back to the scripted waves.
+    WavePlan(Option<crate::waves::WavePlan>),
+    /// How strongly the sentry adjusts wave sizes.
+    Difficulty(crate::sentry::Difficulty),
 }

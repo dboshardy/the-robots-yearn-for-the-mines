@@ -98,6 +98,8 @@ pub struct World {
     pub wall_field: Option<Arc<FlowField>>,
     /// Digs in progress.
     pub tunnels: Vec<crate::hive::Tunnel>,
+    /// Adjusts wave sizes to how the player holds (see `sentry`).
+    pub sentry: crate::sentry::Sentry,
     pub next_tunnel: u32,
     /// Flow fields toward ordered points, keyed by goal cell. Built on the
     /// workers at the start of the tick after the order; dropped when no
@@ -235,6 +237,7 @@ impl World {
             core_field,
             wall_field: None,
             tunnels: Vec::new(),
+            sentry: Default::default(),
             next_tunnel: 0,
             fields: HashMap::new(),
             spawner,
@@ -311,11 +314,31 @@ impl World {
         count: u32,
         spread: f32,
     ) {
+        self.spawn_group_tagged(kind, center, count, spread, 0);
+    }
+
+    /// Spawns a group whose units belong to sentry wave `wave` (0: none).
+    pub fn spawn_group_tagged(
+        &mut self,
+        kind: crate::kinds::UnitKind,
+        center: V2,
+        count: u32,
+        spread: f32,
+        wave: u32,
+    ) {
         for _ in 0..count {
             let p = center + self.rng.in_disc(spread);
             let p = self.open_point(p);
             let heading = self.rng.range(-std::f32::consts::PI, std::f32::consts::PI);
-            self.units.spawn(kind, p, heading);
+            let id = self.units.spawn(kind, p, heading);
+            if wave != 0 {
+                if let Some(i) = self.units.index_of(id) {
+                    self.units.wave[i] = wave;
+                }
+            }
+        }
+        if wave != 0 {
+            self.sentry.add_units(wave, count);
         }
     }
 
@@ -418,6 +441,8 @@ impl World {
             Command::QueueUnit { factory, kind } => self.queue_unit(*factory, *kind),
             Command::CancelUnit(factory) => self.cancel_unit(*factory),
             Command::SetSpawning(on) => self.spawner.enabled = *on,
+            Command::WavePlan(plan) => self.spawner.plan = plan.clone(),
+            Command::Difficulty(d) => self.sentry.set_difficulty(*d),
             Command::Escalation { every_s, factor } => {
                 self.spawner.config.escalate_every_s = every_s.max(0.0);
                 self.spawner.config.escalate_factor = factor.max(0.0);
@@ -907,8 +932,19 @@ impl World {
     /// Serial end-of-tick work: scheduled spawns.
     pub fn run_spawner(&mut self) {
         let tick = self.tick;
+        // Each node's wave this tick is one sentry wave.
+        let mut waves: Vec<(V2, u32)> = Vec::new();
         for (kind, at, n, spread) in self.spawner.tick(tick) {
-            self.spawn_group(kind, at, n, spread);
+            let id = if spread == crate::spawner::TRICKLE_SPREAD {
+                0
+            } else if let Some(&(_, id)) = waves.iter().find(|(p, _)| *p == at) {
+                id
+            } else {
+                let id = self.sentry.open(at.dist(self.core_pos), tick);
+                waves.push((at, id));
+                id
+            };
+            self.spawn_group_tagged(kind, at, n, spread, id);
         }
         for (at, count) in std::mem::take(&mut self.spawner.launched) {
             let y = self.terrain.height_at(at);

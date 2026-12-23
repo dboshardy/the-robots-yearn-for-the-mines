@@ -32,6 +32,7 @@ const MINIMAP := preload("res://scripts/minimap.gd")
 const ALERTS := preload("res://scripts/alerts.gd")
 const ICONS := preload("res://scripts/icons.gd")
 const TUNNELS := preload("res://scripts/tunnel_layer.gd")
+const WAVE_EDITOR := preload("res://scripts/wave_editor.gd")
 
 var battle := Battle.new()
 var units: UnitLayer
@@ -42,6 +43,7 @@ var inspector: Inspector
 var orders: OrderTool
 var fx: CombatFx
 var tunnels: Node3D
+var wave_editor: Control
 var hud: Hud
 var build: BuildTool
 var terrain: TerrainLayer
@@ -133,6 +135,9 @@ func _after_start() -> void:
 		battle.set_debug(true)
 	if _args.has("nospawn"):
 		battle.set_spawning(false)
+	wave_editor.apply_saved()
+	if _args.has("difficulty"):
+		battle.set_difficulty(_args["difficulty"])
 	if _args.has("escalate"):
 		var e: PackedStringArray = (_args["escalate"] as String).split(",")
 		battle.set_escalation(float(e[0]), float(e[1]) if e.size() > 1 else 1.5)
@@ -355,6 +360,9 @@ func _build_ui() -> void:
 	minimap.rig = rig
 	minimap.alerts = alerts
 	layer.add_child(minimap)
+	wave_editor = WAVE_EDITOR.new()
+	wave_editor.battle = battle
+	layer.add_child(wave_editor)
 	tutorial = TUTORIAL.new()
 	tutorial.structures = structures
 	layer.add_child(tutorial)

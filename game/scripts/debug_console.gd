@@ -17,6 +17,7 @@ const HELP := """Commands:
   fortress                     milestone 2 test base: wall ring, guns never run dry
   wave <count>                 a wave of drones now, split over the spawn nodes
   nextwave <seconds>           move the next scheduled wave to that many seconds from now
+  difficulty <name>            sentry: off, easiest, easy, normal, hard, hardest
   escalate <minutes> [factor]  spawning grows by factor (default 1.5) every that many game minutes; 0 turns it off
   stress <count>               remove all Hive, then wave <count>
   spawning on|off              scheduled spawning (trickle and waves)
@@ -115,6 +116,10 @@ func run(text: String) -> String:
 				return "usage: wave <count>"
 			battle.wave(int(a[1]))
 			return "wave of %d drones" % int(a[1])
+		"difficulty":
+			if a.size() < 2 or not battle.set_difficulty(a[1]):
+				return "usage: difficulty off|easiest|easy|normal|hard|hardest"
+			return "difficulty %s" % a[1]
 		"escalate":
 			if a.size() < 2:
 				return "usage: escalate <minutes> [factor]"

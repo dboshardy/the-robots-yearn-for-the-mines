@@ -103,6 +103,34 @@ Other targets: `make help`. The ones you will use most:
 - Spawn escalation: every 5 minutes that spawning is on, wave sizes and
   the trickle grow by 1.5x (console `escalate`, launch `--escalate`). The
   top-left panel shows the current multiplier and the time to the next step.
+- Wave curves (F6 opens the editor). A curve is a row of bars over a
+  length of game time; each bar is the supply every wave launched in its
+  slice spends, all spawn points together. Each wave's supply is split at
+  random into Hive units: kinds are picked by their chance weights among
+  those whose supply still fits (drone 1, breacher 3, warrior 10, tunneler
+  20 including the 12 drones that surface with it). When a curve's time
+  runs out it repeats, holds its last bar, or continues with another
+  curve; "Next pass: raise by" adds a set supply, or the last bar's, to
+  every bar of each later pass (0 becomes 100, then 200, ...).
+  - Sections: joins (dots) split a curve. Drag a join to move it in time
+    and supply; double-click to add one; right-click to remove one. Each
+    section's tab: click for Rising, Falling or Plateau; mouse wheel for
+    roughness; the padlock locks it. The diamond at a section's middle
+    bends it. Randomize refills the unlocked sections with new random
+    shapes that meet the joins. Smooth, Scale by %, and painting bars by
+    dragging also work.
+  - "Use this curve" saves and applies it now and in every new battle;
+    "Scripted waves" goes back to the built-in waves. Curves and settings
+    are in `user://wave_curves.json`.
+- Sentry (difficulty in the wave editor; console `difficulty`, launch
+  `--difficulty=`). Each wave unit remembers the closest it came to the
+  Core. When a wave is over (all dead, or 150 s after launch), its score is
+  the mean of 1 - closest / launch distance. Below 0.5 (beaten far out) the
+  multiplier on later waves grows by up to 1 + up; above 0.8 (got close) it
+  is divided by up to 1 + 0.4 x down. Off: no change. Easiest: up 0.25,
+  down 4, limits 0.1-1.5. Easy: 0.5, 2, 0.25-2.5. Normal: 1, 1, 0.5-4.
+  Hard: 1.6, 0.5, 0.75-6. Hardest: 2.5, 0.2, 0.9-10. The top-left panel
+  shows the multiplier.
 - Fog of war: ground the colony has never seen is dark, ground seen before
   is dim, and only ground in sight now is lit. Hive units outside sight are
   not drawn. Colony units, structures and flares give sight; guns see as
@@ -198,6 +226,7 @@ Other targets: `make help`. The ones you will use most:
 | R (after defeat or victory) | restart |
 | `` ` `` | debug console |
 | F3 | performance overlay |
+| F6 | wave curve editor |
 | F9 | wave of 2,000 drones |
 
 ### Debug console
@@ -209,6 +238,7 @@ debug on|off                          debug mode (F8)
 fortress                              milestone 2 test base: wall ring, guns never run dry
 wave <count>                          a wave of drones now, split over the spawn nodes
 nextwave <seconds>                    move the next scheduled wave to that many seconds from now
+difficulty <name>                     sentry: off, easiest, easy, normal, hard, hardest
 escalate <minutes> [factor]           spawning grows by factor (1.5) every that many game minutes; 0: off
 stress <count>                        remove all Hive, then wave <count>
 spawning on|off                       scheduled spawning (trickle and waves)
@@ -225,6 +255,6 @@ Pass after `--` (or through `ARGS=` in make):
 `--site=N` (land at site N at once), `--debug` (debug mode),
 `--fortress` (milestone 2 test base), `--pick` (with `--shot`/`--smoke`: stay
 on the site picker; they land at site 1 otherwise),
-`--cam=x,z,distance,yaw_deg`, `--escalate=minutes[,factor]`,
+`--cam=x,z,distance,yaw_deg`, `--escalate=minutes[,factor]`, `--difficulty=normal`,
 `--shot=PATH --ticks=N` (screenshot and quit), `--smoke --ticks=N` (print
 stats and quit).

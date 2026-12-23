@@ -219,6 +219,13 @@ pub struct Snapshot {
     pub next_escalation_s: f32,
     pub escalate_every_s: f32,
     pub escalate_factor: f32,
+    /// Wave plan: (curve index, seconds into it, holding its last bar,
+    /// supply per wave now), when one is set.
+    pub plan: Option<(usize, f32, bool, f32)>,
+    /// Sentry: difficulty, multiplier on waves, last wave's score.
+    pub difficulty: crate::sentry::Difficulty,
+    pub sentry_mult: f32,
+    pub sentry_score: Option<f32>,
     /// Conveyor per navigation cell (see `World::belt_occ`).
     pub belt_occ: Arc<Vec<u32>>,
     /// Items on belts, `ITEM_FLOATS` each.
@@ -368,6 +375,13 @@ impl Snapshot {
             next_escalation_s: world.spawner.next_escalation_in().unwrap_or(0.0),
             escalate_every_s: world.spawner.config.escalate_every_s,
             escalate_factor: world.spawner.config.escalate_factor,
+            difficulty: world.sentry.difficulty,
+            sentry_mult: world.sentry.mult,
+            sentry_score: world.sentry.last_score,
+            plan: world
+                .spawner
+                .plan_status()
+                .map(|(p, supply)| (p.curve, p.t, p.holding, supply)),
             belt_occ: world.belt_occ.clone(),
             items: belt_items(world),
             ore: world.bank.ore,

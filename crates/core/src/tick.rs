@@ -925,6 +925,8 @@ fn combat(world: &mut World, steered: &[Steer]) {
     world.traps_step();
     world.fog_step();
 
+    world.sentry_step();
+
     // Deaths, highest index first so swap-removal keeps the rest valid.
     let mut dead: Vec<usize> = (0..world.units.len())
         .filter(|&i| world.units.hp[i] <= 0.0)
@@ -936,6 +938,10 @@ fn combat(world: &mut World, steered: &[Steer]) {
         let p = u.pos[i];
         if u.kind[i] == crate::kinds::UnitKind::Warrior {
             fallen_warriors.push(p);
+        }
+        if u.wave[i] != 0 {
+            let (wave, nearest) = (u.wave[i], u.nearest[i]);
+            world.sentry.unit_gone(wave, nearest);
         }
         let y = world.terrain.height_at(p);
         world.events.push(Event::UnitDied {
