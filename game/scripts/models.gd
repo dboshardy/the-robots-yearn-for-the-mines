@@ -66,6 +66,7 @@ static func parts_of(name: String) -> Array:
 		"crystal_deposit": return crystal_deposit()
 		"rock": return rock()
 		"nest": return nest()
+		"nest_ruin": return nest_ruin()
 	push_error("Models: unknown model %s" % name)
 	return []
 
@@ -641,6 +642,19 @@ static func rock() -> Array:
 
 
 ## Hive spawn node: a ring of chitin mounds around a glowing pit.
+## A destroyed nest: the burst rim, scorched, with the pods gone.
+static func nest_ruin() -> Array:
+	var parts := [
+		K.cyl(3.0, 4.2, 0.35, Vector3(0, 0.15, 0), Color(0.12, 0.1, 0.1), 10),
+		K.cyl(1.8, 1.4, 0.1, Vector3(0, 0.35, 0), P.HIVE_DARK, 8),
+	]
+	for k in 5:
+		var a := TAU * k / 5.0 + 0.3
+		var pos := Vector3(cos(a) * 3.2, 0.3, sin(a) * 3.2)
+		parts.append(K.ball(0.6, pos, P.HIVE_DARK, Vector3(1.2, 0.5, 1.0), 6, 3))
+	return parts
+
+
 static func nest() -> Array:
 	var parts := [
 		K.cyl(3.2, 4.2, 0.8, Vector3(0, 0.3, 0), P.HIVE_DARK, 10),

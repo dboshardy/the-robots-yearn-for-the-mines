@@ -107,7 +107,13 @@ func _process(_delta: float) -> void:
 		_defeat.position = (size - _defeat.size) * 0.5
 	var won: bool = not s.is_empty() and bool(s.won) and not defeated and not _victory.has_meta("dismissed")
 	if won != _victory.visible:
-		_victory_label.text = "Extraction target reached: %d ore held.\n\nPress R to play again, Esc to keep playing." % int(s.extraction_target)
+		var why := "Extraction target reached: %d ore held." % int(s.extraction_target)
+		match String(s.get("victory", "extraction")):
+			"conquest":
+				why = "Conquest: every Hive nest destroyed."
+			"stability":
+				why = "Stability: %d waves held in a row with ammunition to spare. The colony is self-sustaining." % int(s.stable_waves)
+		_victory_label.text = why + "\n\nPress R to play again, Esc to keep playing."
 		_victory.visible = won
 		_victory.position = (size - _victory.size) * 0.5
 
@@ -190,9 +196,17 @@ func _draw_top(font: Font, s: Dictionary) -> void:
 		var e := int(s.next_escalation_s)
 		wave += "    Spawning x%.2f, x%s in %d:%02d" % [float(s.spawn_scale),
 			String.num(float(s.escalate_factor), 2), e / 60, e % 60]
-	var box_w := maxf(font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x,
-		font.get_string_size(wave, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x) + 18.0
-	draw_rect(Rect2(Vector2(8, 8), Vector2(box_w, 52)), Color(0, 0, 0, 0.6))
+	var goal := ""
+	if int(s.get("nests_total", 0)) > 0:
+		goal = "Nests %d/%d standing    Stable %d/%d waves (lost %d/%d, ammunition %s)" % [
+			int(s.nests_left), int(s.nests_total), int(s.stable_streak), int(s.stable_waves),
+			int(s.stable_lost), int(s.stable_losses_max), "keeps up" if bool(s.stable_ammo_ok) else "short"]
+	var box_w := maxf(maxf(font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x,
+		font.get_string_size(wave, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x),
+		font.get_string_size(goal, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x) + 18.0
+	draw_rect(Rect2(Vector2(8, 8), Vector2(box_w, 52 if goal == "" else 74)), Color(0, 0, 0, 0.6))
+	if goal != "":
+		draw_string(font, Vector2(16, 72), goal, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.7, 1.0, 0.75))
 	draw_string(font, Vector2(16, 28), line, HORIZONTAL_ALIGNMENT_LEFT, -1, 15,
 		Color(1, 0.9, 0.7))
 	var urgent: bool = bool(s.spawning) and t < 30.0

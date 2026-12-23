@@ -60,9 +60,21 @@ Other targets: `make help`. The ones you will use most:
 
 ## Rules
 
-- Win: hold 10,000 ore in the Core's store at once (`EXTRACTION_TARGET` in
-  `crates/core/src/map.rs`). Each landing site's major vein holds three
-  times that. Ore spent on building does not count.
+- Win, whichever comes first (`crates/core/src/victory.rs`):
+  - Extraction: hold 10,000 ore in the Core's store at once
+    (`EXTRACTION_TARGET` in `crates/core/src/map.rs`). Each landing site's
+    major vein holds three times that. Ore spent on building does not count.
+  - Conquest: destroy every Hive nest. A nest (6,000 HP) stands on each
+    spawn node from landing; guns and units fire on it like any Hive unit.
+    A destroyed nest's node stops spawning. The console's Hive kill spares
+    nests.
+  - Stability: hold 5 waves in a row. A wave ends when all its units are
+    gone or 150 s after launch (each spawn node's wave counts as one). It is
+    held if at most 2 structures (conveyors not counted) were destroyed and
+    the munitions plants made at least as many rounds as the guns fired
+    since the previous wave ended; otherwise the count starts over.
+  - The top-left panel shows nests standing and the stability count with
+    this wave's losses and ammunition.
 - Lose: the Core is destroyed.
 - Threat awareness:
   - Minimap, bottom left: terrain, fog, structures, Colony units (green),

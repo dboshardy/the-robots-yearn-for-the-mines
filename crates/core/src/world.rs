@@ -67,6 +67,8 @@ pub enum Event {
     },
     /// A spawn node launched a wave of `count`.
     WaveLaunched { at: [f32; 3], count: u32 },
+    /// A Hive nest fell; `left` nests remain.
+    NestDestroyed { at: [f32; 3], left: u32 },
     /// A Tunneler went underground.
     Burrowed { at: [f32; 3] },
     /// A seismic sensor picked up a dig; `at` is the predicted exit.
@@ -133,6 +135,16 @@ pub struct World {
     pub defeated: bool,
     /// The Core's store reached the extraction target.
     pub won: bool,
+    /// How the battle was won.
+    pub victory: crate::victory::Victory,
+    /// Hive nests standing, in spawn node order, and how many there were.
+    pub nests: Vec<crate::units::UnitId>,
+    pub nests_total: u32,
+    /// Where every nest stood at landing.
+    pub nest_spots: Vec<V2>,
+    /// Structures destroyed by the Hive (conveyors not counted).
+    pub structures_lost: u32,
+    pub stability: crate::victory::Stability,
     /// Ore the Core must hold at once to win.
     pub extraction_target: f32,
     /// Production over the last minute.
@@ -221,6 +233,12 @@ impl World {
             on_net: Vec::new(),
             defeated: false,
             won: false,
+            victory: Default::default(),
+            nests: Vec::new(),
+            nests_total: 0,
+            nest_spots: Vec::new(),
+            structures_lost: 0,
+            stability: Default::default(),
             extraction_target: crate::map::EXTRACTION_TARGET,
             prod: Default::default(),
             research: Default::default(),
@@ -420,7 +438,9 @@ impl World {
             }
             Command::KillTeam(team) => {
                 let team = *team;
-                self.units.retain(|u, i| u.team[i] != team);
+                // Nests stay: they fall to weapons only.
+                self.units
+                    .retain(|u, i| u.team[i] != team || u.kind[i] == UnitKind::Nest);
             }
             Command::Place { kind, a, b, yaw } => {
                 let _ = self.place(*kind, *a, *b, *yaw);
@@ -779,6 +799,9 @@ impl World {
             self.fields_dirty = true;
         }
         if destroyed {
+            if s.kind != StructKind::Conveyor {
+                self.structures_lost += 1;
+            }
             let y = self.terrain.height_at(s.pos);
             self.events.push(Event::StructureDied {
                 id,
@@ -846,6 +869,7 @@ impl World {
         self.spawn_group(UnitKind::Crew, c - fwd * 9.0, 6, 3.0);
         self.spawn_group(UnitKind::Walker, c + fwd * 9.0, 4, 4.0);
         self.spawner.start(self.tick);
+        self.place_nests();
         self.fields_dirty = true;
     }
 
@@ -1007,8 +1031,12 @@ impl World {
         }
     }
 
+    /// Units of a team, nests not counted.
     pub fn count_team(&self, team: Team) -> usize {
-        self.units.team.iter().filter(|t| **t == team).count()
+        let u = &self.units;
+        (0..u.len())
+            .filter(|&i| u.team[i] == team && u.kind[i] != UnitKind::Nest)
+            .count()
     }
 
     /// Hash of the full unit state in id order. Equal checksums mean equal

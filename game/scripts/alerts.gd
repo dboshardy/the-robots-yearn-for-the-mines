@@ -104,6 +104,9 @@ func on_event(type: int, sub: int, at: Vector3, extra: float) -> void:
 			add("Tunnel opened: %d Hive units" % int(extra), at, C_TUNNEL)
 		12:
 			add("Tunnel collapsed", at, Color(0.5, 1.0, 0.6))
+		13:
+			var left := int(extra)
+			add("Hive nest destroyed: %d left" % left if left > 0 else "Last Hive nest destroyed", at, Color(0.5, 1.0, 0.6))
 
 
 func _unhandled_key_input(event: InputEvent) -> void:

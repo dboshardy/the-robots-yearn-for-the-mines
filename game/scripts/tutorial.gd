@@ -37,7 +37,7 @@ var _next: Button
 
 
 func _ready() -> void:
-	position = Vector2(10, 70)
+	position = Vector2(10, 92)
 	custom_minimum_size = Vector2(380, 0)
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0, 0, 0, 0.78)

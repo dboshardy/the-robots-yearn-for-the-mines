@@ -145,6 +145,19 @@ impl Battle {
             })
     }
 
+    /// Hive nests: (x, z, HP fraction) each, HP 0 once destroyed.
+    #[func]
+    fn nests(&self) -> PackedVector3Array {
+        self.snap
+            .as_ref()
+            .map_or_else(PackedVector3Array::new, |s| {
+                s.nests
+                    .iter()
+                    .map(|n| Vector3::new(n[0], n[1], n[2]))
+                    .collect()
+            })
+    }
+
     /// Spawn nodes as the colony knows them: per node a dictionary with
     /// `x`, `z` (exact only when `seen`), `bearing` from the Core (radians,
     /// atan2 of z and x), `spread` (half-width of the arc it may come from;
@@ -955,6 +968,18 @@ impl Battle {
                     0.0,
                     count as f32,
                 ],
+                Event::NestDestroyed { at, left } => [
+                    13.0,
+                    0.0,
+                    at[0],
+                    at[1],
+                    at[2],
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    left as f32,
+                ],
                 Event::TunnelCollapsed { at, count } => [
                     12.0,
                     0.0,
@@ -1358,6 +1383,15 @@ impl Battle {
             "items" => (s.items.len() / ITEM_FLOATS) as i64,
             "won" => s.won,
             "extraction_target" => s.extraction_target,
+            "victory" => s.victory.name(),
+            "nests_left" => s.nests_left as i64,
+            "nests_total" => s.nests.len() as i64,
+            "stable_streak" => s.stable_streak as i64,
+            "stable_waves" => game_core::victory::STABLE_WAVES as i64,
+            "stable_lost" => s.stable_lost as i64,
+            "stable_losses_max" => game_core::victory::STABLE_LOSSES as i64,
+            "stable_ammo_ok" => s.stable_ammo_ok,
+            "stable_fail" => s.stable_fail as i64,
             "prod_minute" => &PackedFloat32Array::from(&s.prod_minute[..]).to_variant(),
             "prod_total" => &PackedFloat32Array::from(&s.prod_total[..]).to_variant(),
         }

@@ -9,12 +9,19 @@ const K := preload("res://scripts/model_kit.gd")
 
 var sites: Array = []
 var _site_nodes: Array[Node3D] = []
+## Per spawn node: its nest model, HP label, and the HP last shown.
+var _nests: Array[MeshInstance3D] = []
+var _nest_labels: Array[Label3D] = []
+var _nest_hp: Array[float] = []
 
 
 func build(battle: Battle) -> void:
 	for c in get_children():
 		c.queue_free()
 	_site_nodes.clear()
+	_nests.clear()
+	_nest_labels.clear()
+	_nest_hp.clear()
 	for d in battle.deposits():
 		var model := "ore_deposit" if d.kind == "ore" else "crystal_deposit"
 		var r: float = d.radius
@@ -44,6 +51,20 @@ func build(battle: Battle) -> void:
 		mi.position = Vector3(p.x, battle.height_at(p.x, p.y), p.y)
 		mi.rotation.y = randf() * TAU
 		add_child(mi)
+		_nests.append(mi)
+		_nest_hp.append(1.0)
+		var label := Label3D.new()
+		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		label.no_depth_test = true
+		label.fixed_size = true
+		label.pixel_size = 0.0005
+		label.font_size = 40
+		label.outline_size = 10
+		label.modulate = Color(1.0, 0.55, 0.6)
+		label.position = mi.position + Vector3(0, 7.0, 0)
+		label.visible = false
+		add_child(label)
+		_nest_labels.append(label)
 	sites = battle.sites()
 	for i in sites.size():
 		var s: Dictionary = sites[i]
@@ -74,6 +95,23 @@ func build(battle: Battle) -> void:
 		label.modulate = Color(0.6, 1.0, 0.7)
 		label.position.y = 14.0
 		root.add_child(label)
+
+
+## Shows each nest's HP once it is hit, and a ruin once it falls.
+func update_nests(battle: Battle) -> void:
+	var states := battle.nests()
+	for i in mini(states.size(), _nests.size()):
+		var hp: float = states[i].z
+		if is_equal_approx(hp, _nest_hp[i]):
+			continue
+		_nest_hp[i] = hp
+		var label := _nest_labels[i]
+		if hp <= 0.0:
+			_nests[i].mesh = M.get_mesh("nest_ruin")
+			label.visible = false
+		else:
+			label.visible = hp < 0.999
+			label.text = "Nest %d%%" % ceili(hp * 100.0)
 
 
 ## Hides the site markers once the colony has landed.

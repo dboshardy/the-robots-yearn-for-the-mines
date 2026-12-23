@@ -29,6 +29,7 @@ pub mod threats;
 pub mod tick;
 pub mod units;
 pub mod upgrades;
+pub mod victory;
 pub mod waves;
 pub mod weapons;
 pub mod world;
