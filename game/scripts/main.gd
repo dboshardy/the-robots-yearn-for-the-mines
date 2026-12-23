@@ -30,6 +30,7 @@ const P := preload("res://scripts/palette.gd")
 const TUTORIAL := preload("res://scripts/tutorial.gd")
 const MINIMAP := preload("res://scripts/minimap.gd")
 const ALERTS := preload("res://scripts/alerts.gd")
+const ICONS := preload("res://scripts/icons.gd")
 
 var battle := Battle.new()
 var units: UnitLayer
@@ -76,6 +77,7 @@ func _ready() -> void:
 	items.name = "Items"
 	add_child(items)
 	_build_camera()
+	add_child(ICONS.new())
 	_build_ui()
 	_start_battle(int(_args.get("threads", "0")))
 	# The map comes from the core, so it is built after the battle starts.

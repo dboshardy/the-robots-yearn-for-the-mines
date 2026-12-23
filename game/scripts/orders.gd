@@ -157,8 +157,8 @@ func card() -> Array:
 		for i in kinds.size():
 			var c := Battle.unit_cost(kinds[i])
 			var name: String = Hud.UNIT_NAMES.get(kinds[i], kinds[i])
-			out.append([FACTORY_KEY_TEXT[i], name, "Queue a %s: %s, %d s." % [name.to_lower(), _price(c.x, c.y), int(c.z)],
-				"unit:%s" % kinds[i]])
+			out.append([FACTORY_KEY_TEXT[i], name, "Queue a %s; it is built in %d s." % [name.to_lower(), int(c.z)],
+				"unit:%s" % kinds[i], "", _price(c.x, c.y)])
 		out.append(["C", "Cancel", "Remove the last unit from the queue (its cost comes back).", "cancel"])
 	return out
 
