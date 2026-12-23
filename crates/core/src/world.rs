@@ -418,6 +418,10 @@ impl World {
             Command::QueueUnit { factory, kind } => self.queue_unit(*factory, *kind),
             Command::CancelUnit(factory) => self.cancel_unit(*factory),
             Command::SetSpawning(on) => self.spawner.enabled = *on,
+            Command::Escalation { every_s, factor } => {
+                self.spawner.config.escalate_every_s = every_s.max(0.0);
+                self.spawner.config.escalate_factor = factor.max(0.0);
+            }
             Command::WaveIn(secs) => {
                 let at = self.tick + (secs.max(0.0) * crate::TICK_HZ as f32) as u64;
                 for n in &mut self.spawner.nodes {

@@ -53,7 +53,7 @@ impl World {
                     spread: if seen { 0.0 } else { ARC_UNSEEN },
                     seen,
                     next_wave_s: n.next_wave.saturating_sub(tick) as f32 / crate::TICK_HZ as f32,
-                    next_size: self.spawner.config.wave_size(n.waves_sent),
+                    next_size: self.spawner.next_size(n),
                 }
             })
             .collect()

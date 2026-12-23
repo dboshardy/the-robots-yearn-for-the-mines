@@ -1044,6 +1044,15 @@ impl Battle {
             })
     }
 
+    /// Tunnel detection range of a seismic sensor, meters; zero for other kinds.
+    #[func]
+    fn sensor_range(kind: GString) -> f32 {
+        match StructKind::from_name(&kind.to_string()) {
+            Some(StructKind::Seismic) => game_core::hive::SENSOR_RANGE,
+            _ => 0.0,
+        }
+    }
+
     #[func]
     fn demolish(&self, id: i64) {
         if let Some(r) = &self.runner {
@@ -1064,6 +1073,18 @@ impl Battle {
     fn wave_in(&self, secs: f32) {
         if let Some(r) = &self.runner {
             r.command(Command::WaveIn(secs));
+        }
+    }
+
+    /// Spawning grows by `factor` every `minutes` of game time while it is
+    /// on; 0 minutes turns escalation off.
+    #[func]
+    fn set_escalation(&self, minutes: f32, factor: f32) {
+        if let Some(r) = &self.runner {
+            r.command(Command::Escalation {
+                every_s: minutes * 60.0,
+                factor,
+            });
         }
     }
 
@@ -1170,6 +1191,10 @@ impl Battle {
             "structures" => s.structures.len() as i64,
             "spawning" => s.spawning,
             "next_wave_s" => s.next_wave_s,
+            "spawn_scale" => s.spawn_scale,
+            "next_escalation_s" => s.next_escalation_s,
+            "escalate_every_s" => s.escalate_every_s,
+            "escalate_factor" => s.escalate_factor,
             "ore" => s.ore,
             "crystals" => s.crystals,
             "ammo" => s.ammo,

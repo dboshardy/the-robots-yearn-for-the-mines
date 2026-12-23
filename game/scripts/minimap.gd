@@ -102,6 +102,7 @@ func _draw() -> void:
 	# Hive groups in sight.
 	for g in battle.hive_groups():
 		draw_circle(to_map(g.x, g.y), clampf(1.5 + sqrt(g.z) * 0.6, 1.5, 7.0), Color(1.0, 0.25, 0.2))
+	_draw_tunnels()
 	_draw_pings()
 	_draw_view()
 	draw_rect(r, Color(0.7, 0.7, 0.75, 0.8), false, 1.0)
@@ -122,6 +123,18 @@ func _draw_structures() -> void:
 				draw_rect(Rect2(to_map(s.pos.x, s.pos.z) - Vector2(3, 3), Vector2(6, 6)), Color(0.3, 1.0, 1.0))
 			_:
 				draw_rect(Rect2(to_map(s.pos.x, s.pos.z) - Vector2(1.5, 1.5), Vector2(3, 3)), col)
+
+
+## Detected tunnels: a line from the dig front to a red circle on the exit.
+func _draw_tunnels() -> void:
+	for t in battle.tunnels():
+		var e: Vector3 = t.exit
+		var h: Vector3 = t.head
+		var col := Color(1.0, 0.2, 0.15) if bool(t.detected) else Color(0.9, 0.6, 0.3)
+		if bool(t.detected):
+			draw_line(to_map(h.x, h.z), to_map(e.x, e.z), Color(col, 0.7), 1.0)
+		var blink := 0.6 + 0.4 * sin(Time.get_ticks_msec() * 0.01)
+		draw_arc(to_map(e.x, e.z), 4.0, 0, TAU, 16, Color(col, blink), 2.0)
 
 
 ## Arcs toward spawn nodes not yet scouted; markers on scouted ones. Arcs

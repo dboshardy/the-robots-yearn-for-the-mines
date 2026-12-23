@@ -110,4 +110,9 @@ pub enum Command {
     /// Move every spawn node's next scheduled wave to this many seconds
     /// from now (testing).
     WaveIn(f32),
+    /// Spawning grows by `factor` every `every_s` seconds; 0 turns it off.
+    Escalation {
+        every_s: f32,
+        factor: f32,
+    },
 }

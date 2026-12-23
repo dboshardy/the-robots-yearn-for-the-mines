@@ -31,6 +31,7 @@ const TUTORIAL := preload("res://scripts/tutorial.gd")
 const MINIMAP := preload("res://scripts/minimap.gd")
 const ALERTS := preload("res://scripts/alerts.gd")
 const ICONS := preload("res://scripts/icons.gd")
+const TUNNELS := preload("res://scripts/tunnel_layer.gd")
 
 var battle := Battle.new()
 var units: UnitLayer
@@ -40,6 +41,7 @@ var map_layer: MapLayer
 var inspector: Inspector
 var orders: OrderTool
 var fx: CombatFx
+var tunnels: Node3D
 var hud: Hud
 var build: BuildTool
 var terrain: TerrainLayer
@@ -100,6 +102,8 @@ func _exit_tree() -> void:
 func _start_battle(threads: int) -> void:
 	structures.reset()
 	fx.reset()
+	if tunnels:
+		tunnels.reset()
 	battle.start(_seed, threads)
 	_landed = false
 	if map_layer:
@@ -129,6 +133,9 @@ func _after_start() -> void:
 		battle.set_debug(true)
 	if _args.has("nospawn"):
 		battle.set_spawning(false)
+	if _args.has("escalate"):
+		var e: PackedStringArray = (_args["escalate"] as String).split(",")
+		battle.set_escalation(float(e[0]), float(e[1]) if e.size() > 1 else 1.5)
 	if _args.has("wave"):
 		battle.wave(int(_args["wave"]))
 	if _args.has("cam"):
@@ -365,6 +372,13 @@ func _build_ui() -> void:
 	build.selection = selection
 	build.structures = structures
 	build.hud = hud
+	tunnels = TUNNELS.new()
+	tunnels.name = "Tunnels"
+	tunnels.battle = battle
+	tunnels.structures = structures
+	tunnels.hud = hud
+	tunnels.build = build
+	add_child(tunnels)
 	# Between Selection and BuildTool: clicks on structures select them
 	# unless a build tool is active.
 	inspector = Inspector.new()

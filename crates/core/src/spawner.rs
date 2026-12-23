@@ -28,6 +28,10 @@ pub struct SpawnConfig {
     /// Specialists that join each wave on top of its drones: (from wave
     /// index, kind, one per this many drones, at least one).
     pub mix: Vec<(u32, UnitKind, u32)>,
+    /// Every this many seconds of spawning, wave sizes and the trickle grow
+    /// by `escalate_factor`. 0 turns escalation off.
+    pub escalate_every_s: f32,
+    pub escalate_factor: f32,
 }
 
 impl SpawnConfig {
@@ -46,6 +50,8 @@ impl SpawnConfig {
                 (4, UnitKind::Warrior, 25),
                 (5, UnitKind::Tunneler, 30),
             ],
+            escalate_every_s: 300.0,
+            escalate_factor: 1.5,
         }
     }
 }
@@ -95,6 +101,8 @@ pub struct Spawner {
     pub enabled: bool,
     /// Waves launched by the last `tick`: (node position, count).
     pub launched: Vec<(V2, u32)>,
+    /// Ticks spawning has been on, for escalation.
+    pub active_ticks: u64,
     rng: Rng,
 }
 
@@ -131,6 +139,7 @@ impl Spawner {
             nodes,
             enabled: false,
             launched: Vec::new(),
+            active_ticks: 0,
             rng,
         }
     }
@@ -155,9 +164,11 @@ impl Spawner {
             }
             return out;
         }
+        self.active_ticks += 1;
+        let scale = self.scale();
         for n in &mut self.nodes {
             // The trickle starts with the node's first wave.
-            let rate = self.config.trickle_rate(n.waves_sent);
+            let rate = self.config.trickle_rate(n.waves_sent) * scale;
             n.trickle_acc += rate / 60.0 / TICK_HZ as f32;
             if n.trickle_acc >= 1.0 {
                 let k = n.trickle_acc.floor();
@@ -165,7 +176,7 @@ impl Spawner {
                 out.push((n.kind, n.pos, k as u32, 3.0));
             }
             if tick >= n.next_wave {
-                let count = self.config.wave_size(n.waves_sent);
+                let count = scaled(self.config.wave_size(n.waves_sent), scale);
                 out.push((n.kind, n.pos, count, wave_spread(count)));
                 let mut total = count;
                 for (k, c) in self.config.specialists(n.waves_sent, count) {
@@ -180,6 +191,33 @@ impl Spawner {
             }
         }
         out
+    }
+
+    /// Multiplier on wave sizes and the trickle: `escalate_factor` to the
+    /// power of the escalation steps passed since spawning started.
+    pub fn scale(&self) -> f32 {
+        let c = &self.config;
+        if c.escalate_every_s <= 0.0 {
+            return 1.0;
+        }
+        let secs = self.active_ticks as f32 / TICK_HZ as f32;
+        c.escalate_factor
+            .powi((secs / c.escalate_every_s).floor() as i32)
+    }
+
+    /// Seconds until spawning next escalates, if it does.
+    pub fn next_escalation_in(&self) -> Option<f32> {
+        let every = self.config.escalate_every_s;
+        if every <= 0.0 {
+            return None;
+        }
+        let secs = self.active_ticks as f32 / TICK_HZ as f32;
+        Some(every - secs.rem_euclid(every))
+    }
+
+    /// Size of a node's next wave, with escalation.
+    pub fn next_size(&self, node: &SpawnNode) -> u32 {
+        scaled(self.config.wave_size(node.waves_sent), self.scale())
     }
 
     /// Seconds until the next scheduled wave from any node.
@@ -203,6 +241,10 @@ impl Spawner {
             })
             .collect()
     }
+}
+
+fn scaled(n: u32, scale: f32) -> u32 {
+    (n as f32 * scale).round() as u32
 }
 
 /// Radius a wave spawns over: grows with its size so drones do not start
@@ -282,6 +324,34 @@ mod tests {
             .map(|&k| c.trickle_rate(k))
             .collect();
         assert_eq!(rates, [0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0]);
+    }
+
+    #[test]
+    fn spawning_grows_by_the_factor_every_period() {
+        let t = Terrain::flat(160.0);
+        let mut c = SpawnConfig::hive();
+        c.escalate_every_s = 60.0;
+        c.escalate_factor = 1.5;
+        let mut s = Spawner::generate(5, &t, c, V2::new(120.0, 0.0), 36.0);
+        s.start(0);
+        assert_eq!(s.scale(), 1.0);
+        let minute = 60 * TICK_HZ as u64;
+        for tick in 0..minute {
+            s.tick(tick);
+        }
+        assert!((s.scale() - 1.5).abs() < 1e-6);
+        for tick in minute..minute * 2 {
+            s.tick(tick);
+        }
+        assert!((s.scale() - 2.25).abs() < 1e-6);
+        assert!((s.next_escalation_in().unwrap() - 60.0).abs() < 0.1);
+        let n = s.nodes[0].clone();
+        assert_eq!(
+            s.next_size(&n),
+            scaled(s.config.wave_size(n.waves_sent), 2.25)
+        );
+        s.config.escalate_every_s = 0.0;
+        assert_eq!(s.scale(), 1.0);
     }
 
     #[test]
