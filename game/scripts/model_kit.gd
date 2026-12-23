@@ -27,13 +27,44 @@ static func unit_material() -> ShaderMaterial:
 	return _toon_unit
 
 
-static func _make(body: String, outline: String) -> ShaderMaterial:
+## The outline pass is kept off: the models are lit and shaded instead of
+## outlined (see the design doc, "Visual language").
+static func _make(body: String, _outline: String) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = load(body)
-	var o := ShaderMaterial.new()
-	o.shader = load(outline)
-	m.next_pass = o
 	return m
+
+
+## Surface by palette color: [metallic, roughness]; roughness above 1 marks
+## an emissive part glowing at (roughness - 1) times its color.
+static func surface_of(c: Color) -> Vector2:
+	const P := preload("res://scripts/palette.gd")
+	match c:
+		P.GUNMETAL, P.GUNMETAL_DARK:
+			return Vector2(0.4, 0.45)
+		P.OLIVE, P.OLIVE_DARK:
+			return Vector2(0.15, 0.58)
+		P.CONCRETE, P.ROCK:
+			return Vector2(0.0, 0.92)
+		P.HAZARD:
+			return Vector2(0.1, 0.5)
+		P.ACCENT:
+			return Vector2(0.0, 1.6)
+		P.GLASS:
+			return Vector2(0.0, 0.08)
+		P.LAMP:
+			return Vector2(0.0, 4.0)
+		P.HIVE_GLOW:
+			return Vector2(0.0, 2.5)
+		P.CRYSTAL:
+			return Vector2(0.0, 1.5)
+		P.HIVE_CHITIN, P.HIVE_DARK:
+			return Vector2(0.0, 0.32)
+		P.HELMET:
+			return Vector2(0.0, 0.3)
+		P.AMMO, P.ORE:
+			return Vector2(0.2, 0.5)
+	return Vector2(0.1, 0.65)
 
 
 ## A part: a primitive mesh placed by `xform`, in one flat color.
@@ -54,7 +85,7 @@ static func box(size: Vector3, pos: Vector3, color: Color, rot_deg := Vector3.ZE
 
 ## Cylinder along +Y, centered on `pos`. Few sides keep the faceted look.
 static func cyl(radius_top: float, radius_bottom: float, height: float, pos: Vector3, color: Color,
-		sides := 8, rot_deg := Vector3.ZERO) -> Dictionary:
+		sides := 12, rot_deg := Vector3.ZERO) -> Dictionary:
 	var m := CylinderMesh.new()
 	m.top_radius = radius_top
 	m.bottom_radius = radius_bottom
@@ -64,8 +95,8 @@ static func cyl(radius_top: float, radius_bottom: float, height: float, pos: Vec
 	return part(m, _xf(pos, rot_deg, Vector3.ONE), color)
 
 
-static func ball(radius: float, pos: Vector3, color: Color, scl := Vector3.ONE, segments := 8,
-		rings := 5, rot_deg := Vector3.ZERO) -> Dictionary:
+static func ball(radius: float, pos: Vector3, color: Color, scl := Vector3.ONE, segments := 10,
+		rings := 6, rot_deg := Vector3.ZERO) -> Dictionary:
 	var m := SphereMesh.new()
 	m.radius = radius
 	m.height = radius * 2.0
@@ -90,6 +121,8 @@ static func build(parts: Array) -> ArrayMesh:
 		var nb := xf.basis.inverse().transposed()
 		var color: Color = p["color"]
 		var lin := color.srgb_to_linear()
+		var surf := surface_of(color)
+		lin.a = surf.x
 		var start := verts.size()
 		var count := idx.size() if not idx.is_empty() else v.size()
 		for k in count:
@@ -98,7 +131,7 @@ static func build(parts: Array) -> ArrayMesh:
 			normals.append((nb * n[i]).normalized())
 			# Palette colors are sRGB; shaders work in linear space.
 			colors.append_array([lin.r, lin.g, lin.b, lin.a])
-		_smooth_normals(verts, normals, start, custom)
+		_smooth_normals(verts, normals, start, custom, surf.y)
 	var out := [] as Array
 	out.resize(Mesh.ARRAY_MAX)
 	out[Mesh.ARRAY_VERTEX] = verts
@@ -115,7 +148,7 @@ static func build(parts: Array) -> ArrayMesh:
 ## Appends one smooth normal (as RGBA float) per vertex from `start` on,
 ## averaging the face normals of every triangle that shares the position.
 static func _smooth_normals(verts: PackedVector3Array, normals: PackedVector3Array, start: int,
-		custom: PackedFloat32Array) -> void:
+		custom: PackedFloat32Array, rough: float) -> void:
 	var acc := {}
 	var keys := []
 	for t in range(start, verts.size(), 3):
@@ -132,4 +165,4 @@ static func _smooth_normals(verts: PackedVector3Array, normals: PackedVector3Arr
 			keys.append(key)
 	for key in keys:
 		var sn: Vector3 = (acc[key] as Vector3).normalized()
-		custom.append_array([sn.x, sn.y, sn.z, 0.0])
+		custom.append_array([sn.x, sn.y, sn.z, rough])

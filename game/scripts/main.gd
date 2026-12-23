@@ -250,12 +250,32 @@ func _parse_args() -> Dictionary:
 
 func _build_environment() -> void:
 	var env := Environment.new()
+	# Lit for a stylized realistic look: a dusty sky for ambient light and
+	# reflections, filmic tone mapping, ambient occlusion and a soft glow
+	# (occlusion and glow need the Forward+ renderer).
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.28, 0.33, 0.42)
+	sky_mat.sky_horizon_color = Color(0.55, 0.5, 0.45)
+	sky_mat.ground_bottom_color = Color(0.18, 0.15, 0.13)
+	sky_mat.ground_horizon_color = Color(0.5, 0.45, 0.4)
+	var sky := Sky.new()
+	sky.sky_material = sky_mat
+	env.sky = sky
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = Color(0.11, 0.12, 0.16)
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.55, 0.58, 0.70)
-	env.ambient_light_energy = 1.5
-	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_energy = 1.4
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	env.tonemap_exposure = 1.1
+	env.ssao_enabled = true
+	env.ssao_radius = 1.5
+	env.ssao_intensity = 1.6
+	env.glow_enabled = true
+	env.glow_intensity = 0.5
+	env.glow_hdr_threshold = 1.2
+	env.adjustment_enabled = true
+	env.adjustment_saturation = 0.92
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_DEPTH
 	env.fog_light_color = Color(0.20, 0.21, 0.27)
@@ -271,6 +291,8 @@ func _build_environment() -> void:
 	sun.light_color = Color(1.0, 0.95, 0.86)
 	sun.light_energy = 2.6
 	sun.shadow_enabled = true
+	sun.shadow_blur = 1.5
+	sun.light_angular_distance = 0.8
 	sun.directional_shadow_max_distance = 320.0
 	add_child(sun)
 
