@@ -31,10 +31,15 @@ pub enum StructKind {
     FactoryLarge = 14,
     /// Detects Hive tunnels in range and predicts their exits (see `hive`).
     Seismic = 15,
+    /// A dug line the Hive must climb through (see [`TRENCH_SLOW_SMALL`]);
+    /// Colony units in it take less damage.
+    Trench = 16,
+    /// A rectangle of buried mines that go off under the Hive.
+    MineField = 17,
 }
 
 impl StructKind {
-    pub const ALL: [StructKind; 16] = [
+    pub const ALL: [StructKind; 18] = [
         StructKind::Core,
         StructKind::Wall,
         StructKind::MachineGun,
@@ -51,6 +56,8 @@ impl StructKind {
         StructKind::FactoryMedium,
         StructKind::FactoryLarge,
         StructKind::Seismic,
+        StructKind::Trench,
+        StructKind::MineField,
     ];
 
     pub fn from_u8(v: u8) -> Option<StructKind> {
@@ -79,6 +86,8 @@ impl StructKind {
             StructKind::FactoryMedium => "factory_medium",
             StructKind::FactoryLarge => "factory_large",
             StructKind::Seismic => "seismic_sensor",
+            StructKind::Trench => "trench",
+            StructKind::MineField => "mine_field",
         }
     }
 
@@ -99,7 +108,21 @@ impl StructKind {
             StructKind::FactoryMedium => 2200.0,
             StructKind::FactoryLarge => 3200.0,
             StructKind::Seismic => 400.0,
+            StructKind::Trench => 800.0,
+            StructKind::MineField => 300.0,
         }
+    }
+
+    /// Lines and areas on the ground that units walk over: trenches and
+    /// mine fields. They hold `cell_kind` (so nothing else is built on
+    /// them) but no `occupant`.
+    pub fn on_ground(self) -> bool {
+        matches!(self, StructKind::Trench | StructKind::MineField)
+    }
+
+    /// Drawn between two points: walls and trenches.
+    pub fn is_line(self) -> bool {
+        matches!(self, StructKind::Wall | StructKind::Trench)
     }
 
     /// Ore to build one. Walls and conveyors cost per meter (see
@@ -108,6 +131,7 @@ impl StructKind {
         match self {
             StructKind::Core => 0.0,
             StructKind::Wall | StructKind::Conveyor => 0.0,
+            StructKind::Trench | StructKind::MineField => 0.0,
             StructKind::MachineGun => 120.0,
             StructKind::Autocannon => 220.0,
             StructKind::Mortar => 180.0,
@@ -139,6 +163,7 @@ impl StructKind {
         match self {
             StructKind::Core => 5,
             StructKind::Wall | StructKind::Conveyor => 0,
+            StructKind::Trench | StructKind::MineField => 0,
             StructKind::MachineGun | StructKind::Autocannon | StructKind::Mortar => 2,
             StructKind::DrillLarge
             | StructKind::MunitionsPlant
@@ -167,7 +192,9 @@ impl StructKind {
             | StructKind::Factory
             | StructKind::FactoryMedium
             | StructKind::FactoryLarge
-            | StructKind::Seismic => (0, 0),
+            | StructKind::Seismic
+            | StructKind::Trench
+            | StructKind::MineField => (0, 0),
         }
     }
 
@@ -214,6 +241,28 @@ impl StructKind {
 pub const WALL_ORE_PER_M: f32 = 4.0;
 /// Ore per meter of conveyor; half that where it runs along a wall.
 pub const BELT_ORE_PER_M: f32 = 1.0;
+
+/// Ore per meter of trench.
+pub const TRENCH_ORE_PER_M: f32 = 2.0;
+/// Speed factor for Hive units in a trench: small ones drop in and claw
+/// their way out; large ones step across.
+pub const TRENCH_SLOW_SMALL: f32 = 0.2;
+pub const TRENCH_SLOW_LARGE: f32 = 0.7;
+/// Units with at least this radius count as large in a trench, meters.
+pub const TRENCH_LARGE_RADIUS: f32 = 1.0;
+/// Damage taken by Colony units standing in a trench.
+pub const TRENCH_COVER: f32 = 0.5;
+
+/// Ore per mine in a mine field.
+pub const MINE_ORE: f32 = 10.0;
+/// Mine field side limits, meters, and mine spacing.
+pub const FIELD_MIN: f32 = 4.0;
+pub const FIELD_MAX: f32 = 32.0;
+pub const MINE_SPACING: f32 = 4.0;
+pub const MINE_SPACING_MIN: f32 = 2.5;
+pub const MINE_SPACING_MAX: f32 = 8.0;
+/// Most mines one field holds (the front end gets one bit each).
+pub const FIELD_MINES_MAX: usize = 192;
 
 /// Height of the wall top, meters. Guns on walls stand here.
 pub const WALL_HEIGHT: f32 = 3.6;
@@ -305,6 +354,8 @@ pub struct Structure {
     /// Walls: add-on, and which of its mines are armed.
     pub addon: crate::upgrades::Addon,
     pub mines: Vec<bool>,
+    /// Mine fields: meters between mines.
+    pub spacing: f32,
     /// Upgrade in progress.
     pub upgrade: Option<crate::upgrades::UpgradeJob>,
     /// Stat multipliers from upgrades and research.
@@ -355,6 +406,7 @@ impl Structure {
             speed_level: 0,
             addon: crate::upgrades::Addon::None,
             mines: Vec::new(),
+            spacing: MINE_SPACING,
             upgrade: None,
             mods: crate::upgrades::Mods::default(),
             ability_cd: 0.0,
@@ -371,6 +423,9 @@ impl Structure {
         e.claimed = 0;
         e.status = crate::economy::Status::Ok;
         self.hp = self.kind.max_hp();
+        if self.kind == StructKind::MineField {
+            self.mines = vec![true; field_mines(self.a, self.b, self.spacing).len()];
+        }
     }
 
     pub fn max_hp(&self) -> f32 {
@@ -444,6 +499,59 @@ impl PlaceError {
             PlaceError::NoCrystals => "not enough crystals",
         }
     }
+}
+
+/// Corners of a mine field dragged from `a` to `b`, snapped to cell
+/// edges: (low, high).
+pub fn field_rect(t: &Terrain, a: V2, b: V2) -> (V2, V2) {
+    let snap = |v: f32, up: bool| {
+        let k = (v + t.half) / t.cell;
+        let k = if up { k.ceil() } else { k.floor() };
+        -t.half + k * t.cell
+    };
+    let lo = V2::new(snap(a.x.min(b.x), false), snap(a.y.min(b.y), false));
+    let hi = V2::new(snap(a.x.max(b.x), true), snap(a.y.max(b.y), true));
+    // At least one cell each way.
+    let hi = V2::new(hi.x.max(lo.x + t.cell), hi.y.max(lo.y + t.cell));
+    (lo, hi)
+}
+
+/// Cells inside a snapped mine field rectangle.
+pub fn field_cells(t: &Terrain, lo: V2, hi: V2) -> Vec<usize> {
+    let mut out = Vec::new();
+    let x0 = ((lo.x + t.half) / t.cell).round() as i32;
+    let z0 = ((lo.y + t.half) / t.cell).round() as i32;
+    let x1 = ((hi.x + t.half) / t.cell).round() as i32;
+    let z1 = ((hi.y + t.half) / t.cell).round() as i32;
+    for z in z0..z1 {
+        for x in x0..x1 {
+            push_cell(t, &mut out, (x, z));
+        }
+    }
+    out
+}
+
+/// Mine positions in a field from `lo` to `hi`: a grid `spacing` apart,
+/// centered, every other row shifted half a step.
+pub fn field_mines(lo: V2, hi: V2, spacing: f32) -> Vec<V2> {
+    let sp = spacing.clamp(MINE_SPACING_MIN, MINE_SPACING_MAX);
+    let w = (hi.x - lo.x).max(0.0);
+    let h = (hi.y - lo.y).max(0.0);
+    let nx = ((w / sp).floor() as usize).max(1);
+    let nz = ((h / sp).floor() as usize).max(1);
+    let mut out = Vec::with_capacity(nx * nz);
+    for k in 0..nz {
+        let z = lo.y + h * (k as f32 + 0.5) / nz as f32;
+        let shift = if k % 2 == 1 && nx > 1 { 0.25 } else { 0.0 };
+        for i in 0..nx {
+            let f = ((i as f32 + 0.5) / nx as f32 + shift / nx as f32).min(1.0);
+            out.push(V2::new(lo.x + w * f, z));
+            if out.len() == FIELD_MINES_MAX {
+                return out;
+            }
+        }
+    }
+    out
 }
 
 /// Cells a wall from `a` to `b` covers: a 4-connected line, so no diagonal

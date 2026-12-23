@@ -15,7 +15,10 @@ use game_core::map::Resource;
 use game_core::math::V2;
 use game_core::runner::{default_threads, Control, Runner};
 use game_core::snapshot::{Snapshot, INSTANCE_FLOATS, ITEM_FLOATS};
-use game_core::structures::{FireOrder, StructKind, BELT_ORE_PER_M, WALL_ORE_PER_M};
+use game_core::structures::{
+    field_mines, field_rect, FireOrder, StructKind, BELT_ORE_PER_M, MINE_ORE, MINE_SPACING,
+    MINE_SPACING_MAX, MINE_SPACING_MIN, TRENCH_ORE_PER_M, WALL_ORE_PER_M,
+};
 use game_core::units::{Order, UnitId};
 use game_core::upgrades::{upgrade_cost_for, Addon, Research, UpKind};
 use game_core::world::{check_place, Event};
@@ -46,7 +49,7 @@ impl Battle {
     const INSTANCE_FLOATS: i64 = INSTANCE_FLOATS as i64;
     /// Floats per structure in `structures`.
     #[constant]
-    const STRUCT_FLOATS: i64 = 43;
+    const STRUCT_FLOATS: i64 = 44;
     /// Floats per item in `items_buffer` (transform 12 + color 4).
     #[constant]
     const ITEM_FLOATS: i64 = 16;
@@ -635,6 +638,8 @@ impl Battle {
     fn ore_cost(kind: GString) -> f32 {
         match StructKind::from_name(&kind.to_string()) {
             Some(StructKind::Wall) => WALL_ORE_PER_M,
+            Some(StructKind::Trench) => TRENCH_ORE_PER_M,
+            Some(StructKind::MineField) => MINE_ORE,
             Some(StructKind::Conveyor) => BELT_ORE_PER_M,
             Some(k) => k.ore_cost(),
             None => 0.0,
@@ -767,7 +772,7 @@ impl Battle {
     /// speed level, wall add-on (see `addon_name`), mines armed, mines,
     /// upgrade in progress (0 none, 1 level, 2 speed, 3 add-on), the add-on
     /// it fits, its progress, 1 if its kit is in place, seconds until its
-    /// ability is ready, 1 while a barrage fires.
+    /// ability is ready, 1 while a barrage fires, mine field spacing.
     #[func]
     fn structures(&self) -> PackedFloat32Array {
         let Some(s) = &self.snap else {
@@ -819,6 +824,7 @@ impl Battle {
                 if v.up_kit { 1.0 } else { 0.0 },
                 v.ability_cd,
                 if v.barrage { 1.0 } else { 0.0 },
+                v.spacing,
             ]);
         }
         PackedFloat32Array::from(&out[..])
@@ -997,6 +1003,8 @@ impl Battle {
         let b = V2::new(bx, bz);
         let cost = if kind == StructKind::Wall {
             (a.dist(b) * WALL_ORE_PER_M).ceil()
+        } else if kind == StructKind::Trench {
+            (a.dist(b) * TRENCH_ORE_PER_M).ceil()
         } else {
             kind.ore_cost()
         };
@@ -1016,6 +1024,73 @@ impl Battle {
             }
             Err(e) => vdict! { "ok" => false, "reason" => e.as_str(), "x" => ax, "z" => az },
         }
+    }
+
+    /// Checks a mine field dragged from (ax, az) to (bx, bz) with mines
+    /// `spacing` meters apart (0: default). Returns `ok`, `reason`, the
+    /// snapped corners `lo` and `hi`, `spacing`, `mines` (positions),
+    /// and `cost`.
+    #[func]
+    fn check_field(&self, ax: f32, az: f32, bx: f32, bz: f32, spacing: f32) -> VarDictionary {
+        let (Some(r), Some(s)) = (&self.runner, &self.snap) else {
+            return vdict! { "ok" => false, "reason" => "not running" };
+        };
+        if s.cell_kind.is_empty() {
+            return vdict! { "ok" => false, "reason" => "waiting for the map" };
+        }
+        let sp = if spacing > 0.0 {
+            spacing.clamp(MINE_SPACING_MIN, MINE_SPACING_MAX)
+        } else {
+            MINE_SPACING
+        };
+        let (a, b) = (V2::new(ax, az), V2::new(bx, bz));
+        let (lo, hi) = field_rect(r.terrain(), a, b);
+        let spots = field_mines(lo, hi, sp);
+        let mines: PackedVector2Array = spots.iter().map(|p| Vector2::new(p.x, p.y)).collect();
+        let cost = spots.len() as f32 * MINE_ORE;
+        let res = check_place(
+            r.terrain(),
+            &s.cell_kind,
+            &s.belt_occ,
+            &r.map().deposits,
+            StructKind::MineField,
+            a,
+            b,
+        );
+        let (ok, reason) = match res {
+            Ok(_) => (true, ""),
+            Err(e) => (false, e.as_str()),
+        };
+        vdict! {
+            "ok" => ok, "reason" => reason,
+            "lo" => Vector2::new(lo.x, lo.y), "hi" => Vector2::new(hi.x, hi.y),
+            "spacing" => sp, "mines" => &mines, "cost" => cost,
+        }
+    }
+
+    /// A mine field's mines: (x, z, 1 armed / 0 spent) each.
+    #[func]
+    fn field_mines(&self, id: i64) -> PackedVector3Array {
+        let Some(s) = &self.snap else {
+            return PackedVector3Array::new();
+        };
+        let Some(v) = s
+            .structures
+            .iter()
+            .find(|v| v.id as i64 == id && v.kind == StructKind::MineField)
+        else {
+            return PackedVector3Array::new();
+        };
+        let lo = V2::new(v.a[0], v.a[1]);
+        let hi = V2::new(v.b[0], v.b[1]);
+        field_mines(lo, hi, v.spacing)
+            .iter()
+            .enumerate()
+            .map(|(k, p)| {
+                let armed = !v.built || (v.mine_mask[k / 64] >> (k % 64)) & 1 == 1;
+                Vector3::new(p.x, p.y, if armed { 1.0 } else { 0.0 })
+            })
+            .collect()
     }
 
     /// Builds a structure: walls from (ax, az) to (bx, bz), anything else at

@@ -13,8 +13,9 @@ use crate::math::{mix64, Rng, V2};
 use crate::snapshot::StructView;
 use crate::spawner::{SpawnConfig, Spawner};
 use crate::structures::{
-    footprint_cells, wall_cells, PlaceError, StructKind, Structure, WALL_MAX, WALL_MIN,
-    WALL_ORE_PER_M,
+    field_cells, field_mines, field_rect, footprint_cells, wall_cells, PlaceError, StructKind,
+    Structure, FIELD_MAX, FIELD_MIN, MINE_ORE, MINE_SPACING, MINE_SPACING_MAX, MINE_SPACING_MIN,
+    TRENCH_ORE_PER_M, WALL_MAX, WALL_MIN, WALL_ORE_PER_M,
 };
 use crate::terrain::Terrain;
 use crate::units::{Order, Units};
@@ -636,6 +637,9 @@ impl World {
             return Err(PlaceError::Occupied);
         }
         let (center, cells) = self.check_place(kind, a, b)?;
+        if kind.on_ground() {
+            return Ok(self.dig(kind, a, b, yaw, center, cells));
+        }
         let crystals = kind.crystal_cost();
         if crystals > 0.0 && !self.debug {
             if self.bank.crystals < crystals {
@@ -690,6 +694,48 @@ impl World {
         Ok(id)
     }
 
+    /// Places a trench or a mine field site. Mine fields take their mine
+    /// spacing in `yaw` (meters; 0 for the default).
+    fn dig(
+        &mut self,
+        kind: StructKind,
+        a: V2,
+        b: V2,
+        yaw: f32,
+        center: V2,
+        cells: Vec<usize>,
+    ) -> u32 {
+        let id = self.structures.len() as u32;
+        let (a, b) = if kind == StructKind::MineField {
+            field_rect(&self.terrain, a, b)
+        } else {
+            (a, b)
+        };
+        let face = if kind == StructKind::Trench {
+            (b - a).angle()
+        } else {
+            0.0
+        };
+        let mut s = Structure::new(id, kind, center, a, b, face, cells.clone());
+        if kind == StructKind::Trench {
+            s.eco.cost = (a.dist(b) * TRENCH_ORE_PER_M).ceil();
+        } else {
+            s.spacing = if yaw > 0.0 {
+                yaw.clamp(MINE_SPACING_MIN, MINE_SPACING_MAX)
+            } else {
+                MINE_SPACING
+            };
+            s.eco.cost = field_mines(a, b, s.spacing).len() as f32 * MINE_ORE;
+        }
+        let ck = Arc::make_mut(&mut self.cell_kind);
+        for &c in &cells {
+            ck[c] = kind as u8;
+        }
+        self.structures.push(Some(s));
+        self.traps_dirty = true;
+        id
+    }
+
     /// Places a structure already built, guns with full magazines
     /// (starting bases and tests).
     pub fn place_built(&mut self, kind: StructKind, a: V2, b: V2, yaw: f32) -> Option<u32> {
@@ -722,7 +768,13 @@ impl World {
             return;
         };
         self.unlink(&s);
-        if s.kind != StructKind::Conveyor {
+        if s.kind.on_ground() {
+            let ck = Arc::make_mut(&mut self.cell_kind);
+            for &c in &s.cells {
+                ck[c] = NO_STRUCT;
+            }
+            self.traps_dirty = true;
+        } else if s.kind != StructKind::Conveyor {
             self.set_cells(&s.cells, 0, NO_STRUCT, 0.0);
             self.fields_dirty = true;
         }
@@ -1015,6 +1067,44 @@ pub fn check_place(
     b: V2,
 ) -> Result<(V2, Vec<usize>), PlaceError> {
     let gun = kind.weapon().is_some();
+    if kind.on_ground() {
+        let (center, cells) = if kind == StructKind::Trench {
+            let len = a.dist(b);
+            if len < WALL_MIN {
+                return Err(PlaceError::TooShort);
+            }
+            if len > WALL_MAX {
+                return Err(PlaceError::TooLong);
+            }
+            (a.lerp(b, 0.5), wall_cells(t, a, b))
+        } else {
+            let (lo, hi) = field_rect(t, a, b);
+            let (w, h) = (hi.x - lo.x, hi.y - lo.y);
+            if w.max(h) < FIELD_MIN {
+                return Err(PlaceError::TooShort);
+            }
+            if w.max(h) > FIELD_MAX {
+                return Err(PlaceError::TooLong);
+            }
+            (lo.lerp(hi, 0.5), field_cells(t, lo, hi))
+        };
+        if cells.contains(&usize::MAX) {
+            return Err(PlaceError::OffMap);
+        }
+        if cells.iter().any(|&c| t.blocked[c]) {
+            return Err(PlaceError::Rock);
+        }
+        if cells.iter().any(|&c| cell_kind[c] != NO_STRUCT) {
+            return Err(PlaceError::Occupied);
+        }
+        if cells
+            .iter()
+            .any(|&c| belt_occ.get(c).is_some_and(|&b| b != 0))
+        {
+            return Err(PlaceError::OnConveyor);
+        }
+        return Ok((center, cells));
+    }
     if kind == StructKind::Wall {
         let len = a.dist(b);
         if len < WALL_MIN {

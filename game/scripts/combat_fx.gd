@@ -33,6 +33,7 @@ const SHOCK := 10
 const WIRE := 11
 const SPIT := 12
 const BURST := 13
+const MINE := 14
 ## Hive unit kinds (game_core::kinds::UnitKind) and how big their deaths are.
 const HIVE_SIZE := {"drone": 1.0, "breacher": 1.2, "warrior": 2.2, "tunneler": 2.0}
 # Speeds for tracer travel, m/s (rounds in the core use the same).
@@ -219,6 +220,10 @@ func _impact(weapon: int, at: Vector3) -> void:
 			Explosion.spawn(self, at + Vector3(0, 0.8, 0), 1.0,
 				[P.HIVE_GLOW, Color(0.32, 0.29, 0.26)], at.y)
 			_sparks(at, 12, P.HIVE_GLOW, 10.0)
+		MINE:
+			# A buried charge: a dirt column.
+			Explosion.spawn(self, at + Vector3(0, 0.3, 0), 0.8, [Color(0.32, 0.29, 0.26), Color(0.22, 0.18, 0.14)], at.y)
+			_sparks(at, 10, Color(1.0, 0.75, 0.3), 10.0)
 		_:
 			_sparks(at, 1, Color(1.0, 0.8, 0.4), 3.0)
 
@@ -277,7 +282,7 @@ func _unit_died(kind: int, at: Vector3, heading: float, weapon: int) -> void:
 		_sparks(at, int(4 * size), glow, 5.0)
 		return
 	match weapon:
-		MORTAR, CLAYMORE, BETTY, LANCE:
+		MORTAR, CLAYMORE, BETTY, LANCE, MINE:
 			# Blown apart.
 			for k in 6:
 				var v := Vector3(randf_range(-1, 1), randf_range(0.8, 1.6), randf_range(-1, 1)) * 6.0

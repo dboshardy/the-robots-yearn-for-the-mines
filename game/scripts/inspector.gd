@@ -39,9 +39,16 @@ func structure_at(p: Vector2) -> int:
 	for id in structures.records:
 		var r: Dictionary = structures.records[id]
 		var d: float
-		if r.kind == "wall" or r.kind == "conveyor":
+		if r.kind == "mine_field":
+			var lo: Vector2 = r.a
+			var hi: Vector2 = r.b
+			if p.x < lo.x or p.y < lo.y or p.x > hi.x or p.y > hi.y:
+				continue
+			# Anything standing in the field is picked first.
+			d = 50.0
+		elif r.kind == "wall" or r.kind == "conveyor" or r.kind == "trench":
 			d = p.distance_to(Geometry2D.get_closest_point_to_segment(p, r.a, r.b))
-			if d > (1.6 if r.kind == "wall" else 1.0):
+			if d > (1.0 if r.kind == "conveyor" else 1.6):
 				continue
 			# Conveyors end at node centers: a click on a node picks the node.
 			if r.kind == "conveyor":

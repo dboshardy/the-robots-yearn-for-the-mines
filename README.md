@@ -100,6 +100,15 @@ Other targets: `make help`. The ones you will use most:
   last 2 s, as a dark patch. Mortar or lance rounds landing within 6 m of
   the exit collapse the tunnel after 150 damage (6 mortar shells), killing
   everything in it. Use a mortar's Fire at spot or Barrage on the circle.
+- Trench (B, T; 2 ore per m, up to 48 m, 2 m wide): units walk over it.
+  Drones and breachers cross at 0.2x speed, warriors and tunnelers at
+  0.7x. Colony units standing in it take half damage from claws, spit and
+  breacher blasts. The Hive does not attack trenches or mine fields, and
+  nothing else (walls, conveyors, buildings) can be built on them.
+- Mine field (B, N; 10 ore per mine): a rectangle 4 to 32 m a side, mines
+  2.5 to 8 m apart (default 4 m). A mine goes off when a Hive unit comes
+  within 2 m: 150 damage within 4 m, Hive units only. Builders rearm spent
+  mines for 5 ore each once no Hive unit is within 15 m.
 - Spawn escalation: every 5 minutes that spawning is on, wave sizes and
   the trickle grow by 1.5x (console `escalate`, launch `--escalate`). The
   top-left panel shows the current multiplier and the time to the next step.
@@ -189,11 +198,13 @@ Other targets: `make help`. The ones you will use most:
 | Number | select that control group; press twice quickly to center the camera on it |
 | Esc | clear the selection, or cancel an order waiting for a click |
 | 1-4 or click a marker (before landing) | land at that site |
-| B | defense and logistics menu: W wall, G machine gun, A autocannon, M mortar, C conveyor, H hub, D depot |
+| B | defense and logistics menu: W wall, G machine gun, A autocannon, M mortar, C conveyor, H hub, D depot, E seismic sensor, T trench, N mine field |
 | V | mining and production menu: S small drill, L large drill, C crystal drill, P munitions plant, F small robotics factory, M medium, H heavy (large, also 200 crystals) |
 | | Both menus show as buttons on the command card (bottom right) with key and cost; unaffordable ones are grey with the reason in the tooltip. With nothing selected the card has B, V and X buttons. B or V while placing returns to that menu. |
 | X | demolish mode (half the ore spent comes back) |
 | Left drag (wall, conveyor) | draw it; snaps to 15 degrees; wall ends snap to wall ends and guns, conveyor ends to buildings (within 3 m of the footprint; the end attaches at a free port on the facing side) and conveyor ends |
+| Left drag (trench) | draw it from a 2 m grid point; snaps to 15 degrees |
+| Left drag (mine field) | drag a rectangle; mouse wheel sets the mine spacing (2.5 to 8 m) |
 | G / Ctrl (wall, conveyor) | snapping on or off / free angle while held |
 | Left click (guns, buildings) | place it; a gun on a wall stands on top |
 | Tab (guns, buildings) | Auto (also lays the conveyor to the nearest node) or Manual (node only) |

@@ -147,7 +147,7 @@ impl World {
             if !s.eco.built {
                 continue;
             }
-            let d = if s.kind == StructKind::Wall || s.kind == StructKind::Conveyor {
+            let d = if s.kind.is_line() || s.kind == StructKind::Conveyor {
                 let ab = s.b - s.a;
                 let t = ((at - s.a).dot(ab) / ab.len2().max(1e-6)).clamp(0.0, 1.0);
                 at.dist(s.a + ab * t)

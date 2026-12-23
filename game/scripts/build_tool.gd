@@ -4,7 +4,8 @@ extends Node3D
 ##
 ## Two build menus, StarCraft style, also shown as buttons on the command
 ## card. B, defense and logistics: W wall, G machine gun, A autocannon,
-## M mortar, C conveyor, H hub, D depot, E seismic sensor. V, mining and production: S small
+## M mortar, C conveyor, H hub, D depot, E seismic sensor, T trench, N mine
+## field. V, mining and production: S small
 ## drill, L large drill, C crystal drill, P munitions plant, F small
 ## robotics factory, M medium factory, H heavy (large) factory. X demolish.
 ## While placing, B or V goes back to that menu; Esc or right click leaves.
@@ -13,6 +14,9 @@ extends Node3D
 ## 64 m of the Core, or from a built depot's stock within 32 m of it;
 ## otherwise the ghost says "not supplied" and shows those rings. Conveyors
 ## and depots build anywhere.
+## Trenches: left-drag like a wall; units walk over them. Mine fields:
+## left-drag a rectangle (up to 32 m a side); the mouse wheel sets the mine
+## spacing (2.5 to 8 m) and the ghost shows each mine, the count and cost.
 ## Walls and conveyors: left-drag from start to end. Angles snap to 15
 ## degrees (G toggles snapping, hold Ctrl for a free angle). Wall ends snap
 ## to nearby wall ends and guns. Conveyors start on a building with a free
@@ -31,6 +35,7 @@ const M := preload("res://scripts/models.gd")
 const MENU_B := {
 	KEY_W: "wall", KEY_G: "machine_gun", KEY_A: "autocannon", KEY_M: "mortar",
 	KEY_C: "conveyor", KEY_H: "hub", KEY_D: "depot", KEY_E: "seismic_sensor",
+	KEY_T: "trench", KEY_N: "mine_field",
 }
 const MENU_V := {
 	KEY_S: "drill_small", KEY_L: "drill_large", KEY_C: "crystal_drill", KEY_P: "munitions_plant",
@@ -46,6 +51,8 @@ const TIPS := {
 	"hub": "Splits and merges conveyor lines; filter and priority rules.",
 	"depot": "Holds ore far from the Core; sites near it build from it.",
 	"seismic_sensor": "Detects Hive tunnels within 40 m and marks where and when they surface. Shell the mark with mortars to collapse the tunnel.",
+	"trench": "Drag between two points. Drones and breachers crawl through it at a fifth of their speed, warriors and tunnelers at 70%. Colony units in it take half damage.",
+	"mine_field": "Drag a rectangle. Buried mines go off under the Hive (150 damage, 4 m splash). Builders rearm spent mines for 5 ore each. Mouse wheel: spacing.",
 	"drill_small": "Mines ore from a deposit.",
 	"drill_large": "Mines ore faster from a deposit.",
 	"crystal_drill": "Mines crystals from a crystal deposit.",
@@ -58,7 +65,7 @@ const TIPS := {
 const SHORT := {
 	"factory_small": "Small factory", "factory_medium": "Medium factory",
 	"factory_large": "Heavy factory", "munitions_plant": "Munitions plant",
-	"seismic_sensor": "Seismic sensor",
+	"seismic_sensor": "Seismic sensor", "mine_field": "Mine field",
 }
 const MENU_NAMES := {"menu_b": "Defense and logistics", "menu_v": "Mining and production"}
 const LABELS := {
@@ -77,6 +84,8 @@ const LABELS := {
 	"factory_large": "Large robotics factory",
 	"depot": "Depot",
 	"seismic_sensor": "Seismic sensor",
+	"trench": "Trench",
+	"mine_field": "Mine field",
 	"menu_b": "Defense and logistics",
 	"menu_v": "Mining and production",
 	"demolish": "Demolish",
@@ -99,7 +108,9 @@ var mode := ""
 var snap := true
 var auto := true
 var _turn := 0.0  # extra facing for guns, radians
-var _drag_from = null  # Vector2 while drawing a wall or conveyor
+var _drag_from = null  # Vector2 while drawing a wall, trench, conveyor or mine field
+## Meters between mines in a new mine field.
+var mine_spacing := 4.0
 var _ghost: Node3D
 var _label: Label3D
 var _ok_mat := _ghost_material(Color(0.35, 1.0, 0.45, 0.45))
@@ -148,8 +159,10 @@ func _update_bar() -> void:
 	else:
 		var extra := ""
 		match mode:
-			"wall", "conveyor":
+			"wall", "conveyor", "trench":
 				extra = "drag to draw   G snap %s   Ctrl free angle" % ("on" if snap else "off")
+			"mine_field":
+				extra = "drag a rectangle   mouse wheel: spacing %.1f m" % mine_spacing
 			"demolish":
 				extra = "click a structure (half its ore comes back)"
 			_:
@@ -199,6 +212,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
+		if mode == "mine_field" and mb.pressed and mb.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+			var step := 0.5 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else -0.5
+			mine_spacing = clampf(mine_spacing + step, 2.5, 8.0)
+			_update_bar()
+			get_viewport().set_input_as_handled()
+			return
 		if mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
 			_set_mode("")
 			get_viewport().set_input_as_handled()
@@ -216,6 +235,22 @@ func _unhandled_input(event: InputEvent) -> void:
 						var plan := _wall_plan(_drag_from, p, mb.ctrl_pressed)
 						if plan.ok:
 							battle.place("wall", plan.a.x, plan.a.y, plan.b.x, plan.b.y, 0.0)
+						_drag_from = null
+				"trench":
+					if mb.pressed:
+						_drag_from = (p / 2.0).round() * 2.0
+					elif _drag_from != null:
+						var plan := _trench_plan(_drag_from, p, mb.ctrl_pressed)
+						if plan.ok:
+							battle.place("trench", plan.a.x, plan.a.y, plan.b.x, plan.b.y, 0.0)
+						_drag_from = null
+				"mine_field":
+					if mb.pressed:
+						_drag_from = p
+					elif _drag_from != null:
+						var c: Dictionary = battle.check_field(_drag_from.x, _drag_from.y, p.x, p.y, mine_spacing)
+						if c.ok:
+							battle.place("mine_field", _drag_from.x, _drag_from.y, p.x, p.y, mine_spacing)
 						_drag_from = null
 				"conveyor":
 					if mb.pressed:
@@ -262,7 +297,7 @@ func unavailable(kind: String) -> String:
 	var st: Dictionary = battle.stats()
 	if bool(st.get("debug", false)):
 		return ""
-	if float(st.get("ore", 0.0)) < Battle.ore_cost(kind) and kind != "wall" and kind != "conveyor":
+	if float(st.get("ore", 0.0)) < Battle.ore_cost(kind) and not kind in ["wall", "conveyor", "trench", "mine_field"]:
 		return "Not enough ore (%d needed)" % int(Battle.ore_cost(kind))
 	if float(st.get("crystals", 0.0)) < Battle.crystal_cost(kind):
 		return "Not enough crystals (%d needed)" % int(Battle.crystal_cost(kind))
@@ -275,7 +310,11 @@ func menu_buttons() -> Array:
 	var menu: Dictionary = MENU_B if mode == "menu_b" else MENU_V
 	for k in menu:
 		var kind: String = menu[k]
-		var cost := "%d ore/m" % int(Battle.ore_cost(kind)) if kind in ["wall", "conveyor"] else "%d ore" % int(Battle.ore_cost(kind))
+		var cost := "%d ore" % int(Battle.ore_cost(kind))
+		if kind in ["wall", "conveyor", "trench"]:
+			cost = "%d ore/m" % int(Battle.ore_cost(kind))
+		elif kind == "mine_field":
+			cost = "%d ore/mine" % int(Battle.ore_cost(kind))
 		if Battle.crystal_cost(kind) > 0.0:
 			cost += " %d cr" % int(Battle.crystal_cost(kind))
 		var why := unavailable(kind)
@@ -304,6 +343,14 @@ func _process(_delta: float) -> void:
 				_label.text = ""
 			else:
 				_wall_ghost(_wall_plan(_drag_from, p, Input.is_key_pressed(KEY_CTRL)))
+		"trench":
+			if _drag_from == null:
+				_add_marker((p / 2.0).round() * 2.0, _ok_mat)
+				_label.text = ""
+			else:
+				_trench_ghost(_trench_plan(_drag_from, p, Input.is_key_pressed(KEY_CTRL)))
+		"mine_field":
+			_field_ghost(_drag_from if _drag_from != null else p, p)
 		"conveyor":
 			if _drag_from == null:
 				_add_marker(p, _link_mat)
@@ -322,7 +369,8 @@ func _process(_delta: float) -> void:
 				_label.position = r.pos + Vector3(0, 6, 0)
 		_:
 			_node_ghost(p)
-	if mode != "conveyor" and mode != "demolish" and mode != "depot" and not battle.in_reach(mode, p.x, p.y, auto and mode != "wall"):
+	var lines := ["wall", "trench", "mine_field"]
+	if mode != "conveyor" and mode != "demolish" and mode != "depot" and not battle.in_reach(mode, p.x, p.y, auto and not mode in lines):
 		_label.text += "\nnot supplied: connect it by conveyor (Tab: Auto lays one), or build within %d m of the Core or %d m of a depot" % [
 			int(Battle.supply_reach().x), int(Battle.supply_reach().y)]
 		_label.modulate = Color(1, 0.8, 0.35)
@@ -413,6 +461,76 @@ func _wall_ghost(plan: Dictionary) -> void:
 	_label.position = Vector3(mid.x, battle.height_at(mid.x, mid.y) + 6.0, mid.y)
 	_label.text = "%.0f m, %d ore" % [length, int(plan.cost)] if plan.ok else "%.0f m: %s" % [length, plan.reason]
 	_label.modulate = Color(0.6, 1, 0.6) if plan.ok else Color(1, 0.5, 0.4)
+
+
+func _trench_plan(a: Vector2, p: Vector2, free: bool) -> Dictionary:
+	var b := _snapped(a, p, free)
+	var c: Dictionary = battle.check_place("trench", a.x, a.y, b.x, b.y)
+	return {"a": a, "b": b, "ok": c.ok, "reason": c.reason, "cost": c.get("cost", 0.0)}
+
+
+func _trench_ghost(plan: Dictionary) -> void:
+	var a: Vector2 = plan.a
+	var b: Vector2 = plan.b
+	var length := a.distance_to(b)
+	var mat: Material = _ok_mat if plan.ok else _bad_mat
+	if length > 0.5:
+		var pieces := maxi(1, ceili(length / WALL_PIECE - 0.15))
+		var d := (b - a) / pieces
+		for k in pieces:
+			var c := a + d * (k + 0.5)
+			var mi := MeshInstance3D.new()
+			mi.mesh = M.get_mesh("trench")
+			mi.material_override = mat
+			mi.position = Vector3(c.x, battle.height_at(c.x, c.y) + 0.05, c.y)
+			mi.rotation.y = -atan2(d.y, d.x)
+			mi.scale = Vector3(d.length() / WALL_PIECE, 2.0, 1)
+			_ghost.add_child(mi)
+	var mid := a.lerp(b, 0.5)
+	_label.position = Vector3(mid.x, battle.height_at(mid.x, mid.y) + 4.0, mid.y)
+	_label.text = "Trench %.0f m, %d ore" % [length, int(plan.cost)] if plan.ok else "%.0f m: %s" % [length, plan.reason]
+	_label.modulate = Color(0.6, 1, 0.6) if plan.ok else Color(1, 0.5, 0.4)
+
+
+## Mine field ghost: the snapped rectangle's border and every mine.
+func _field_ghost(a: Vector2, p: Vector2) -> void:
+	var c: Dictionary = battle.check_field(a.x, a.y, p.x, p.y, mine_spacing)
+	if not c.has("lo"):
+		return
+	var ok: bool = c.ok or _drag_from == null
+	var mat: Material = _ok_mat if ok else _bad_mat
+	var lo: Vector2 = c.lo
+	var hi: Vector2 = c.hi
+	var corners := [lo, Vector2(hi.x, lo.y), hi, Vector2(lo.x, hi.y)]
+	for k in 4:
+		var p0: Vector2 = corners[k]
+		var p1: Vector2 = corners[(k + 1) % 4]
+		var mi := MeshInstance3D.new()
+		mi.mesh = M.get_mesh("field_tape")
+		mi.material_override = mat
+		var mid := (p0 + p1) * 0.5
+		mi.position = Vector3(mid.x, battle.height_at(mid.x, mid.y), mid.y)
+		mi.rotation.y = -atan2(p1.y - p0.y, p1.x - p0.x)
+		mi.scale = Vector3(p0.distance_to(p1), 3.0, 6.0)
+		_ghost.add_child(mi)
+	if _drag_from != null:
+		for m in c.mines:
+			var mi := MeshInstance3D.new()
+			mi.mesh = M.get_mesh("field_mine")
+			mi.material_override = mat
+			mi.position = Vector3(m.x, battle.height_at(m.x, m.y) + 0.05, m.y)
+			mi.scale = Vector3(1.3, 3.0, 1.3)
+			_ghost.add_child(mi)
+	var top := (lo + hi) * 0.5
+	_label.position = Vector3(top.x, battle.height_at(top.x, top.y) + 4.0, top.y)
+	var size := "%.0f x %.0f m" % [hi.x - lo.x, hi.y - lo.y]
+	if _drag_from == null:
+		_label.text = "Mine field: drag a rectangle, spacing %.1f m (mouse wheel)" % mine_spacing
+	elif c.ok:
+		_label.text = "Mine field %s: %d mines %.1f m apart, %d ore" % [size, c.mines.size(), float(c.spacing), int(c.cost)]
+	else:
+		_label.text = "%s: %s" % [size, c.reason]
+	_label.modulate = Color(0.6, 1, 0.6) if ok else Color(1, 0.5, 0.4)
 
 
 func _belt_ghost(plan: Dictionary) -> void:

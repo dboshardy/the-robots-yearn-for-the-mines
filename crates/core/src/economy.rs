@@ -428,6 +428,7 @@ fn node_at(views: &[StructView], p: V2) -> Option<&StructView> {
     views
         .iter()
         .filter(|v| v.kind != StructKind::Wall && v.kind != StructKind::Conveyor)
+        .filter(|v| !v.kind.on_ground())
         .filter(|v| {
             let c = V2::new(v.pos[0], v.pos[2]);
             let h = half_side(v.kind) + PORT_SNAP;
@@ -632,6 +633,7 @@ pub fn plan_link(
     let mut cands: Vec<&StructView> = views
         .iter()
         .filter(|v| v.kind != StructKind::Conveyor && v.kind != StructKind::Wall)
+        .filter(|v| !v.kind.on_ground())
         .filter(|v| match need {
             // Feeds the new node: a free output and something to send.
             Some(bits) => {
@@ -1184,6 +1186,8 @@ impl World {
         }
         if finished {
             self.links_dirty = true;
+            // A finished trench starts slowing the Hive.
+            self.traps_dirty = true;
             self.recompute_links();
         }
     }
@@ -1555,7 +1559,7 @@ impl World {
 
     /// Where a worker should stand to work on a structure.
     fn work_spot(&self, s: &Structure, from: V2) -> V2 {
-        let p = if s.kind == StructKind::Wall || s.kind == StructKind::Conveyor {
+        let p = if s.kind.is_line() || s.kind == StructKind::Conveyor {
             let (_, t) = point_segment(from, s.a, s.b);
             let q = s.a.lerp(s.b, t);
             q + (from - q).norm() * 1.5
