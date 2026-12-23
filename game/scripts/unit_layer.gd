@@ -62,13 +62,16 @@ func upload(battle: Battle) -> void:
 		mm.visible_instance_count = count
 
 
-## The unit material with this kind's walk cycle set on both passes.
+## The unit material with this kind's walk cycle set (on the outline pass
+## too, when there is one).
 static func _gait_material(kind: String) -> ShaderMaterial:
 	var body: ShaderMaterial = K.unit_material().duplicate()
-	var outline: ShaderMaterial = body.next_pass.duplicate()
-	body.next_pass = outline
+	var passes := [body]
+	if body.next_pass:
+		body.next_pass = body.next_pass.duplicate()
+		passes.append(body.next_pass)
 	var g: Array = GAIT.get(kind, [0.0, 0.0, 0.0, 1.0, 0.0])
-	for m in [body, outline]:
+	for m in passes:
 		m.set_shader_parameter("leg_height", g[0])
 		m.set_shader_parameter("stride", g[1])
 		m.set_shader_parameter("step_rate", g[2])

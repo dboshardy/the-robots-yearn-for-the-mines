@@ -1,8 +1,8 @@
 class_name TerrainLayer
 extends Node3D
-## Draws the battle map from the game core's terrain: one mesh of navigation
-## cells (rock cells lifted and colored), boulders scattered on rock, and a
-## backdrop plane past the map edge.
+## Draws the battle map from the game core's terrain: one smooth mesh over
+## the navigation cell corners (rock lifted, softened and roughened), boulders
+## scattered on rock, and a backdrop plane past the map edge.
 
 const M := preload("res://scripts/models.gd")
 const K := preload("res://scripts/model_kit.gd")
@@ -54,45 +54,90 @@ func build(battle: Battle, seed: int) -> void:
 	mat.set_shader_parameter("noise", tex)
 	_mat = mat
 
-	# One triangle list with a normal per face: shared corners would smooth
-	# both the lighting and the rock-to-ground color edge.
+	# Shared corners with smooth normals. Rock corners (lifted by the core)
+	# are softened with their neighbors and roughened with noise so cliffs
+	# read as weathered rock rather than steps; corners touching open ground
+	# keep the core's height so units stand on the drawn ground.
+	var w := n + 1
+	var rockf := PackedFloat32Array()
+	rockf.resize(w * w)
+	for z in w:
+		for x in w:
+			var k := 0
+			var r := 0
+			for dz in [-1, 0]:
+				for dx in [-1, 0]:
+					var cx: int = x + dx
+					var cz: int = z + dz
+					if cx < 0 or cz < 0 or cx >= n or cz >= n:
+						continue
+					k += 1
+					r += 1 if blocked[cz * n + cx] else 0
+			rockf[z * w + x] = float(r) / maxf(k, 1)
+	var hs := h.duplicate()
+	var jag := FastNoiseLite.new()
+	jag.seed = seed + 7
+	jag.frequency = 0.15
+	for _pass in 1:
+		var nh := hs.duplicate()
+		for z in range(1, n):
+			for x in range(1, n):
+				var f := rockf[z * w + x]
+				if f < 1.0:
+					continue
+				var sum := 0.0
+				for dz in [-1, 0, 1]:
+					for dx in [-1, 0, 1]:
+						sum += hs[(z + dz) * w + x + dx]
+				nh[z * w + x] = lerpf(hs[z * w + x], sum / 9.0, 0.35)
+		hs = nh
+	for z in w:
+		for x in w:
+			if rockf[z * w + x] >= 1.0:
+				hs[z * w + x] += jag.get_noise_2d(x, z) * 0.6
 	var verts := PackedVector3Array()
 	var colors := PackedColorArray()
-	var normals := PackedVector3Array()
-	verts.resize(n * n * 6)
-	colors.resize(n * n * 6)
-	normals.resize(n * n * 6)
-	var w := n + 1
-	var i := 0
+	verts.resize(w * w)
+	colors.resize(w * w)
+	for z in w:
+		for x in w:
+			verts[z * w + x] = Vector3(-half + x * cell, hs[z * w + x], -half + z * cell)
+			colors[z * w + x] = Color(rockf[z * w + x], 0, 0)
+	var idx := PackedInt32Array()
+	idx.resize(n * n * 6)
+	var t := 0
 	for z in n:
 		for x in n:
-			var c := Color(1, 0, 0) if blocked[z * n + x] else Color(0, 0, 0)
-			var p00 := Vector3(-half + x * cell, h[z * w + x], -half + z * cell)
-			var p10 := Vector3(-half + (x + 1) * cell, h[z * w + x + 1], -half + z * cell)
-			var p01 := Vector3(-half + x * cell, h[(z + 1) * w + x], -half + (z + 1) * cell)
-			var p11 := Vector3(-half + (x + 1) * cell, h[(z + 1) * w + x + 1], -half + (z + 1) * cell)
-			# Split along the diagonal that keeps the higher pair together, so
-			# rock edges read as ridges instead of zigzags.
-			var tris: Array
-			if absf(p00.y - p11.y) > absf(p10.y - p01.y):
-				tris = [p00, p10, p01, p10, p11, p01]
+			var a := z * w + x
+			var b := a + 1
+			var c := a + w
+			var d := c + 1
+			# Split along the diagonal that keeps the higher pair together.
+			if absf(hs[a] - hs[d]) > absf(hs[b] - hs[c]):
+				for v in [a, b, c, b, d, c]:
+					idx[t] = v
+					t += 1
 			else:
-				tris = [p00, p10, p11, p00, p11, p01]
-			for t in 2:
-				var a: Vector3 = tris[t * 3]
-				var b: Vector3 = tris[t * 3 + 1]
-				var d: Vector3 = tris[t * 3 + 2]
-				var nrm := (d - a).cross(b - a).normalized()
-				for v in [a, b, d]:
-					verts[i] = v
-					colors[i] = c
-					normals[i] = nrm
-					i += 1
+				for v in [a, b, d, a, d, c]:
+					idx[t] = v
+					t += 1
+	var normals := PackedVector3Array()
+	normals.resize(w * w)
+	for k in range(0, idx.size(), 3):
+		var pa := verts[idx[k]]
+		var pb := verts[idx[k + 1]]
+		var pc := verts[idx[k + 2]]
+		var fn := (pc - pa).cross(pb - pa)
+		for q in 3:
+			normals[idx[k + q]] += fn
+	for k in normals.size():
+		normals[k] = normals[k].normalized()
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
 	arrays[Mesh.ARRAY_COLOR] = colors
 	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_INDEX] = idx
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	var mi := MeshInstance3D.new()
