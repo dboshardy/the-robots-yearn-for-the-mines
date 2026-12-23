@@ -178,6 +178,7 @@ func _process(_delta: float) -> void:
 	if battle.poll():
 		units.upload(battle)
 		structures.upload(battle)
+		map_layer.update_nests(battle)
 		var st := battle.stats()
 		if not _landed and int(st.get("landed", -1)) >= 0:
 			_on_landed(int(st.landed))

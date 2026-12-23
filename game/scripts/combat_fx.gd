@@ -35,7 +35,7 @@ const SPIT := 12
 const BURST := 13
 const MINE := 14
 ## Hive unit kinds (game_core::kinds::UnitKind) and how big their deaths are.
-const HIVE_SIZE := {"drone": 1.0, "breacher": 1.2, "warrior": 2.2, "tunneler": 2.0}
+const HIVE_SIZE := {"drone": 1.0, "breacher": 1.2, "warrior": 2.2, "tunneler": 2.0, "nest": 4.0}
 # Speeds for tracer travel, m/s (rounds in the core use the same).
 const SPEED := {0: 260.0, 1: 140.0, 3: 120.0, 4: 200.0, 6: 150.0, 7: 180.0, 12: 35.0}
 const TRACER_COLOR := {
@@ -134,7 +134,7 @@ func consume(battle: Battle) -> void:
 		var sub := int(e[i + 1])
 		var a := Vector3(e[i + 2], e[i + 3], e[i + 4])
 		var b := Vector3(e[i + 5], e[i + 6], e[i + 7])
-		if alerts and type in [2, 3, 7, 8, 10, 11, 12]:
+		if alerts and type in [2, 3, 7, 8, 10, 11, 12, 13]:
 			alerts.on_event(type, sub, a, e[i + 9])
 		match type:
 			0:

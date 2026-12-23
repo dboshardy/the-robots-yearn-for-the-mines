@@ -985,6 +985,7 @@ fn combat(world: &mut World, steered: &[Steer]) {
             world.remove_structure(id, true);
         }
     }
+    world.victory_step();
 }
 
 fn ms(a: Instant, b: Instant) -> f32 {

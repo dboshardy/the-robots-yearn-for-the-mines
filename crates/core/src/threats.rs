@@ -66,7 +66,10 @@ impl World {
         let mut cells: std::collections::HashMap<(i32, i32), (V2, u32)> =
             std::collections::HashMap::new();
         for i in 0..u.len() {
-            if u.team[i] != Team::Hive || !self.fog.visible(u.pos[i]) {
+            if u.team[i] != Team::Hive
+                || u.kind[i] == crate::kinds::UnitKind::Nest
+                || !self.fog.visible(u.pos[i])
+            {
                 continue;
             }
             let p = u.pos[i];

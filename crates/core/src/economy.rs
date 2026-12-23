@@ -1000,7 +1000,7 @@ impl World {
             && !self.debug
             && self.bank.ore >= self.extraction_target
         {
-            self.won = true;
+            self.win(crate::victory::Victory::Extraction);
         }
         let mut hungry_changed = false;
         for s in self.structures.iter_mut().flatten() {

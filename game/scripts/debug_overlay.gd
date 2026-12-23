@@ -8,7 +8,7 @@ var _label := Label.new()
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	position = Vector2(12, 70)
+	position = Vector2(12, 92)
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0, 0, 0, 0.6)
 	sb.set_content_margin_all(8)

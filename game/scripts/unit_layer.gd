@@ -46,6 +46,9 @@ func setup(battle: Battle) -> void:
 		# Thousands of tiny drone shadows cost more than they add.
 		if Battle.kind_name(k) == "drone":
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		# Nests are drawn by the map layer, seen or not.
+		if Battle.kind_name(k) == "nest":
+			mi.visible = false
 		add_child(mi)
 		_multimeshes.append(mm)
 		_capacity.append(0)

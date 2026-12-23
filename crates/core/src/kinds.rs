@@ -34,10 +34,13 @@ pub enum UnitKind {
     Warrior = 8,
     /// Hive tunneler: digs under the defenses and surfaces with a group.
     Tunneler = 9,
+    /// Hive nest: a spawn node on the map. It never moves; destroying it
+    /// stops its spawning (see `World::nests`).
+    Nest = 10,
 }
 
 impl UnitKind {
-    pub const ALL: [UnitKind; 10] = [
+    pub const ALL: [UnitKind; 11] = [
         UnitKind::Drone,
         UnitKind::Walker,
         UnitKind::Crew,
@@ -48,6 +51,7 @@ impl UnitKind {
         UnitKind::Breacher,
         UnitKind::Warrior,
         UnitKind::Tunneler,
+        UnitKind::Nest,
     ];
     pub const COUNT: usize = Self::ALL.len();
 
@@ -71,6 +75,7 @@ impl UnitKind {
             UnitKind::Breacher => "breacher",
             UnitKind::Warrior => "warrior",
             UnitKind::Tunneler => "tunneler",
+            UnitKind::Nest => "nest",
         }
     }
 
@@ -79,7 +84,7 @@ impl UnitKind {
         use crate::weapons::WeaponKind;
         match self {
             UnitKind::Drone | UnitKind::Warrior | UnitKind::Tunneler => Some(WeaponKind::Claws),
-            UnitKind::Breacher => None,
+            UnitKind::Breacher | UnitKind::Nest => None,
             UnitKind::Walker => Some(WeaponKind::WalkerGun),
             UnitKind::Crew => Some(WeaponKind::Rifle),
             UnitKind::Bot | UnitKind::Scout => None,
@@ -217,4 +222,16 @@ const STATS: [KindStats; UnitKind::COUNT] = [
         turn_rate: 4.0,
         max_hp: 300.0,
     },
+    // Nest: a fixed Hive spawn node. The radius is the largest the
+    // separation grid allows; the model is drawn wider.
+    KindStats {
+        team: Team::Hive,
+        speed: 0.0,
+        radius: 2.2,
+        turn_rate: 0.0,
+        max_hp: NEST_HP,
+    },
 ];
+
+/// Hit points of a Hive nest.
+pub const NEST_HP: f32 = 6000.0;
