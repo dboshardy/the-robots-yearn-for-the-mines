@@ -23,6 +23,10 @@ static func get_mesh(name: String) -> ArrayMesh:
 static func parts_of(name: String) -> Array:
 	match name:
 		"drone": return drone()
+		"breacher": return breacher()
+		"warrior": return warrior()
+		"tunneler": return tunneler()
+		"seismic_sensor": return seismic_sensor()
 		"walker": return walker()
 		"crew": return crew()
 		"core": return core()
@@ -77,6 +81,71 @@ static func drone() -> Array:
 			var z := -0.25 + k * 0.28
 			parts.append(K.box(Vector3(0.55, 0.06, 0.06), Vector3(side * 0.38, 0.22, z), P.HIVE_DARK,
 				Vector3(0, (k - 1) * 25.0 * side, side * -35.0)))
+	return parts
+
+
+## Swollen drone carrying a glowing blast sac on its back.
+static func breacher() -> Array:
+	var parts := [
+		K.ball(0.55, Vector3(0, 0.45, 0.1), P.HIVE_CHITIN, Vector3(1.0, 0.7, 1.2), 7, 4),
+		K.ball(0.65, Vector3(0, 0.95, 0.25), P.HIVE_GLOW, Vector3(1.0, 0.85, 1.1), 8, 5),
+		K.ball(0.28, Vector3(0, 0.45, -0.55), P.HIVE_DARK, Vector3(1.1, 0.9, 1.0), 6, 3),
+		K.box(Vector3(0.07, 0.07, 0.3), Vector3(0.12, 0.35, -0.82), P.HIVE_GLOW, Vector3(0, -20, 0)),
+		K.box(Vector3(0.07, 0.07, 0.3), Vector3(-0.12, 0.35, -0.82), P.HIVE_GLOW, Vector3(0, 20, 0)),
+	]
+	for k in 3:
+		parts.append(K.box(Vector3(0.9, 0.06, 0.08), Vector3(0, 1.05 + k * 0.18 - 0.18, 0.25 + (k - 1) * 0.35),
+			P.HIVE_DARK))
+	for side in [-1.0, 1.0]:
+		for k in 3:
+			var z := -0.3 + k * 0.32
+			parts.append(K.box(Vector3(0.6, 0.07, 0.07), Vector3(side * 0.45, 0.24, z), P.HIVE_DARK,
+				Vector3(0, (k - 1) * 25.0 * side, side * -35.0)))
+	return parts
+
+
+## Big upright Hive commander: armored body, a glowing crest and two raised
+## scythe arms.
+static func warrior() -> Array:
+	var parts := [
+		K.ball(0.95, Vector3(0, 1.1, 0.35), P.HIVE_CHITIN, Vector3(1.0, 0.75, 1.3), 8, 5),
+		K.ball(0.7, Vector3(0, 1.6, -0.45), P.HIVE_DARK, Vector3(1.0, 1.1, 1.0), 8, 5),
+		K.ball(0.42, Vector3(0, 1.95, -1.05), P.HIVE_CHITIN, Vector3(1.0, 0.9, 1.2), 7, 4),
+		K.box(Vector3(0.12, 0.1, 0.35), Vector3(0.18, 1.8, -1.45), P.HIVE_GLOW, Vector3(0, -20, 0)),
+		K.box(Vector3(0.12, 0.1, 0.35), Vector3(-0.18, 1.8, -1.45), P.HIVE_GLOW, Vector3(0, 20, 0)),
+	]
+	# Crest along the back.
+	for k in 4:
+		parts.append(K.box(Vector3(0.12, 0.55 - k * 0.08, 0.35), Vector3(0, 2.25 - k * 0.15, -0.6 + k * 0.4),
+			P.HIVE_GLOW, Vector3(-20, 0, 0)))
+	for side in [-1.0, 1.0]:
+		# Scythe arms.
+		parts.append(K.box(Vector3(0.16, 1.1, 0.16), Vector3(side * 0.7, 2.0, -0.7), P.HIVE_DARK,
+			Vector3(-30, 0, side * -20)))
+		parts.append(K.box(Vector3(0.1, 0.12, 1.2), Vector3(side * 0.9, 2.5, -1.3), P.HIVE_CHITIN,
+			Vector3(25, side * 10, 0)))
+		for k in 3:
+			var z := -0.5 + k * 0.6
+			parts.append(K.box(Vector3(1.1, 0.12, 0.12), Vector3(side * 0.85, 0.5, z), P.HIVE_DARK,
+				Vector3(0, (k - 1) * 22.0 * side, side * -40.0)))
+	return parts
+
+
+## Wide flat beetle with a drill horn and digging claws.
+static func tunneler() -> Array:
+	var parts := [
+		K.ball(1.0, Vector3(0, 0.6, 0.25), P.HIVE_CHITIN, Vector3(1.0, 0.5, 1.25), 8, 5),
+		K.box(Vector3(0.06, 0.08, 2.2), Vector3(0, 1.08, 0.25), P.HIVE_DARK),
+		K.ball(0.5, Vector3(0, 0.55, -0.9), P.HIVE_DARK, Vector3(1.2, 0.8, 1.0), 7, 4),
+		K.cyl(0.04, 0.3, 1.0, Vector3(0, 0.7, -1.55), P.HIVE_GLOW, 6, Vector3(-80, 0, 0)),
+	]
+	for side in [-1.0, 1.0]:
+		parts.append(K.box(Vector3(0.18, 0.12, 0.7), Vector3(side * 0.5, 0.35, -1.35), P.HIVE_CHITIN,
+			Vector3(0, side * -25, 0)))
+		for k in 3:
+			var z := -0.4 + k * 0.5
+			parts.append(K.box(Vector3(0.8, 0.1, 0.12), Vector3(side * 0.85, 0.25, z), P.HIVE_DARK,
+				Vector3(0, (k - 1) * 20.0 * side, side * -30.0)))
 	return parts
 
 
@@ -368,6 +437,27 @@ static func depot() -> Array:
 	for k in 3:
 		for j in 2:
 			parts.append(K.box(Vector3(1.0, 0.8, 1.0), Vector3(1.0 + j * 1.1, 1.2 + k * 0.82, -1.4), P.AMMO))
+	return parts
+
+
+## Seismic sensor: a squat housing on three splayed legs, a probe driven
+## into the ground, a needle drum on top and an amber lamp.
+static func seismic_sensor() -> Array:
+	var parts := [
+		K.cyl(0.18, 0.1, 1.6, Vector3(0, 0.3, 0), P.GUNMETAL_DARK, 8),
+		K.box(Vector3(2.0, 0.9, 2.0), Vector3(0, 1.15, 0), P.OLIVE),
+		K.box(Vector3(2.1, 0.12, 2.1), Vector3(0, 1.65, 0), P.HAZARD),
+		K.cyl(0.42, 0.42, 1.2, Vector3(0, 2.15, 0.1), P.GUNMETAL, 10, Vector3(0, 0, 90)),
+		K.box(Vector3(0.05, 0.55, 0.05), Vector3(0.2, 2.6, -0.35), P.GUNMETAL_DARK, Vector3(0, 0, -25)),
+		K.box(Vector3(0.9, 0.06, 0.5), Vector3(0, 2.15, -0.55), P.HELMET),
+		K.ball(0.16, Vector3(-0.7, 1.95, -0.7), P.AMMO, Vector3.ONE, 8, 5),
+	]
+	for k in 3:
+		var a := TAU * k / 3.0 + PI / 6.0
+		var d := Vector3(cos(a), 0, sin(a))
+		parts.append(K.box(Vector3(0.16, 1.5, 0.16), d * 1.2 + Vector3(0, 0.6, 0), P.GUNMETAL_DARK,
+			Vector3(rad_to_deg(d.z) * 0.5, 0, -rad_to_deg(d.x) * 0.5)))
+		parts.append(K.box(Vector3(0.45, 0.1, 0.45), d * 1.55 + Vector3(0, 0.05, 0), P.GUNMETAL))
 	return parts
 
 

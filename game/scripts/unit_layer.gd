@@ -21,6 +21,9 @@ const GAIT := {
 	"scout": [0.8, 0.3, 16.0, 9.0, 0.06],
 	"anti_swarm": [0.2, 0.03, 12.0, 3.0, 0.02],
 	"heavy_walker": [1.6, 0.4, 5.0, 2.5, 0.1],
+	"breacher": [0.3, 0.12, 18.0, 5.0, 0.06],
+	"warrior": [0.6, 0.3, 10.0, 4.2, 0.08],
+	"tunneler": [0.35, 0.15, 12.0, 3.5, 0.04],
 }
 
 var _multimeshes: Array[MultiMesh] = []

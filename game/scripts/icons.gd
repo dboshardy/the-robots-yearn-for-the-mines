@@ -11,8 +11,9 @@ const SIZE := 128
 const MODELS := [
 	"core", "wall", "machine_gun", "autocannon", "mortar", "conveyor", "hub", "depot",
 	"drill_small", "drill_large", "crystal_drill", "munitions_plant",
-	"factory_small", "factory_medium", "factory_large",
+	"factory_small", "factory_medium", "factory_large", "seismic_sensor",
 	"walker", "crew", "builder_bot", "scout", "anti_swarm", "heavy_walker", "drone",
+	"breacher", "warrior", "tunneler",
 ]
 
 ## Model name -> Texture2D, filled as the renders finish.

@@ -31,8 +31,12 @@ const CLAYMORE := 8
 const BETTY := 9
 const SHOCK := 10
 const WIRE := 11
+const SPIT := 12
+const BURST := 13
+## Hive unit kinds (game_core::kinds::UnitKind) and how big their deaths are.
+const HIVE_SIZE := {"drone": 1.0, "breacher": 1.2, "warrior": 2.2, "tunneler": 2.0}
 # Speeds for tracer travel, m/s (rounds in the core use the same).
-const SPEED := {0: 260.0, 1: 140.0, 3: 120.0, 4: 200.0, 6: 150.0, 7: 180.0}
+const SPEED := {0: 260.0, 1: 140.0, 3: 120.0, 4: 200.0, 6: 150.0, 7: 180.0, 12: 35.0}
 const TRACER_COLOR := {
 	0: Color(1.0, 0.85, 0.35),
 	1: Color(1.0, 0.55, 0.2),
@@ -40,6 +44,7 @@ const TRACER_COLOR := {
 	4: Color(1.0, 0.95, 0.6),
 	6: Color(1.0, 0.75, 0.4),
 	7: Color(0.6, 0.9, 1.0),
+	12: Color(0.75, 1.0, 0.3),
 }
 
 ## Fog of war bytes from the core (empty: fog off) and cells per side.
@@ -128,7 +133,7 @@ func consume(battle: Battle) -> void:
 		var sub := int(e[i + 1])
 		var a := Vector3(e[i + 2], e[i + 3], e[i + 4])
 		var b := Vector3(e[i + 5], e[i + 6], e[i + 7])
-		if alerts and type in [2, 3, 7, 8]:
+		if alerts and type in [2, 3, 7, 8, 10, 11, 12]:
 			alerts.on_event(type, sub, a, e[i + 9])
 		match type:
 			0:
@@ -147,6 +152,15 @@ func consume(battle: Battle) -> void:
 			4:
 				if _seen(a):
 					_sparks(a, 2, Color(0.9, 0.5, 0.6), 2.5)
+			9:
+				if _seen(a):
+					_dirt(a, 10, 4.0)
+			11:
+				# The ground bursts open.
+				_dirt(a, 30, 9.0)
+				Explosion.spawn(self, a + Vector3(0, 0.3, 0), 0.6, [Color(0.36, 0.3, 0.24)], a.y)
+			12:
+				_dirt(a, 16, 5.0)
 	var shells := battle.shells()
 	_shell_mm.visible_instance_count = mini(shells.size(), _shell_mm.instance_count)
 	for k in _shell_mm.visible_instance_count:
@@ -155,6 +169,10 @@ func consume(battle: Battle) -> void:
 
 func _shot(weapon: int, from: Vector3, to: Vector3) -> void:
 	# Muzzle flash: a short bright blob.
+	if weapon == SPIT:
+		if _seen(from) and _tracers.size() < MAX_TRACERS:
+			_tracers.append([from, to, 0.0, maxf(from.distance_to(to) / 35.0, 0.05), TRACER_COLOR[SPIT]])
+		return
 	var flash := Color(1.0, 0.9, 0.5) if weapon != MORTAR else Color(1.0, 0.7, 0.35)
 	_add_bit(from, Vector3.ZERO, 0.06, 0.55 if weapon != RIFLE else 0.3, flash, false)
 	if weapon == MORTAR:
@@ -195,6 +213,12 @@ func _impact(weapon: int, at: Vector3) -> void:
 			_sparks(at, 4, Color(0.75, 0.6, 1.0), 4.0)
 		WIRE:
 			_sparks(at, 1, Color(0.8, 0.8, 0.8), 1.5)
+		SPIT:
+			_sparks(at, 4, TRACER_COLOR[SPIT], 2.5)
+		BURST:
+			Explosion.spawn(self, at + Vector3(0, 0.8, 0), 1.0,
+				[P.HIVE_GLOW, Color(0.32, 0.29, 0.26)], at.y)
+			_sparks(at, 12, P.HIVE_GLOW, 10.0)
 		_:
 			_sparks(at, 1, Color(1.0, 0.8, 0.4), 3.0)
 
@@ -234,7 +258,7 @@ func _ability(ability: int, at: Vector3) -> void:
 
 func _unit_died(kind: int, at: Vector3, heading: float, weapon: int) -> void:
 	var name := Battle.kind_name(kind)
-	if name != "drone":
+	if not HIVE_SIZE.has(name):
 		# Colony losses: a small blast and metal chunks.
 		var power := 0.35
 		match name:
@@ -244,6 +268,14 @@ func _unit_died(kind: int, at: Vector3, heading: float, weapon: int) -> void:
 		return
 	var chit := P.HIVE_CHITIN
 	var glow := P.HIVE_GLOW
+	if name != "drone":
+		# Specialists: a burst of chunks sized to the body; breachers go off.
+		var size: float = HIVE_SIZE[name]
+		for k in int(6 * size):
+			var v := Vector3(randf_range(-1, 1), randf_range(0.8, 1.6), randf_range(-1, 1)) * 4.0 * size
+			_add_bit(at + Vector3(0, 0.6 * size, 0), v, 1.2, 0.25 * size, chit if k % 2 else P.HIVE_DARK, true)
+		_sparks(at, int(4 * size), glow, 5.0)
+		return
 	match weapon:
 		MORTAR, CLAYMORE, BETTY, LANCE:
 			# Blown apart.
@@ -277,6 +309,13 @@ func _structure_died(kind: String, at: Vector3) -> void:
 		"factory_medium", "factory_large":
 			power = 4.0
 	Explosion.spawn(self, at + Vector3(0, 1.5, 0), power, [], at.y)
+
+
+## Clods of dirt thrown up from the ground.
+func _dirt(at: Vector3, count: int, speed: float) -> void:
+	for k in count:
+		var v := Vector3(randf_range(-0.6, 0.6), randf_range(0.8, 1.4), randf_range(-0.6, 0.6)) * speed
+		_add_bit(at + Vector3(0, 0.2, 0), v, 1.2, randf_range(0.15, 0.4), Color(0.36, 0.3, 0.24), true)
 
 
 func _sparks(at: Vector3, count: int, color: Color, speed: float) -> void:

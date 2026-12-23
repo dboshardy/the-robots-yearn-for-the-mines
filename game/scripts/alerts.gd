@@ -26,8 +26,9 @@ const STRUCT_NAMES := {
 	"crystal_drill": "Crystal drill", "munitions_plant": "Munitions plant",
 	"factory_small": "Small robotics factory", "conveyor": "Conveyor", "hub": "Hub",
 	"depot": "Depot", "factory_medium": "Medium robotics factory",
-	"factory_large": "Large robotics factory",
+	"factory_large": "Large robotics factory", "seismic_sensor": "Seismic sensor",
 }
+const C_TUNNEL := Color(1.0, 0.3, 0.2)
 
 var battle: Battle
 var camera: Camera3D
@@ -91,11 +92,17 @@ func on_event(type: int, sub: int, at: Vector3, extra: float) -> void:
 				add("%s destroyed" % STRUCT_NAMES.get(name, name), at, C_LOST)
 		7:
 			var n := int(extra)
-			add("Wave launched: %d drone%s %s" % [n, "" if n == 1 else "s", _direction(at)], at, C_WAVE)
+			add("Wave launched: %d Hive unit%s %s" % [n, "" if n == 1 else "s", _direction(at)], at, C_WAVE)
 			_launched.append({"at": at, "time": _now()})
 		8:
 			var name: String = Battle.struct_kind_name(sub)
 			add("%s under attack" % STRUCT_NAMES.get(name, name), at, C_ATTACK)
+		10:
+			add("Tunnel detected: surfaces in %d s" % roundi(extra), at, C_TUNNEL)
+		11:
+			add("Tunnel opened: %d Hive units" % int(extra), at, C_TUNNEL)
+		12:
+			add("Tunnel collapsed", at, Color(0.5, 1.0, 0.6))
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
@@ -146,7 +153,7 @@ func _draw_warning(font: Font) -> void:
 	for t in battle.threats():
 		if absf(float(t.next_wave_s) - float(soon.next_wave_s)) < 2.0:
 			total += int(t.next_size)
-	var text := "Wave in %d s: %d drones from the %s" % [ceili(float(soon.next_wave_s)), total, _compass(float(soon.bearing))]
+	var text := "Wave in %d s: %d Hive units from the %s" % [ceili(float(soon.next_wave_s)), total, _compass(float(soon.bearing))]
 	if not bool(soon.seen):
 		text += " (send a scout to pin it down)"
 	var tw := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x

@@ -213,6 +213,12 @@ pub struct Snapshot {
     pub spawning: bool,
     /// Seconds to the next scheduled wave.
     pub next_wave_s: f32,
+    /// Spawn escalation: current multiplier, seconds to the next step (0
+    /// when off), and the settings.
+    pub spawn_scale: f32,
+    pub next_escalation_s: f32,
+    pub escalate_every_s: f32,
+    pub escalate_factor: f32,
     /// Conveyor per navigation cell (see `World::belt_occ`).
     pub belt_occ: Arc<Vec<u32>>,
     /// Items on belts, `ITEM_FLOATS` each.
@@ -242,6 +248,8 @@ pub struct Snapshot {
     pub threats: Vec<crate::threats::Threat>,
     pub groups: Vec<crate::threats::Group>,
     pub fog_off: bool,
+    /// Tunnels the colony knows about (see `hive::TunnelView`).
+    pub tunnels: Vec<crate::hive::TunnelView>,
 }
 
 /// Model forward is -Z (Godot convention). Our heading `a` points along
@@ -356,6 +364,10 @@ impl Snapshot {
             defeated: world.defeated,
             spawning: world.spawner.enabled,
             next_wave_s: world.spawner.next_wave_in(world.tick).unwrap_or(0.0),
+            spawn_scale: world.spawner.scale(),
+            next_escalation_s: world.spawner.next_escalation_in().unwrap_or(0.0),
+            escalate_every_s: world.spawner.config.escalate_every_s,
+            escalate_factor: world.spawner.config.escalate_factor,
             belt_occ: world.belt_occ.clone(),
             items: belt_items(world),
             ore: world.bank.ore,
@@ -387,6 +399,7 @@ impl Snapshot {
             threats: world.threats(),
             groups: world.seen_groups(),
             fog_off: world.fog.off,
+            tunnels: world.tunnel_views(),
         }
     }
 }

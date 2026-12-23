@@ -28,10 +28,16 @@ pub enum UnitKind {
     AntiSwarm = 5,
     /// Heavy walker from the large factory.
     HeavyWalker = 6,
+    /// Hive breacher: runs at the nearest wall section and explodes on it.
+    Breacher = 7,
+    /// Hive warrior: commands nearby drones; spits and claws.
+    Warrior = 8,
+    /// Hive tunneler: digs under the defenses and surfaces with a group.
+    Tunneler = 9,
 }
 
 impl UnitKind {
-    pub const ALL: [UnitKind; 7] = [
+    pub const ALL: [UnitKind; 10] = [
         UnitKind::Drone,
         UnitKind::Walker,
         UnitKind::Crew,
@@ -39,6 +45,9 @@ impl UnitKind {
         UnitKind::Scout,
         UnitKind::AntiSwarm,
         UnitKind::HeavyWalker,
+        UnitKind::Breacher,
+        UnitKind::Warrior,
+        UnitKind::Tunneler,
     ];
     pub const COUNT: usize = Self::ALL.len();
 
@@ -59,6 +68,9 @@ impl UnitKind {
             UnitKind::Scout => "scout",
             UnitKind::AntiSwarm => "anti_swarm",
             UnitKind::HeavyWalker => "heavy_walker",
+            UnitKind::Breacher => "breacher",
+            UnitKind::Warrior => "warrior",
+            UnitKind::Tunneler => "tunneler",
         }
     }
 
@@ -66,7 +78,8 @@ impl UnitKind {
     pub fn weapon(self) -> Option<crate::weapons::WeaponKind> {
         use crate::weapons::WeaponKind;
         match self {
-            UnitKind::Drone => Some(WeaponKind::Claws),
+            UnitKind::Drone | UnitKind::Warrior | UnitKind::Tunneler => Some(WeaponKind::Claws),
+            UnitKind::Breacher => None,
             UnitKind::Walker => Some(WeaponKind::WalkerGun),
             UnitKind::Crew => Some(WeaponKind::Rifle),
             UnitKind::Bot | UnitKind::Scout => None,
@@ -96,6 +109,20 @@ impl UnitKind {
             UnitKind::HeavyWalker => (400.0, 80.0, 30.0),
             _ => (0.0, 0.0, 0.0),
         }
+    }
+
+    /// Damage per claw strike, for Hive kinds that claw.
+    pub fn claw_damage(self) -> f32 {
+        let base = crate::weapons::WeaponKind::Claws.stats().damage;
+        match self {
+            UnitKind::Warrior => base * 3.0,
+            UnitKind::Tunneler => base * 2.0,
+            _ => base,
+        }
+    }
+
+    pub fn is_hive(self) -> bool {
+        self.stats().team == Team::Hive
     }
 
     pub fn stats(self) -> &'static KindStats {
@@ -165,5 +192,29 @@ const STATS: [KindStats; UnitKind::COUNT] = [
         radius: 2.2,
         turn_rate: 2.0,
         max_hp: 1500.0,
+    },
+    // Breacher: a swollen drone, quick, fragile.
+    KindStats {
+        team: Team::Hive,
+        speed: 5.0,
+        radius: 0.8,
+        turn_rate: 8.0,
+        max_hp: 70.0,
+    },
+    // Warrior: big, slower than drones; the horde around it keeps its pace.
+    KindStats {
+        team: Team::Hive,
+        speed: 4.2,
+        radius: 1.2,
+        turn_rate: 5.0,
+        max_hp: 500.0,
+    },
+    // Tunneler: armored digger.
+    KindStats {
+        team: Team::Hive,
+        speed: 3.5,
+        radius: 1.1,
+        turn_rate: 4.0,
+        max_hp: 300.0,
     },
 ];

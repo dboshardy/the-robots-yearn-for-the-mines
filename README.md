@@ -79,6 +79,30 @@ Other targets: `make help`. The ones you will use most:
   - Alert log above the minimap: wave launched, structure under attack
     (once per structure per 10 s), structure or drill lost, conveyor
     wrecked, Colony unit killed. Repeats within 5 s add a count.
+- Hive roster. Waves add specialists on top of their drones: from the 4th
+  wave one Breacher per 8 drones, from the 5th one Warrior per 25, from
+  the 6th one Tunneler per 30 (at least one each).
+  - Breacher: runs at the nearest wall section, ignoring gaps, and explodes
+    on contact (1,000 damage to structures within 4 m, before armor; 120 to
+    Colony units).
+  - Warrior: 500 HP, claws for 3x drone damage and spits at Colony units
+    or structures within 18 m. Drones within 16 m keep its pace and claw
+    for 1.5x damage. When it dies, those drones scatter for 6 s.
+  - Tunneler: walks toward the base and burrows within 110 m of the Core or
+    18 m of any structure. It digs at 3 m/s in a straight line to the
+    built structure inside the base with the fewest guns within 32 m
+    (not a wall, gun, conveyor or the Core), and surfaces beside it with
+    12 drones.
+- Seismic sensor (B, E; 100 ore): a dig within 40 m is detected. Its exit
+  shows as a red circle with a countdown, a dashed line from the dig front,
+  a minimap mark and an alert. One sensor gives an 8 m circle; each more
+  sensor in range halves it. Without a sensor a tunnel shows only in its
+  last 2 s, as a dark patch. Mortar or lance rounds landing within 6 m of
+  the exit collapse the tunnel after 150 damage (6 mortar shells), killing
+  everything in it. Use a mortar's Fire at spot or Barrage on the circle.
+- Spawn escalation: every 5 minutes that spawning is on, wave sizes and
+  the trickle grow by 1.5x (console `escalate`, launch `--escalate`). The
+  top-left panel shows the current multiplier and the time to the next step.
 - Fog of war: ground the colony has never seen is dark, ground seen before
   is dim, and only ground in sight now is lit. Hive units outside sight are
   not drawn. Colony units, structures and flares give sight; guns see as
@@ -179,12 +203,13 @@ Other targets: `make help`. The ones you will use most:
 ### Debug console
 
 ```
-spawn <kind> <count> [x z] [spread]   kinds: drone, walker, crew, builder_bot
+spawn <kind> <count> [x z] [spread]   kinds: drone, breacher, warrior, tunneler, walker, crew, builder_bot, ...
 land <n>                              land at site n
 debug on|off                          debug mode (F8)
 fortress                              milestone 2 test base: wall ring, guns never run dry
 wave <count>                          a wave of drones now, split over the spawn nodes
 nextwave <seconds>                    move the next scheduled wave to that many seconds from now
+escalate <minutes> [factor]           spawning grows by factor (1.5) every that many game minutes; 0: off
 stress <count>                        remove all Hive, then wave <count>
 spawning on|off                       scheduled spawning (trickle and waves)
 kill hive|colony                      remove every unit of a side
@@ -200,6 +225,6 @@ Pass after `--` (or through `ARGS=` in make):
 `--site=N` (land at site N at once), `--debug` (debug mode),
 `--fortress` (milestone 2 test base), `--pick` (with `--shot`/`--smoke`: stay
 on the site picker; they land at site 1 otherwise),
-`--cam=x,z,distance,yaw_deg`,
+`--cam=x,z,distance,yaw_deg`, `--escalate=minutes[,factor]`,
 `--shot=PATH --ticks=N` (screenshot and quit), `--smoke --ticks=N` (print
 stats and quit).

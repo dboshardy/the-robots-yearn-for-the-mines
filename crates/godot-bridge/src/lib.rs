@@ -164,6 +164,27 @@ impl Battle {
         out
     }
 
+    /// Tunnels the colony knows about: dicts with head and exit (Vector3),
+    /// error (exit circle radius), eta (seconds), detected (false: an
+    /// undetected tunnel cracking the ground just before it opens).
+    #[func]
+    fn tunnels(&self) -> VarArray {
+        let mut out = VarArray::new();
+        if let Some(s) = &self.snap {
+            for t in &s.tunnels {
+                let v = |p: [f32; 3]| Vector3::new(p[0], p[1], p[2]);
+                out.push(
+                    &vdict! {
+                        "id" => t.id as i64, "head" => v(t.head), "exit" => v(t.exit),
+                        "error" => t.error, "eta" => t.eta, "detected" => t.detected,
+                    }
+                    .to_variant(),
+                );
+            }
+        }
+        out
+    }
+
     /// Hive groups in sight: (x, z, count) each, largest first.
     #[func]
     fn hive_groups(&self) -> PackedVector3Array {
@@ -910,6 +931,36 @@ impl Battle {
                     0.0,
                     id as f32,
                 ],
+                // 9 burrowed, 10 tunnel detected (eta in [9]), 11 surfaced,
+                // 12 collapsed (count in [9]).
+                Event::Burrowed { at } => [9.0, 0.0, at[0], at[1], at[2], 0.0, 0.0, 0.0, 0.0, 0.0],
+                Event::TunnelDetected { at, eta } => {
+                    [10.0, 0.0, at[0], at[1], at[2], 0.0, 0.0, 0.0, 0.0, eta]
+                }
+                Event::TunnelSurfaced { at, count } => [
+                    11.0,
+                    0.0,
+                    at[0],
+                    at[1],
+                    at[2],
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    count as f32,
+                ],
+                Event::TunnelCollapsed { at, count } => [
+                    12.0,
+                    0.0,
+                    at[0],
+                    at[1],
+                    at[2],
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    count as f32,
+                ],
                 Event::Ability { ability, at } => [
                     5.0,
                     ability as u8 as f32,
@@ -993,6 +1044,15 @@ impl Battle {
             })
     }
 
+    /// Tunnel detection range of a seismic sensor, meters; zero for other kinds.
+    #[func]
+    fn sensor_range(kind: GString) -> f32 {
+        match StructKind::from_name(&kind.to_string()) {
+            Some(StructKind::Seismic) => game_core::hive::SENSOR_RANGE,
+            _ => 0.0,
+        }
+    }
+
     #[func]
     fn demolish(&self, id: i64) {
         if let Some(r) = &self.runner {
@@ -1013,6 +1073,18 @@ impl Battle {
     fn wave_in(&self, secs: f32) {
         if let Some(r) = &self.runner {
             r.command(Command::WaveIn(secs));
+        }
+    }
+
+    /// Spawning grows by `factor` every `minutes` of game time while it is
+    /// on; 0 minutes turns escalation off.
+    #[func]
+    fn set_escalation(&self, minutes: f32, factor: f32) {
+        if let Some(r) = &self.runner {
+            r.command(Command::Escalation {
+                every_s: minutes * 60.0,
+                factor,
+            });
         }
     }
 
@@ -1119,6 +1191,10 @@ impl Battle {
             "structures" => s.structures.len() as i64,
             "spawning" => s.spawning,
             "next_wave_s" => s.next_wave_s,
+            "spawn_scale" => s.spawn_scale,
+            "next_escalation_s" => s.next_escalation_s,
+            "escalate_every_s" => s.escalate_every_s,
+            "escalate_factor" => s.escalate_factor,
             "ore" => s.ore,
             "crystals" => s.crystals,
             "ammo" => s.ammo,

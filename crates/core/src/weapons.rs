@@ -29,6 +29,10 @@ pub enum WeaponKind {
     Betty = 9,
     Shock = 10,
     Wire = 11,
+    /// Hive warrior: acid spit at Colony units and structures.
+    Spit = 12,
+    /// A breacher going off on a wall.
+    Burst = 13,
 }
 
 #[derive(Clone, Debug)]
@@ -56,13 +60,13 @@ pub struct WeaponStats {
 }
 
 impl WeaponKind {
-    pub const COUNT: usize = 12;
+    pub const COUNT: usize = 14;
 
     pub fn from_u8(v: u8) -> Option<WeaponKind> {
         use WeaponKind::*;
         [
             MachineGun, Autocannon, Mortar, WalkerGun, Rifle, Claws, Scatter, Lance, Claymore,
-            Betty, Shock, Wire,
+            Betty, Shock, Wire, Spit, Burst,
         ]
         .get(v as usize)
         .copied()
@@ -216,6 +220,30 @@ const STATS: [WeaponStats; WeaponKind::COUNT] = [
         turn_rate: 0.0,
         sweep: 0.0,
     },
+    // Spit: warrior's ranged attack, a slow glob.
+    WeaponStats {
+        range: 18.0,
+        min_range: 0.0,
+        rate: 0.6,
+        damage: 30.0,
+        splash: 0.0,
+        speed: 35.0,
+        flight: 0.0,
+        turn_rate: 5.0,
+        sweep: 0.0,
+    },
+    // Burst: breacher explosion (see `hive`).
+    WeaponStats {
+        range: 0.0,
+        min_range: 0.0,
+        rate: 0.0,
+        damage: 1000.0,
+        splash: 4.0,
+        speed: 0.0,
+        flight: 0.0,
+        turn_rate: 0.0,
+        sweep: 0.0,
+    },
 ];
 
 /// A round in flight. Damage lands on arrival.
@@ -229,6 +257,8 @@ pub struct Projectile {
     pub to: V2,
     /// Struck unit (id bits), for direct-hit weapons. 0: none.
     pub target: u64,
+    /// Struck structure id + 1 (Hive spit). 0: none.
+    pub structure: u32,
     /// Seconds in flight so far, and in total.
     pub t: f32,
     pub flight: f32,

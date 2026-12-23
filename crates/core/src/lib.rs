@@ -15,6 +15,7 @@ pub mod economy;
 pub mod flow;
 pub mod fog;
 pub mod grid;
+pub mod hive;
 pub mod kinds;
 pub mod map;
 pub mod math;

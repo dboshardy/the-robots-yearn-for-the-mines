@@ -96,6 +96,8 @@ pub struct Units {
     pub boost: Vec<f32>,
     /// Scouts: seconds until the next flare.
     pub flare_cd: Vec<f32>,
+    /// Tunnelers: has dug in and surfaced already.
+    pub surfaced: Vec<bool>,
 
     // Id table.
     slot_dense: Vec<u32>,
@@ -147,6 +149,7 @@ impl Units {
         self.ability_cd.push(0.0);
         self.boost.push(0.0);
         self.flare_cd.push(0.0);
+        self.surfaced.push(false);
         id
     }
 
@@ -187,6 +190,7 @@ impl Units {
         self.ability_cd.swap_remove(i);
         self.boost.swap_remove(i);
         self.flare_cd.swap_remove(i);
+        self.surfaced.swap_remove(i);
         if i != last {
             let moved = self.id[i];
             self.slot_dense[moved.slot as usize] = i as u32;

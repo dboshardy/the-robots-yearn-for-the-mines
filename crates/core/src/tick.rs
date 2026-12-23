@@ -67,6 +67,8 @@ struct Steer {
     pop_waypoint: bool,
     /// Melee target this tick, if the claws are ready.
     hit: Strike,
+    /// A drone within a Warrior's command radius.
+    commanded: bool,
     cooldown: f32,
 }
 
@@ -277,6 +279,7 @@ pub fn step(world: &mut World) -> StageTimes {
     world.grid.rebuild(&world.units.pos);
     // Workers take jobs, deliver kits and repair; crew flee (serial, cheap).
     world.workers_step();
+    world.hive_fire();
     let t1 = Instant::now();
     times.grid = ms(t0, t1);
 
@@ -291,6 +294,8 @@ pub fn step(world: &mut World) -> StageTimes {
         let seed = w.seed;
         let tick = w.tick;
         let claws = WeaponKind::Claws.stats();
+        let warriors = w.warrior_positions();
+        let warrior_speed = crate::kinds::UnitKind::Warrior.stats().speed;
         (0..u.len())
             .into_par_iter()
             .with_min_len(CHUNK)
@@ -300,14 +305,31 @@ pub fn step(world: &mut World) -> StageTimes {
                 let mut order = u.order[i];
                 let mut pop_waypoint = false;
                 let hive = u.team[i] == Team::Hive;
+                let kind = u.kind[i];
+                // Drones whose Warrior died run off in a direction of their own.
+                let scattering = hive && u.boost[i] > 0.0;
+                let commanded = kind == crate::kinds::UnitKind::Drone
+                    && !scattering
+                    && warriors
+                        .iter()
+                        .any(|q| q.dist2(p) <= crate::hive::COMMAND_RADIUS.powi(2));
 
                 // (direction, distance left) toward the order's goal.
                 let goal: Option<(V2, f32)> = match order {
+                    Order::Idle if scattering => {
+                        let a = hash_unit(seed, 0, u.id[i].to_bits()) * std::f32::consts::TAU;
+                        Some((V2::from_angle(a), f32::INFINITY))
+                    }
                     Order::Idle if hive => {
-                        let f = &w.core_field;
+                        // Breachers head for the nearest wall cell.
+                        let breacher = kind == crate::kinds::UnitKind::Breacher;
+                        let (f, to_core) = match (&w.wall_field, breacher) {
+                            (Some(wf), true) => (wf, false),
+                            _ => (&w.core_field, true),
+                        };
                         let fd = f.dist_at(terrain, p);
                         // With no Core standing, drones gather at the ring.
-                        if w.core_id.is_none() && fd == 0.0 {
+                        if to_core && w.core_id.is_none() && fd == 0.0 {
                             None
                         } else {
                             let d = if fd > 0.0 && fd < UNREACHABLE {
@@ -461,7 +483,9 @@ pub fn step(world: &mut World) -> StageTimes {
                 // Claws: the Colony unit found above, else a structure in
                 // the way.
                 let mut face = None;
-                if let Strike::Unit(j) = engaged {
+                if scattering {
+                    engaged = Strike::None;
+                } else if let Strike::Unit(j) = engaged {
                     face = Some(u.pos[j] - p);
                 } else if let (true, Some((d, _))) = (hive, goal) {
                     let probe = p + d * (stats.radius + claws.range);
@@ -519,7 +543,14 @@ pub fn step(world: &mut World) -> StageTimes {
                     crate::abilities::unit_speed(w, i)
                 };
                 desired = desired * slow;
-                let max = stats.speed * 1.25 * slow;
+                // A Warrior's horde keeps its pace.
+                let pace = if commanded {
+                    (warrior_speed * crate::hive::COMMAND_PACE) / stats.speed
+                } else {
+                    1.0
+                };
+                let desired = desired.clamp_len(stats.speed * pace * slow);
+                let max = stats.speed * 1.25 * slow * pace.min(1.0);
                 let vel = (u.vel[i] + (desired - u.vel[i]) * 0.5).clamp_len(max);
                 let heading = match face {
                     Some(f) if f.len2() > 1e-6 => {
@@ -536,6 +567,7 @@ pub fn step(world: &mut World) -> StageTimes {
                     order,
                     pop_waypoint,
                     hit,
+                    commanded,
                     cooldown,
                 }
             })
@@ -610,6 +642,7 @@ pub fn step(world: &mut World) -> StageTimes {
     // Stage 5: serial bookkeeping: economy and conveyors, scheduled spawns.
     world.economy_step();
     world.tick += 1;
+    world.hive_step();
     world.run_spawner();
 
     times.total = ms(t0, Instant::now());
@@ -617,15 +650,32 @@ pub fn step(world: &mut World) -> StageTimes {
 }
 
 fn combat(world: &mut World, steered: &[Steer]) {
-    let claws = WeaponKind::Claws.stats();
-
     // Melee strikes, in unit order.
     let mut melee_events = 0;
     for (i, s) in steered.iter().enumerate() {
+        if s.hit == Strike::None {
+            continue;
+        }
+        let kind = world.units.kind[i];
+        // Breachers go off on whatever they reach.
+        if kind == crate::kinds::UnitKind::Breacher {
+            let at = match s.hit {
+                Strike::Unit(j) => world.units.pos[j],
+                _ => world.units.pos[i],
+            };
+            world.breach(i, world.units.pos[i].lerp(at, 0.5));
+            continue;
+        }
+        let damage = kind.claw_damage()
+            * if s.commanded {
+                crate::hive::COMMAND_DAMAGE
+            } else {
+                1.0
+            };
         let at = match s.hit {
             Strike::None => continue,
             Strike::Unit(j) => {
-                world.units.hp[j] -= claws.damage;
+                world.units.hp[j] -= damage;
                 world.units.pos[j]
             }
             Strike::Structure(id) => {
@@ -635,8 +685,8 @@ fn combat(world: &mut World, steered: &[Steer]) {
                 if let Some(Some(st)) = world.structures.get_mut(id as usize) {
                     let wreck = st.kind == crate::structures::StructKind::Conveyor && !st.eco.built;
                     if !wreck {
-                        st.hp -= claws.damage * crate::structures::StructKind::CLAW_FACTOR
-                            / st.mods.armor;
+                        st.hp -=
+                            damage * crate::structures::StructKind::CLAW_FACTOR / st.mods.armor;
                         let gap =
                             (crate::threats::ATTACK_ALERT_GAP_S * crate::TICK_HZ as f32) as u64;
                         if tick.saturating_sub(st.eco.last_hit) > gap || st.eco.last_hit == 0 {
@@ -815,6 +865,7 @@ fn combat(world: &mut World, steered: &[Steer]) {
                 from_y,
                 to,
                 target: if ws.splash > 0.0 { 0 } else { target },
+                structure: 0,
                 t: 0.0,
                 flight,
                 damage: ws.damage * dmg,
@@ -857,7 +908,12 @@ fn combat(world: &mut World, steered: &[Steer]) {
         } else if let Some(j) = u.index_of(UnitId::from_bits(p.target)) {
             u.hp[j] -= p.damage;
             u.last_hit[j] = p.weapon;
+        } else if p.structure != 0 {
+            if let Some(Some(st)) = world.structures.get_mut(p.structure as usize - 1) {
+                st.hp -= p.damage / st.mods.armor;
+            }
         }
+        world.shell_tunnels(p.weapon, p.to, p.damage);
         let y = world.terrain.height_at(p.to) + if ws.splash > 0.0 { 0.0 } else { 0.5 };
         world.events.push(Event::Impact {
             weapon: p.weapon,
@@ -874,9 +930,13 @@ fn combat(world: &mut World, steered: &[Steer]) {
         .filter(|&i| world.units.hp[i] <= 0.0)
         .collect();
     dead.sort_unstable_by(|a, b| b.cmp(a));
+    let mut fallen_warriors = Vec::new();
     for i in dead {
         let u = &world.units;
         let p = u.pos[i];
+        if u.kind[i] == crate::kinds::UnitKind::Warrior {
+            fallen_warriors.push(p);
+        }
         let y = world.terrain.height_at(p);
         world.events.push(Event::UnitDied {
             kind: u.kind[i],
@@ -885,6 +945,9 @@ fn combat(world: &mut World, steered: &[Steer]) {
             weapon: u.last_hit[i],
         });
         world.units.remove_at(i);
+    }
+    for p in fallen_warriors {
+        world.scatter_from(p);
     }
     let broken: Vec<u32> = world
         .structures

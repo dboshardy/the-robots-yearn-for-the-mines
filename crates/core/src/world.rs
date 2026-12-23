@@ -66,6 +66,14 @@ pub enum Event {
     },
     /// A spawn node launched a wave of `count`.
     WaveLaunched { at: [f32; 3], count: u32 },
+    /// A Tunneler went underground.
+    Burrowed { at: [f32; 3] },
+    /// A seismic sensor picked up a dig; `at` is the predicted exit.
+    TunnelDetected { at: [f32; 3], eta: f32 },
+    /// A tunnel opened: `count` Hive units came out.
+    TunnelSurfaced { at: [f32; 3], count: u32 },
+    /// Rounds on the exit collapsed a tunnel with `count` units in it.
+    TunnelCollapsed { at: [f32; 3], count: u32 },
     /// The Hive struck a structure that had not been struck for a while
     /// (see `threats::ATTACK_ALERT_GAP_S`).
     UnderAttack {
@@ -85,6 +93,12 @@ pub struct World {
     pub core_pos: V2,
     /// Flow field toward the Core; every idle Hive unit follows it.
     pub core_field: Arc<FlowField>,
+    /// Flow field toward the nearest wall cell, for Breachers; `None`
+    /// without walls.
+    pub wall_field: Option<Arc<FlowField>>,
+    /// Digs in progress.
+    pub tunnels: Vec<crate::hive::Tunnel>,
+    pub next_tunnel: u32,
     /// Flow fields toward ordered points, keyed by goal cell. Built on the
     /// workers at the start of the tick after the order; dropped when no
     /// unit's order uses them any more.
@@ -219,6 +233,9 @@ impl World {
             terrain: Arc::new(terrain),
             core_pos,
             core_field,
+            wall_field: None,
+            tunnels: Vec::new(),
+            next_tunnel: 0,
             fields: HashMap::new(),
             spawner,
             rng: Rng::new(seed),
@@ -401,6 +418,10 @@ impl World {
             Command::QueueUnit { factory, kind } => self.queue_unit(*factory, *kind),
             Command::CancelUnit(factory) => self.cancel_unit(*factory),
             Command::SetSpawning(on) => self.spawner.enabled = *on,
+            Command::Escalation { every_s, factor } => {
+                self.spawner.config.escalate_every_s = every_s.max(0.0);
+                self.spawner.config.escalate_factor = factor.max(0.0);
+            }
             Command::WaveIn(secs) => {
                 let at = self.tick + (secs.max(0.0) * crate::TICK_HZ as f32) as u64;
                 for n in &mut self.spawner.nodes {
@@ -829,6 +850,18 @@ impl World {
                 goal,
                 CORE_STANDOFF,
             ));
+            let walls: Vec<usize> = (0..self.cell_kind.len())
+                .filter(|&c| self.cell_kind[c] == StructKind::Wall as u8)
+                .collect();
+            self.wall_field = if walls.is_empty() {
+                None
+            } else {
+                Some(Arc::new(FlowField::build_with(
+                    &self.terrain,
+                    &self.hive_cost,
+                    &walls,
+                )))
+            };
         }
         let mut needed: Vec<usize> = Vec::new();
         let u = &self.units;

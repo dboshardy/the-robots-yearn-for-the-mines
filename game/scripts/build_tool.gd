@@ -4,7 +4,7 @@ extends Node3D
 ##
 ## Two build menus, StarCraft style, also shown as buttons on the command
 ## card. B, defense and logistics: W wall, G machine gun, A autocannon,
-## M mortar, C conveyor, H hub, D depot. V, mining and production: S small
+## M mortar, C conveyor, H hub, D depot, E seismic sensor. V, mining and production: S small
 ## drill, L large drill, C crystal drill, P munitions plant, F small
 ## robotics factory, M medium factory, H heavy (large) factory. X demolish.
 ## While placing, B or V goes back to that menu; Esc or right click leaves.
@@ -30,7 +30,7 @@ const M := preload("res://scripts/models.gd")
 ## Menu key -> structure kind, in button order.
 const MENU_B := {
 	KEY_W: "wall", KEY_G: "machine_gun", KEY_A: "autocannon", KEY_M: "mortar",
-	KEY_C: "conveyor", KEY_H: "hub", KEY_D: "depot",
+	KEY_C: "conveyor", KEY_H: "hub", KEY_D: "depot", KEY_E: "seismic_sensor",
 }
 const MENU_V := {
 	KEY_S: "drill_small", KEY_L: "drill_large", KEY_C: "crystal_drill", KEY_P: "munitions_plant",
@@ -45,6 +45,7 @@ const TIPS := {
 	"conveyor": "Drag from a port to a port. Carries ore, crystals and shells; joins sites to the Core's store.",
 	"hub": "Splits and merges conveyor lines; filter and priority rules.",
 	"depot": "Holds ore far from the Core; sites near it build from it.",
+	"seismic_sensor": "Detects Hive tunnels within 40 m and marks where and when they surface. Shell the mark with mortars to collapse the tunnel.",
 	"drill_small": "Mines ore from a deposit.",
 	"drill_large": "Mines ore faster from a deposit.",
 	"crystal_drill": "Mines crystals from a crystal deposit.",
@@ -57,6 +58,7 @@ const TIPS := {
 const SHORT := {
 	"factory_small": "Small factory", "factory_medium": "Medium factory",
 	"factory_large": "Heavy factory", "munitions_plant": "Munitions plant",
+	"seismic_sensor": "Seismic sensor",
 }
 const MENU_NAMES := {"menu_b": "Defense and logistics", "menu_v": "Mining and production"}
 const LABELS := {
@@ -74,6 +76,7 @@ const LABELS := {
 	"factory_medium": "Medium robotics factory",
 	"factory_large": "Large robotics factory",
 	"depot": "Depot",
+	"seismic_sensor": "Seismic sensor",
 	"menu_b": "Defense and logistics",
 	"menu_v": "Mining and production",
 	"demolish": "Demolish",
@@ -440,6 +443,15 @@ func _node_ghost(p: Vector2) -> void:
 	mi.rotation.y = -_facing(at) - PI / 2.0
 	_ghost.add_child(mi)
 	var r := Battle.weapon_range(mode)
+	var sense := Battle.sensor_range(mode)
+	if sense > 0.0:
+		_add_ring(Vector3(at.x, y + 0.2, at.y), sense, _reach_mat)
+		for id in structures.records:
+			var s: Dictionary = structures.records[id]
+			var sr := Battle.sensor_range(s.kind)
+			var sp := Vector2(s.pos.x, s.pos.z)
+			if sr > 0.0 and sp.distance_to(at) < sr + sense:
+				_add_ring(Vector3(sp.x, s.pos.y + 0.15, sp.y), sr, _other_ring_mat)
 	if r.y > 0.0:
 		_add_ring(Vector3(at.x, y + 0.2, at.y), r.y, _ring_mat)
 		if r.x > 0.0:

@@ -10,12 +10,14 @@ var _line := LineEdit.new()
 
 const HELP := """Commands:
   help                         this list
-  spawn <kind> <count> [x z] [spread]   kinds: drone, walker, crew, builder_bot, scout, anti_swarm, heavy_walker
+  spawn <kind> <count> [x z] [spread]   kinds: drone, walker, crew, builder_bot, scout, anti_swarm, heavy_walker,
+                                        breacher, warrior, tunneler
   land <n>                     land at site n (1-based)
   debug on|off                 debug mode: endless resources, instant builds (F8)
   fortress                     milestone 2 test base: wall ring, guns never run dry
   wave <count>                 a wave of drones now, split over the spawn nodes
   nextwave <seconds>           move the next scheduled wave to that many seconds from now
+  escalate <minutes> [factor]  spawning grows by factor (default 1.5) every that many game minutes; 0 turns it off
   stress <count>               remove all Hive, then wave <count>
   spawning on|off              scheduled spawning (trickle and waves)
   kill hive|colony             remove every unit of a side
@@ -113,6 +115,14 @@ func run(text: String) -> String:
 				return "usage: wave <count>"
 			battle.wave(int(a[1]))
 			return "wave of %d drones" % int(a[1])
+		"escalate":
+			if a.size() < 2:
+				return "usage: escalate <minutes> [factor]"
+			var f := float(a[2]) if a.size() > 2 else 1.5
+			battle.set_escalation(float(a[1]), f)
+			if float(a[1]) <= 0.0:
+				return "escalation off"
+			return "spawning x%s every %s min" % [String.num(f, 2), a[1]]
 		"nextwave":
 			if a.size() < 2:
 				return "usage: nextwave <seconds>"
