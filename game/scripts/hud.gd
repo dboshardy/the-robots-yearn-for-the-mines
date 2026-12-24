@@ -225,7 +225,11 @@ func _draw_site_picker(font: Font) -> void:
 	draw_rect(r, Color(0, 0, 0, 0.72))
 	draw_string(font, r.position + Vector2(16, 28), "Choose a landing site: click a marker or press 1-%d" % sites.size(),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(0.6, 1.0, 0.7))
-	draw_string(font, r.position + Vector2(16, 48), "The red area is where the Hive comes from.",
+	var mission := battle.mission_name()
+	var hint := "The red area is where the Hive comes from."
+	if mission != "":
+		hint = "%s.  %s" % [mission, hint]
+	draw_string(font, r.position + Vector2(16, 48), hint,
 		HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1.0, 0.55, 0.5))
 	for i in sites.size():
 		var st: Dictionary = sites[i]

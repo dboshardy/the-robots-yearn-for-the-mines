@@ -15,6 +15,9 @@ var _since := 0.0
 var _errors := PackedStringArray()
 var _ok_until := 0.0
 var _loads := 0
+## Errors of the mission file, shown under the tuning errors.
+var mission_errors := PackedStringArray()
+var mission_path := ""
 
 
 func _ready() -> void:
@@ -66,6 +69,12 @@ func _draw() -> void:
 		color = Color(1.0, 0.55, 0.45)
 	elif _ok_until > 0.0:
 		lines.append("Tuning reloaded")
+	if not mission_errors.is_empty():
+		if lines.is_empty():
+			color = Color(1.0, 0.55, 0.45)
+		lines.append("Mission file not used (%s); map from a random seed:" % mission_path.get_file())
+		for i in mini(mission_errors.size(), 8):
+			lines.append(mission_errors[i])
 	if lines.is_empty():
 		return
 	var font := get_theme_default_font()

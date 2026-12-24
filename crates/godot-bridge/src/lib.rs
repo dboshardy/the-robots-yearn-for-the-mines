@@ -40,6 +40,9 @@ pub struct Battle {
     seen_at: Option<Instant>,
     speed: u32,
     seed: i64,
+    /// Name and fixed landing site of the running mission (see `start_mission`).
+    mission: String,
+    mission_site: i64,
     base: Base<RefCounted>,
 }
 
@@ -81,6 +84,45 @@ impl Battle {
         self.seen_at = None;
         self.speed = 1;
         self.seed = seed;
+        self.mission = String::new();
+        self.mission_site = 0;
+    }
+
+    /// Starts the battle a mission file describes (see
+    /// `game_core::mission`). Returns the file's errors, one per line; with
+    /// any error no battle starts.
+    #[func]
+    fn start_mission(&mut self, text: GString, threads: i64) -> PackedStringArray {
+        let m = match game_core::mission::parse(&text.to_string()) {
+            Ok(m) => m,
+            Err(e) => return e.iter().map(|l| GString::from(l.as_str())).collect(),
+        };
+        let threads = if threads <= 0 {
+            default_threads()
+        } else {
+            threads as usize
+        };
+        self.runner = None;
+        self.runner = Some(Runner::start_mission(&m, threads));
+        self.snap = None;
+        self.seen_at = None;
+        self.speed = 1;
+        self.seed = m.seed as i64;
+        self.mission = m.name.clone();
+        self.mission_site = m.site as i64;
+        PackedStringArray::new()
+    }
+
+    /// The running mission's name; empty for a battle from a seed.
+    #[func]
+    fn mission_name(&self) -> GString {
+        GString::from(self.mission.as_str())
+    }
+
+    /// The mission's fixed landing site (1 to 4), or 0 when the player picks.
+    #[func]
+    fn mission_site(&self) -> i64 {
+        self.mission_site
     }
 
     /// The seed the running battle was started with.

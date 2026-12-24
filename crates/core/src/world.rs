@@ -147,6 +147,8 @@ pub struct World {
     pub stability: crate::victory::Stability,
     /// The battle report (see `report`).
     pub report: crate::report::Report,
+    /// What this battle was started from (see [`crate::mission`]).
+    pub mission: crate::mission::Mission,
     /// Production over the last minute.
     pub prod: crate::economy::Prod,
     /// Colony research.
@@ -183,8 +185,26 @@ pub struct World {
 impl World {
     /// A battle on terrain generated from `seed`.
     pub fn new(seed: u64) -> World {
-        let (map, terrain) = MapInfo::generate(seed, MAP_HALF);
-        World::with_map(seed, terrain, map)
+        World::from_mission(&crate::mission::Mission::seeded(seed))
+    }
+
+    /// The battle a mission file describes (see [`crate::mission`]).
+    pub fn from_mission(m: &crate::mission::Mission) -> World {
+        let (map, terrain) = MapInfo::generate(m.seed, MAP_HALF);
+        let mut w = World::with_map(m.seed, terrain, map);
+        w.spawner = Spawner::generate(
+            m.seed,
+            &w.terrain,
+            m.hive.clone(),
+            w.map.hive_center,
+            w.map.hive_radius,
+        );
+        for (node, p) in w.spawner.nodes.iter_mut().zip(&m.nests) {
+            node.pos = w.terrain.nearest_open(*p).unwrap_or(*p);
+        }
+        w.bank.ore = m.start_ore;
+        w.mission = m.clone();
+        w
     }
 
     /// A battle on flat, open ground (tests).
@@ -240,6 +260,7 @@ impl World {
             structures_lost: 0,
             stability: Default::default(),
             report: Default::default(),
+            mission: crate::mission::Mission::seeded(seed),
             prod: Default::default(),
             research: Default::default(),
             mods_dirty: false,
@@ -867,8 +888,13 @@ impl World {
             self.belt_built(mg1, mg2);
         }
         self.recompute_links();
-        self.spawn_group(UnitKind::Crew, c - fwd * 9.0, 6, 3.0);
-        self.spawn_group(UnitKind::Walker, c + fwd * 9.0, 4, 4.0);
+        let (crew, walkers) = (self.mission.start_crew, self.mission.start_walkers);
+        if crew > 0 {
+            self.spawn_group(UnitKind::Crew, c - fwd * 9.0, crew, 3.0);
+        }
+        if walkers > 0 {
+            self.spawn_group(UnitKind::Walker, c + fwd * 9.0, walkers, 4.0);
+        }
         self.spawner.start(self.tick);
         self.place_nests();
         self.fields_dirty = true;

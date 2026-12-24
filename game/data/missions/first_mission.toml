@@ -1,0 +1,53 @@
+# First mission: the map and the battle it starts.
+# The game reads this file at each start and restart (not while playing;
+# the tuning file is the one that reloads live). --seed=N skips it and
+# generates a map from that seed instead; --mission=PATH reads another file.
+# Every key is optional: a missing key keeps the value of a generated battle.
+# Positions: meters from the map center, x east, z south (north is -z);
+# the map runs from -256 to 256 on each axis.
+
+[mission]
+name = "First landing"
+# Map seed: terrain, deposits, the four landing sites and the Hive area.
+# With seed 7 the Hive area is in the south (around x 50, z 216) and the
+# sites are to the north: open plain, broken ground, ridge, canyon.
+seed = 7
+# 0: the player picks a landing site; 1 to 4: land there at once.
+site = 0
+# Difficulty, escalation and the wave curve are set in the wave editor (F6)
+# and apply to every battle.
+
+[start]
+# Ore in the Core's store at landing, and the units that land with it.
+ore = 1500
+crew = 6
+walkers = 4
+
+[hive]
+# Seconds from landing to the first wave, and between waves (+- jitter).
+first_wave_s = 300
+wave_interval_s = 75
+jitter = 0.2
+# Used only while no wave curve is active in the wave editor (F6):
+# drones per nest in each wave, in order; the last size repeats,
+# and specialists join from this wave (counting from 0), one per this many drones.
+breacher_from_wave = 3
+breacher_per_drones = 8
+warrior_from_wave = 4
+warrior_per_drones = 25
+tunneler_from_wave = 5
+tunneler_per_drones = 30
+
+# Hive nests: each spawns waves; destroying all of them wins by Conquest.
+# Remove every [nest.N] to place 2 to 4 nests from the seed instead.
+[nest.1]
+x = 55
+z = 197
+
+[nest.2]
+x = 20
+z = 228
+
+[nest.3]
+x = 70
+z = 245

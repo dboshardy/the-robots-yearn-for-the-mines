@@ -11,6 +11,7 @@ Design document: https://claude.ai/artifact/7Qa7huRLKH48GKvPYiF7ih
 | `crates/core` | Game core (Rust, no Godot types): units, spatial grid, fixed 20 Hz tick on its own thread with a worker pool, render buffers |
 | `crates/godot-bridge` | GDExtension: the `Battle` class Godot scripts call |
 | `game/` | Godot 4.7 project: models, shaders, camera, HUD, debug tools |
+| `game/data/missions/` | Mission map files; `first_mission.toml` is the first mission |
 | `game/data/tuning.toml` | Tuning file: unit, weapon and structure stats and costs, line costs, victory rules |
 | `tools/` | Setup script for Windows |
 
@@ -83,6 +84,27 @@ optional; a missing key keeps the value in code. Hit points already on the
 field keep their value against a new maximum. `--tuning=<path>` reads
 another file. To write the file again from the values in code:
 `cargo test -p game-core write_tuning_file -- --ignored`.
+
+## Mission map file
+
+`game/data/missions/first_mission.toml` is the first mission
+(`crates/core/src/mission.rs`). The game starts from it, and again on each
+restart; it is not reloaded while playing.
+
+- `[mission]`: `name` (shown on the site picker), `seed` (terrain, deposits,
+  the four landing sites and the Hive area all come from it), `site` (0: the
+  player picks; 1 to 4: land there at once).
+- `[start]`: ore in the Core's store, crew and walkers that land.
+- `[hive]`: seconds to the first wave and between waves, jitter; wave sizes
+  and when breachers, warriors and tunnelers join (these two apply only
+  while no wave curve is active in the F6 editor).
+- `[nest.N]`: x and z of each Hive nest (meters from the map center, x east,
+  z south). Without any, 2 to 4 nests are placed from the seed.
+
+Difficulty, escalation and the wave curve come from the wave editor (F6) as
+before. `--seed=N` skips the mission file and generates a map from that seed.
+`--mission=PATH` reads another file. A file with errors is not used: the
+battle starts from a random seed and a panel at the top lists the errors.
 
 ## Rules
 
@@ -313,12 +335,13 @@ threads <n>                           restart with n worker threads (0 = cores -
 ### Launch arguments
 
 Pass after `--` (or through `ARGS=` in make):
-`--seed=N` (default: random each launch; shown in the F3 overlay),
+`--seed=N` (a map generated from seed N instead of the mission file; shown in the F3 overlay),
 `--threads=N`, `--wave=N`, `--nospawn` (scheduled spawning off),
 `--site=N` (land at site N at once), `--debug` (debug mode),
 `--fortress` (milestone 2 test base), `--pick` (with `--shot`/`--smoke`: stay
 on the site picker; they land at site 1 otherwise),
 `--cam=x,z,distance,yaw_deg`, `--escalate=minutes[,factor]`, `--difficulty=normal`,
 `--tuning=PATH` (tuning file other than `game/data/tuning.toml`),
+`--mission=PATH` (mission file other than `game/data/missions/first_mission.toml`),
 `--shot=PATH --ticks=N` (screenshot and quit), `--smoke --ticks=N` (print
 stats and quit).
