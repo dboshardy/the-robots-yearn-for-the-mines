@@ -3,6 +3,10 @@ extends PanelContainer
 ## mining, pushing out with a hub, arming it and walling it. Each step ends
 ## when the game sees it done. It opens after the first landing until it has
 ## been finished or skipped once; F1 shows or hides it.
+##
+## The Tutorial (title menu) uses the longer FULL_STEPS: the camera, the
+## first expansion, units and orders, threats, trenches and mines, seismic
+## sensors, the goals, and the battle report.
 
 const SAVE := "user://tutorial.cfg"
 
@@ -28,8 +32,47 @@ const STEPS := [
 		""],
 ]
 
+## Steps for the Tutorial from the title menu.
+const FULL_STEPS := [
+	["Welcome",
+		"This is the Core: it stores ore and its loss ends the battle. The Hive lands its first wave in 8 minutes. Pan with the arrow keys or the screen edges, zoom with the wheel, rotate with [ and ]. Home resets the camera. Esc pauses.",
+		""],
+	["1. Mine more ore",
+		"Press V, then S (Small drill), and click on an ore deposit: the orange rocks in a brown ring. Keep Tab on Auto: a conveyor to the nearest building is laid with it. Crew walk out and build it.",
+		"drill"],
+	["2. Push out with a hub",
+		"Press B, then H (Hub). Place it in one of the two passes through the rock ring, toward the red Hive area on the minimap. Auto joins it to the network, so it builds from the Core's store.",
+		"hub"],
+	["3. Arm it",
+		"Press B, then G (Machine gun), and place it next to the hub. Shells from the munitions plant reach it by conveyor. A gun with no shells goes silent.",
+		"gun"],
+	["4. Wall the pass",
+		"Press B, then W (Wall). Drag across the pass from the gun to the rock. Walls slow the Hive while the guns fire. A wall whose end touches a joined gun builds from the Core's store.",
+		"wall"],
+	["5. Command your units",
+		"Drag a box around the walkers to select them. Right-click a spot to move them there, H to hold where they stand, G then click a structure to guard it, R to send them back to the Core. Ctrl+1 makes control group 1; 1 selects it.",
+		""],
+	["6. Know where they come from",
+		"The minimap (bottom left) shows the Hive area in red, and arrows at the screen edge point at incoming waves. Alerts appear above the minimap; Space moves the camera to the latest one.",
+		""],
+	["7. Slow them down",
+		"Press B, then T (Trench) and drag in front of the wall: small Hive units are slowed and large ones stopped. Or B, then N (Mine field) and drag a rectangle: each mine blows up once and rearms from shells.",
+		"trench"],
+	["8. Hear them dig",
+		"Tunnelers dig under walls and surface inside. Press B, then E (Seismic sensor) and place it near the walls: it marks where a tunnel will come up, so your guns are ready.",
+		"seismic"],
+	["9. How to win",
+		"The top left shows your goals. Conquest: destroy every Hive nest. Stability: hold 5 waves in a row losing at most 2 structures each, with ammunition production keeping up. Extraction: hold 10,000 ore in the Core at once.",
+		""],
+	["10. After the battle",
+		"When the battle ends, the battle report opens: resources over time, kills per weapon, structures lost per side of the Core. F7 shows it at any time. F1 shows this guide again. Good luck.",
+		""],
+]
+
 var structures: Node
 var step := 0
+## FULL_STEPS when true (the Tutorial), STEPS otherwise.
+var full := false
 var _start := {}
 var _title: Label
 var _text: Label
@@ -80,6 +123,16 @@ func on_landed() -> void:
 	open(0)
 
 
+## The Tutorial's longer guide, from the start.
+func open_full() -> void:
+	full = true
+	open(0)
+
+
+func _steps() -> Array:
+	return FULL_STEPS if full else STEPS
+
+
 func open(at: int) -> void:
 	step = at
 	_start = _counts()
@@ -93,20 +146,20 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		if visible:
 			visible = false
 		else:
-			open(step if step < STEPS.size() - 1 else 0)
+			open(step if step < _steps().size() - 1 else 0)
 		get_viewport().set_input_as_handled()
 
 
 func _process(_delta: float) -> void:
 	if not visible:
 		return
-	var goal: String = STEPS[step][2]
+	var goal: String = _steps()[step][2]
 	if goal != "" and int(_counts().get(goal, 0)) > int(_start.get(goal, 0)):
 		_advance()
 
 
 func _advance() -> void:
-	if step >= STEPS.size() - 1:
+	if step >= _steps().size() - 1:
 		_finish()
 		return
 	step += 1
@@ -122,16 +175,17 @@ func _finish() -> void:
 
 
 func _show() -> void:
-	_title.text = "%s   (%d/%d)" % [STEPS[step][0], step + 1, STEPS.size()]
-	_text.text = STEPS[step][1]
-	var goal: String = STEPS[step][2]
-	_next.text = "Done" if step == STEPS.size() - 1 else ("Skip step" if goal != "" else "Next")
+	var steps := _steps()
+	_title.text = "%s   (%d/%d)" % [steps[step][0], step + 1, steps.size()]
+	_text.text = steps[step][1]
+	var goal: String = steps[step][2]
+	_next.text = "Done" if step == steps.size() - 1 else ("Skip step" if goal != "" else "Next")
 	reset_size()
 
 
 ## Built structures per tutorial goal.
 func _counts() -> Dictionary:
-	var out := {"drill": 0, "hub": 0, "gun": 0, "wall": 0}
+	var out := {"drill": 0, "hub": 0, "gun": 0, "wall": 0, "trench": 0, "seismic": 0}
 	if structures == null:
 		return out
 	for id in structures.records:
@@ -147,4 +201,8 @@ func _counts() -> Dictionary:
 				out.gun += 1
 			"wall":
 				out.wall += 1
+			"trench", "mine_field":
+				out.trench += 1
+			"seismic_sensor":
+				out.seismic += 1
 	return out

@@ -85,6 +85,26 @@ field keep their value against a new maximum. `--tuning=<path>` reads
 another file. To write the file again from the values in code:
 `cargo test -p game-core write_tuning_file -- --ignored`.
 
+## Title menu and tutorial
+
+A launch with no arguments opens the title menu over the map: First landing
+(the mission file below), Tutorial, Random map (a new seed), Quit. Esc or F10
+during a battle pauses it and opens the pause menu: Resume, Restart, Main
+menu, Quit. Any launch argument skips the title menu.
+
+The Tutorial plays `game/data/missions/tutorial.toml`: the first mission's
+map, landing at the canyon site, 2,500 ore, two nests, 8 minutes to the first
+wave and small waves. The wave editor's saved curve, difficulty and
+escalation do not apply (escalation x1.25 every 10 minutes). An 11-step guide
+covers the camera, drill, hub, gun, wall, unit orders, threats, trenches and
+mine fields, seismic sensors, the three goals and the battle report; steps
+that ask for a structure end when it is built.
+
+`make mission-sim` plays the first mission headless at full speed
+(`crates/core/tests/mission_sim.rs`, about 30 s) and prints the course of
+each battle: with only the landing base the Core falls at about 17.7
+minutes; with eight more machine guns on the front line, at about 20.8.
+
 ## Mission map file
 
 `game/data/missions/first_mission.toml` is the first mission
@@ -303,13 +323,15 @@ battle starts from a random seed and a panel at the top lists the errors.
 | E (units selected) | use abilities: walker Overdrive (double fire rate 6 s, 40 s cooldown), scout Sprint (double speed 5 s, 25 s), builder bot Emergency repair (structures within 12 m regain 30% health, 45 s) |
 | F then left click (scouts selected) | Flare: lights up 20 m around a point within 80 m of the nearest ready scout for 15 s; 30 s cooldown |
 | Q then left click (mortar shown) | Barrage: 8 shells within 5 m of the point over 3 s; needs shells in the magazine; 60 s cooldown |
-| F1 | show or hide the guide to the first expansion (it opens after the first landing until finished or closed) |
+| F1 | show or hide the guide (first expansion; in the Tutorial, the full guide) |
+| Esc (nothing selected, no order or build mode waiting) / F10 | pause menu: resume, restart, main menu, quit |
+| - / = | game speed down / up (1x to 3x; the HUD shows x2 and x3) |
 | Space | move the camera to the latest alert |
 | P | production statistics: last minute and since landing |
 | F8 | debug mode: endless resources, instant construction |
 | R (after defeat or victory) | restart |
 | `` ` `` | debug console |
-| F3 | performance overlay |
+| F3 | performance overlay and key help (hidden at start; `--overlay` shows it) |
 | F6 | wave curve editor |
 | F7 | battle report |
 | F9 | wave of 2,000 drones |
@@ -337,7 +359,7 @@ threads <n>                           restart with n worker threads (0 = cores -
 Pass after `--` (or through `ARGS=` in make):
 `--seed=N` (a map generated from seed N instead of the mission file; shown in the F3 overlay),
 `--threads=N`, `--wave=N`, `--nospawn` (scheduled spawning off),
-`--site=N` (land at site N at once), `--debug` (debug mode),
+`--site=N` (land at site N at once), `--debug` (debug mode), `--tutorial` (full guide, tutorial wave settings), `--title` (title menu), `--overlay` (F3 overlay at start),
 `--fortress` (milestone 2 test base), `--pick` (with `--shot`/`--smoke`: stay
 on the site picker; they land at site 1 otherwise),
 `--cam=x,z,distance,yaw_deg`, `--escalate=minutes[,factor]`, `--difficulty=normal`,

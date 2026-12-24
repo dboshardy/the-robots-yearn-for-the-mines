@@ -27,8 +27,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 	elif event is InputEventKey and event.pressed and not event.echo:
 		var k := (event as InputEventKey).keycode
-		if k == KEY_ESCAPE:
+		if k == KEY_ESCAPE and hud.inspect_id >= 0:
 			hud.inspect_id = -1
+			get_viewport().set_input_as_handled()
 
 
 ## The structure under a ground point: inside a footprint, or on a wall or

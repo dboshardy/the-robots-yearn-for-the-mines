@@ -282,6 +282,13 @@ mod tests {
     }
 
     #[test]
+    fn tutorial_mission_parses() {
+        let text = include_str!("../../../game/data/missions/tutorial.toml");
+        let m = parse(text).unwrap_or_else(|e| panic!("{}", e.join("\n")));
+        assert_eq!((m.site, m.nests.len()), (4, 2));
+    }
+
+    #[test]
     fn keys_set_the_mission() {
         let m = parse(
             "[mission]\nname = \"Test # one\" # comment\nseed = 42\nsite = 2\n\

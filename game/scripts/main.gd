@@ -36,6 +36,13 @@ const WAVE_EDITOR := preload("res://scripts/wave_editor.gd")
 const BATTLE_REPORT := preload("res://scripts/battle_report.gd")
 const TUNING := preload("res://scripts/tuning.gd")
 const MISSION_PATH := "res://data/missions/first_mission.toml"
+const TUTORIAL_PATH := "res://data/missions/tutorial.toml"
+const MENU := preload("res://scripts/menu.gd")
+
+## A menu choice that reloads the scene: launch arguments for the next battle.
+static var _choice := {}
+## The title menu shows once per launch.
+static var _titled := false
 
 var battle := Battle.new()
 var units: UnitLayer
@@ -60,6 +67,7 @@ var tutorial: PanelContainer
 var minimap: Control
 var alerts: Control
 var _args := {}
+var menu: Control
 var _seed := 1
 var _done := false
 var _fog_t := 0.0
@@ -68,6 +76,9 @@ var _landed := false
 
 func _ready() -> void:
 	_args = _parse_args()
+	var plain_launch := _args.is_empty()
+	_args.merge(_choice, true)
+	_choice = {}
 	randomize()
 	_seed = int(_args.get("seed", str(randi() % 1000000)))
 	_build_environment()
@@ -101,6 +112,9 @@ func _ready() -> void:
 	map_layer.build(battle)
 	hud.sites = map_layer.sites
 	_after_start()
+	if (plain_launch and not _titled) or _args.has("title"):
+		_titled = true
+		menu.open("title")
 
 
 func _exit_tree() -> void:
@@ -169,7 +183,11 @@ func _after_start() -> void:
 		battle.set_debug(true)
 	if _args.has("nospawn"):
 		battle.set_spawning(false)
-	wave_editor.apply_saved()
+	if _args.has("tutorial"):
+		# The tutorial's waves come from its mission file alone.
+		battle.set_escalation(10.0, 1.25)
+	else:
+		wave_editor.apply_saved()
 	if _args.has("difficulty"):
 		battle.set_difficulty(_args["difficulty"])
 	if _args.has("escalate"):
@@ -179,6 +197,32 @@ func _after_start() -> void:
 		battle.wave(int(_args["wave"]))
 	if _args.has("cam"):
 		_apply_cam_arg()
+
+
+func _on_menu(action: String) -> void:
+	match action:
+		"mission":
+			if _args.has("tutorial") or _args.has("seed"):
+				_reload({})
+		"tutorial":
+			_reload({"mission": TUTORIAL_PATH, "tutorial": "1"})
+		"random":
+			_reload({"seed": str(randi() % 1000000)})
+		"restart":
+			menu.close()
+			_start_battle(int(_args.get("threads", "0")))
+		"title":
+			_reload({"title": "1"})
+		"quit":
+			get_tree().quit()
+
+
+## Starts the scene again with these launch arguments (a new map needs new
+## terrain, which is built once per scene).
+func _reload(args: Dictionary) -> void:
+	_choice = args
+	battle.set_paused(false)
+	get_tree().reload_current_scene()
 
 
 func _land(site: int) -> void:
@@ -194,7 +238,9 @@ func _on_landed(site: int) -> void:
 	map_layer.set_landed(true)
 	build.enabled = true
 	build._update_bar()
-	if not (_args.has("smoke") or _args.has("shot")):
+	if _args.has("tutorial"):
+		tutorial.open_full()
+	elif not (_args.has("smoke") or _args.has("shot")):
 		tutorial.on_landed()
 	minimap.selection = selection
 	minimap.build()
@@ -250,6 +296,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		_land(key - KEY_1)
 		return
 	match key:
+		KEY_ESCAPE, KEY_F10:
+			if not menu.visible:
+				menu.open("pause")
+		KEY_EQUAL, KEY_KP_ADD:
+			battle.set_speed(battle.speed() + 1)
+		KEY_MINUS, KEY_KP_SUBTRACT:
+			battle.set_speed(battle.speed() - 1)
 		KEY_F8:
 			var on := not bool(battle.stats().get("debug", false))
 			battle.set_debug(on)
@@ -369,6 +422,8 @@ func _build_ui() -> void:
 	overlay = DebugOverlay.new()
 	overlay.battle = battle
 	layer.add_child(overlay)
+	# F3 shows it; hidden at start unless asked for.
+	overlay.visible = _args.has("overlay")
 	console = DebugConsole.new()
 	console.battle = battle
 	console.restart_requested.connect(_start_battle)
@@ -407,6 +462,10 @@ func _build_ui() -> void:
 	layer.add_child(report)
 	hud.report = report
 	report.restart_requested.connect(func() -> void: _start_battle(int(_args.get("threads", "0"))))
+	menu = MENU.new()
+	menu.battle = battle
+	layer.add_child(menu)
+	menu.picked.connect(_on_menu)
 	tutorial = TUTORIAL.new()
 	tutorial.structures = structures
 	layer.add_child(tutorial)
