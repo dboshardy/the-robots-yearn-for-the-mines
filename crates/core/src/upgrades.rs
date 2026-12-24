@@ -1208,7 +1208,7 @@ mod tests {
         assert_eq!(
             s.eco.cost,
             crate::structures::field_mines(s.a, s.b, s.spacing).len() as f32
-                * crate::structures::MINE_ORE
+                * crate::tuning::get().mine_ore
         );
         // Not on top of another field.
         let over = w.place(

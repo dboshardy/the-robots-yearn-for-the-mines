@@ -1,6 +1,7 @@
 //! Unit kinds and their base stats.
 //!
-//! Numbers live in code for now; they move to a tuning file later.
+//! The numbers here are defaults; the tuning file can change them (see
+//! [`crate::tuning`]).
 
 /// Which side a unit fights for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -96,6 +97,11 @@ impl UnitKind {
     /// Rounds a unit carries, for units that draw ammunition; crew rifles
     /// never run dry.
     pub fn magazine(self) -> Option<f32> {
+        let m = crate::tuning::get().magazine[self as usize];
+        (m > 0.0).then_some(m)
+    }
+
+    pub(crate) fn default_magazine(self) -> Option<f32> {
         match self {
             UnitKind::Walker => Some(120.0),
             UnitKind::AntiSwarm => Some(240.0),
@@ -106,6 +112,10 @@ impl UnitKind {
 
     /// Ore, crystals and seconds to build one at a factory.
     pub fn build_cost(self) -> (f32, f32, f32) {
+        crate::tuning::get().unit_cost[self as usize]
+    }
+
+    pub(crate) fn default_build_cost(self) -> (f32, f32, f32) {
         match self {
             UnitKind::Bot => (60.0, 0.0, 10.0),
             UnitKind::Scout => (50.0, 0.0, 8.0),
@@ -131,12 +141,12 @@ impl UnitKind {
     }
 
     pub fn stats(self) -> &'static KindStats {
-        &STATS[self as usize]
+        &crate::tuning::get().units[self as usize]
     }
 }
 
 /// Base stats shared by every unit of a kind.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct KindStats {
     pub team: Team,
     /// Meters per second.
@@ -148,7 +158,7 @@ pub struct KindStats {
     pub max_hp: f32,
 }
 
-const STATS: [KindStats; UnitKind::COUNT] = [
+pub(crate) const DEFAULT_STATS: [KindStats; UnitKind::COUNT] = [
     KindStats {
         team: Team::Hive,
         speed: 6.0,

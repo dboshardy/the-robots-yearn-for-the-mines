@@ -22,9 +22,7 @@ use crate::kinds::UnitKind;
 use crate::map::Resource;
 use crate::math::{point_segment, V2};
 use crate::snapshot::StructView;
-use crate::structures::{
-    wall_cells, PlaceError, StructKind, Structure, BELT_ORE_PER_M, WALL_MAX, WALL_MIN,
-};
+use crate::structures::{wall_cells, PlaceError, StructKind, Structure, WALL_MAX, WALL_MIN};
 use crate::terrain::Terrain;
 use crate::units::Order;
 use crate::weapons::WeaponKind;
@@ -582,7 +580,7 @@ pub fn plan_belt(
     } else {
         on_wall as f32 / cells.len() as f32
     };
-    let cost = (len * BELT_ORE_PER_M * (1.0 - 0.5 * wall_share)).ceil();
+    let cost = (len * crate::tuning::get().belt_ore_per_m * (1.0 - 0.5 * wall_share)).ceil();
     Ok(BeltPlan {
         a,
         b,
@@ -870,6 +868,7 @@ impl World {
             b.stalled = false;
         }
         self.links_dirty = true;
+        self.report_lost(StructKind::Conveyor, at);
         let y = self.terrain.height_at(at);
         self.events.push(Event::StructureDied {
             id,
@@ -998,7 +997,7 @@ impl World {
         if self.landed.is_some()
             && !self.defeated
             && !self.debug
-            && self.bank.ore >= self.extraction_target
+            && self.bank.ore >= crate::tuning::get().extraction_target
         {
             self.win(crate::victory::Victory::Extraction);
         }

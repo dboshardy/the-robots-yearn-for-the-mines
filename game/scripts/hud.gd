@@ -8,6 +8,8 @@ extends Control
 signal restart_requested
 
 var battle: Battle
+## The battle report; the end panels hide while it is open.
+var report: Control
 var camera: Camera3D
 var structures: StructureLayer
 ## Text for the build bar (set by BuildTool).
@@ -101,11 +103,13 @@ func _process(_delta: float) -> void:
 	if battle == null:
 		return
 	var s := battle.stats()
-	var defeated: bool = not s.is_empty() and bool(s.defeated)
+	var covered := report != null and report.visible
+	var defeated: bool = not s.is_empty() and bool(s.defeated) and not covered
 	if defeated != _defeat.visible:
 		_defeat.visible = defeated
 		_defeat.position = (size - _defeat.size) * 0.5
-	var won: bool = not s.is_empty() and bool(s.won) and not defeated and not _victory.has_meta("dismissed")
+	var won: bool = not s.is_empty() and bool(s.won) and not defeated and not covered \
+		and not _victory.has_meta("dismissed")
 	if won != _victory.visible:
 		var why := "Extraction target reached: %d ore held." % int(s.extraction_target)
 		match String(s.get("victory", "extraction")):
@@ -221,7 +225,11 @@ func _draw_site_picker(font: Font) -> void:
 	draw_rect(r, Color(0, 0, 0, 0.72))
 	draw_string(font, r.position + Vector2(16, 28), "Choose a landing site: click a marker or press 1-%d" % sites.size(),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(0.6, 1.0, 0.7))
-	draw_string(font, r.position + Vector2(16, 48), "The red area is where the Hive comes from.",
+	var mission := battle.mission_name()
+	var hint := "The red area is where the Hive comes from."
+	if mission != "":
+		hint = "%s.  %s" % [mission, hint]
+	draw_string(font, r.position + Vector2(16, 48), hint,
 		HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1.0, 0.55, 0.5))
 	for i in sites.size():
 		var st: Dictionary = sites[i]

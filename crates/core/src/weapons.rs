@@ -37,7 +37,7 @@ pub enum WeaponKind {
     Mine = 14,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct WeaponStats {
     /// Meters.
     pub range: f32,
@@ -64,6 +64,29 @@ pub struct WeaponStats {
 impl WeaponKind {
     pub const COUNT: usize = 15;
 
+    pub const ALL: [WeaponKind; WeaponKind::COUNT] = [
+        WeaponKind::MachineGun,
+        WeaponKind::Autocannon,
+        WeaponKind::Mortar,
+        WeaponKind::WalkerGun,
+        WeaponKind::Rifle,
+        WeaponKind::Claws,
+        WeaponKind::Scatter,
+        WeaponKind::Lance,
+        WeaponKind::Claymore,
+        WeaponKind::Betty,
+        WeaponKind::Shock,
+        WeaponKind::Wire,
+        WeaponKind::Spit,
+        WeaponKind::Burst,
+        WeaponKind::Mine,
+    ];
+
+    /// Name in the tuning file: [`Self::name`] with underscores.
+    pub fn key(self) -> String {
+        self.name().replace(' ', "_")
+    }
+
     pub fn from_u8(v: u8) -> Option<WeaponKind> {
         use WeaponKind::*;
         [
@@ -74,12 +97,34 @@ impl WeaponKind {
         .copied()
     }
 
+    /// Name for reports.
+    pub fn name(self) -> &'static str {
+        use WeaponKind::*;
+        match self {
+            MachineGun => "machine gun",
+            Autocannon => "autocannon",
+            Mortar => "mortar",
+            WalkerGun => "walker gun",
+            Rifle => "crew rifle",
+            Claws => "Hive claws",
+            Scatter => "scatter gun",
+            Lance => "lance",
+            Claymore => "claymore",
+            Betty => "bouncing betty",
+            Shock => "electrified wall",
+            Wire => "concertina wire",
+            Spit => "warrior spit",
+            Burst => "breacher blast",
+            Mine => "mine field",
+        }
+    }
+
     pub fn stats(self) -> &'static WeaponStats {
-        &STATS[self as usize]
+        &crate::tuning::get().weapons[self as usize]
     }
 }
 
-const STATS: [WeaponStats; WeaponKind::COUNT] = [
+pub(crate) const DEFAULT_STATS: [WeaponStats; WeaponKind::COUNT] = [
     // Machine gun: sweep, very high rate, low per hit.
     WeaponStats {
         range: 32.0,

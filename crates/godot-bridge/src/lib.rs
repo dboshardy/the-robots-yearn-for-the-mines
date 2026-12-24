@@ -16,11 +16,12 @@ use game_core::math::V2;
 use game_core::runner::{default_threads, Control, Runner};
 use game_core::snapshot::{Snapshot, INSTANCE_FLOATS, ITEM_FLOATS};
 use game_core::structures::{
-    field_mines, field_rect, FireOrder, StructKind, BELT_ORE_PER_M, MINE_ORE, MINE_SPACING,
-    MINE_SPACING_MAX, MINE_SPACING_MIN, TRENCH_ORE_PER_M, WALL_ORE_PER_M,
+    field_mines, field_rect, FireOrder, StructKind, MINE_SPACING, MINE_SPACING_MAX,
+    MINE_SPACING_MIN,
 };
 use game_core::units::{Order, UnitId};
 use game_core::upgrades::{upgrade_cost_for, Addon, Research, UpKind};
+use game_core::weapons::WeaponKind;
 use game_core::world::{check_place, Event};
 use game_core::TICK_HZ;
 use godot::prelude::*;
@@ -39,6 +40,9 @@ pub struct Battle {
     seen_at: Option<Instant>,
     speed: u32,
     seed: i64,
+    /// Name and fixed landing site of the running mission (see `start_mission`).
+    mission: String,
+    mission_site: i64,
     base: Base<RefCounted>,
 }
 
@@ -50,6 +54,8 @@ impl Battle {
     /// Floats per structure in `structures`.
     #[constant]
     const STRUCT_FLOATS: i64 = 44;
+    #[constant]
+    const REPORT_FLOATS: i64 = 9;
     /// Floats per item in `items_buffer` (transform 12 + color 4).
     #[constant]
     const ITEM_FLOATS: i64 = 16;
@@ -78,6 +84,45 @@ impl Battle {
         self.seen_at = None;
         self.speed = 1;
         self.seed = seed;
+        self.mission = String::new();
+        self.mission_site = 0;
+    }
+
+    /// Starts the battle a mission file describes (see
+    /// `game_core::mission`). Returns the file's errors, one per line; with
+    /// any error no battle starts.
+    #[func]
+    fn start_mission(&mut self, text: GString, threads: i64) -> PackedStringArray {
+        let m = match game_core::mission::parse(&text.to_string()) {
+            Ok(m) => m,
+            Err(e) => return e.iter().map(|l| GString::from(l.as_str())).collect(),
+        };
+        let threads = if threads <= 0 {
+            default_threads()
+        } else {
+            threads as usize
+        };
+        self.runner = None;
+        self.runner = Some(Runner::start_mission(&m, threads));
+        self.snap = None;
+        self.seen_at = None;
+        self.speed = 1;
+        self.seed = m.seed as i64;
+        self.mission = m.name.clone();
+        self.mission_site = m.site as i64;
+        PackedStringArray::new()
+    }
+
+    /// The running mission's name; empty for a battle from a seed.
+    #[func]
+    fn mission_name(&self) -> GString {
+        GString::from(self.mission.as_str())
+    }
+
+    /// The mission's fixed landing site (1 to 4), or 0 when the player picks.
+    #[func]
+    fn mission_site(&self) -> i64 {
+        self.mission_site
     }
 
     /// The seed the running battle was started with.
@@ -143,6 +188,74 @@ impl Battle {
                     .map(|p| Vector2::new(p.x, p.y))
                     .collect()
             })
+    }
+
+    /// The battle report: `samples` (`REPORT_FLOATS` each: seconds since
+    /// landing, ore, crystals, rounds in guns, ore mined, rounds made and
+    /// rounds fired over the last minute, Colony units, Hive units),
+    /// `every_s`, `duration_s`, `wave`, `ended`, `victory`, `defeated`,
+    /// `kills` (weapon name to Hive units killed, most first), `hive_killed`
+    /// and `colony_lost` (kind name to count), `sectors` (names),
+    /// `lost_by_sector` and `belts_lost_by_sector`.
+    #[func]
+    fn report(&self) -> VarDictionary {
+        let Some(s) = &self.snap else {
+            return VarDictionary::new();
+        };
+        let r = &s.report;
+        let mut samples = Vec::with_capacity(r.samples.len() * Self::REPORT_FLOATS as usize);
+        for p in &r.samples {
+            samples.extend_from_slice(&[
+                p.t,
+                p.ore,
+                p.crystals,
+                p.ammo,
+                p.mined,
+                p.made,
+                p.fired,
+                p.colony as f32,
+                p.hive as f32,
+            ]);
+        }
+        let mut kills: Vec<(WeaponKind, u32)> = (0..WeaponKind::COUNT)
+            .filter_map(|k| WeaponKind::from_u8(k as u8).map(|w| (w, r.kills[k])))
+            .filter(|(_, n)| *n > 0)
+            .collect();
+        kills.sort_by_key(|k| std::cmp::Reverse(k.1));
+        let mut kd = VarDictionary::new();
+        for (w, n) in kills {
+            kd.set(w.name(), n as i64);
+        }
+        let by_kind = |a: &[u32]| {
+            let mut d = VarDictionary::new();
+            for k in UnitKind::ALL {
+                if a[k as usize] > 0 {
+                    d.set(k.name(), a[k as usize] as i64);
+                }
+            }
+            d
+        };
+        let ints = |a: &[u32]| a.iter().map(|&n| n as i32).collect::<PackedInt32Array>();
+        let sectors: PackedStringArray = (0..game_core::report::SECTORS)
+            .map(|k| GString::from(game_core::report::sector_name(k)))
+            .collect();
+        let start = r.start_tick.unwrap_or(s.tick);
+        let end = r.end_tick.unwrap_or(s.tick);
+        vdict! {
+            "samples" => &PackedFloat32Array::from(&samples[..]),
+            "every_s" => r.every_s as i64,
+            "duration_s" => end.saturating_sub(start) as f32 / TICK_HZ as f32,
+            "wave" => r.wave as i64,
+            "ended" => r.end_tick.is_some(),
+            "victory" => s.victory.name(),
+            "defeated" => s.defeated,
+            "kills" => &kd,
+            "hive_killed" => &by_kind(&r.hive_killed),
+            "colony_lost" => &by_kind(&r.colony_lost),
+            "sectors" => &sectors,
+            "lost_by_sector" => &ints(&r.lost_by_sector),
+            "belts_lost_by_sector" => &ints(&r.belts_lost_by_sector),
+        }
     }
 
     /// Hive nests: (x, z, HP fraction) each, HP 0 once destroyed.
@@ -646,14 +759,27 @@ impl Battle {
             .map_or(0.0, |k| k.footprint() as f32 * game_core::terrain::NAV_CELL)
     }
 
+    /// Reads a tuning file (see `game_core::tuning`) and makes it current.
+    /// Returns the errors, one per line; with any error nothing changes.
+    #[func]
+    fn load_tuning(text: GString) -> PackedStringArray {
+        match game_core::tuning::parse(&text.to_string()) {
+            Ok(t) => {
+                game_core::tuning::install(t);
+                PackedStringArray::new()
+            }
+            Err(e) => e.iter().map(|l| GString::from(l.as_str())).collect(),
+        }
+    }
+
     /// Ore to build one of a kind (walls and conveyors: per meter).
     #[func]
     fn ore_cost(kind: GString) -> f32 {
         match StructKind::from_name(&kind.to_string()) {
-            Some(StructKind::Wall) => WALL_ORE_PER_M,
-            Some(StructKind::Trench) => TRENCH_ORE_PER_M,
-            Some(StructKind::MineField) => MINE_ORE,
-            Some(StructKind::Conveyor) => BELT_ORE_PER_M,
+            Some(StructKind::Wall) => game_core::tuning::get().wall_ore_per_m,
+            Some(StructKind::Trench) => game_core::tuning::get().trench_ore_per_m,
+            Some(StructKind::MineField) => game_core::tuning::get().mine_ore,
+            Some(StructKind::Conveyor) => game_core::tuning::get().belt_ore_per_m,
             Some(k) => k.ore_cost(),
             None => 0.0,
         }
@@ -1027,9 +1153,9 @@ impl Battle {
         let a = V2::new(ax, az);
         let b = V2::new(bx, bz);
         let cost = if kind == StructKind::Wall {
-            (a.dist(b) * WALL_ORE_PER_M).ceil()
+            (a.dist(b) * game_core::tuning::get().wall_ore_per_m).ceil()
         } else if kind == StructKind::Trench {
-            (a.dist(b) * TRENCH_ORE_PER_M).ceil()
+            (a.dist(b) * game_core::tuning::get().trench_ore_per_m).ceil()
         } else {
             kind.ore_cost()
         };
@@ -1072,7 +1198,7 @@ impl Battle {
         let (lo, hi) = field_rect(r.terrain(), a, b);
         let spots = field_mines(lo, hi, sp);
         let mines: PackedVector2Array = spots.iter().map(|p| Vector2::new(p.x, p.y)).collect();
-        let cost = spots.len() as f32 * MINE_ORE;
+        let cost = spots.len() as f32 * game_core::tuning::get().mine_ore;
         let res = check_place(
             r.terrain(),
             &s.cell_kind,
@@ -1387,9 +1513,9 @@ impl Battle {
             "nests_left" => s.nests_left as i64,
             "nests_total" => s.nests.len() as i64,
             "stable_streak" => s.stable_streak as i64,
-            "stable_waves" => game_core::victory::STABLE_WAVES as i64,
+            "stable_waves" => game_core::tuning::get().stable_waves as i64,
             "stable_lost" => s.stable_lost as i64,
-            "stable_losses_max" => game_core::victory::STABLE_LOSSES as i64,
+            "stable_losses_max" => game_core::tuning::get().stable_losses as i64,
             "stable_ammo_ok" => s.stable_ammo_ok,
             "stable_fail" => s.stable_fail as i64,
             "prod_minute" => &PackedFloat32Array::from(&s.prod_minute[..]).to_variant(),

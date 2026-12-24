@@ -51,13 +51,18 @@ pub fn default_threads() -> usize {
 
 impl Runner {
     pub fn start(seed: u64, threads: usize) -> Runner {
+        Runner::start_mission(&crate::mission::Mission::seeded(seed), threads)
+    }
+
+    /// Starts the battle a mission file describes.
+    pub fn start_mission(mission: &crate::mission::Mission, threads: usize) -> Runner {
         let threads = threads.max(1);
         let (tx, rx) = channel();
         let latest = Arc::new(Mutex::new(Arc::new(Snapshot::default())));
         let events = Arc::new(Mutex::new(Vec::new()));
         let stop = Arc::new(AtomicBool::new(false));
         // Built here so the front end can read the map before the first tick.
-        let world = World::new(seed);
+        let world = World::from_mission(mission);
         let terrain = world.terrain.clone();
         let spawn_nodes = world.spawner.nodes.iter().map(|n| n.pos).collect();
         let map = world.map.clone();

@@ -33,6 +33,9 @@ const ALERTS := preload("res://scripts/alerts.gd")
 const ICONS := preload("res://scripts/icons.gd")
 const TUNNELS := preload("res://scripts/tunnel_layer.gd")
 const WAVE_EDITOR := preload("res://scripts/wave_editor.gd")
+const BATTLE_REPORT := preload("res://scripts/battle_report.gd")
+const TUNING := preload("res://scripts/tuning.gd")
+const MISSION_PATH := "res://data/missions/first_mission.toml"
 
 var battle := Battle.new()
 var units: UnitLayer
@@ -44,6 +47,8 @@ var orders: OrderTool
 var fx: CombatFx
 var tunnels: Node3D
 var wave_editor: Control
+var report: Control
+var tuning: Control
 var hud: Hud
 var build: BuildTool
 var terrain: TerrainLayer
@@ -83,12 +88,13 @@ func _ready() -> void:
 	_build_camera()
 	add_child(ICONS.new())
 	_build_ui()
+	tuning.load_now()
 	_start_battle(int(_args.get("threads", "0")))
 	# The map comes from the core, so it is built after the battle starts.
 	terrain = TerrainLayer.new()
 	terrain.name = "Terrain"
 	add_child(terrain)
-	terrain.build(battle, _seed)
+	terrain.build(battle, battle.seed())
 	map_layer = MapLayer.new()
 	map_layer.name = "Map"
 	add_child(map_layer)
@@ -106,10 +112,36 @@ func _start_battle(threads: int) -> void:
 	fx.reset()
 	if tunnels:
 		tunnels.reset()
-	battle.start(_seed, threads)
+	if report:
+		report.reset()
+	_start_from_mission(threads)
 	_landed = false
 	if map_layer:
 		_after_start()
+
+
+## The mission file (`res://data/missions/first_mission.toml`, or
+## `--mission=PATH`) unless `--seed` asks for a generated map. A file with
+## errors falls back to the seed and the errors show at the top.
+func _start_from_mission(threads: int) -> void:
+	tuning.mission_errors = PackedStringArray()
+	if _args.has("seed"):
+		battle.start(_seed, threads)
+		return
+	var path := String(_args.get("mission", MISSION_PATH))
+	tuning.mission_path = path
+	if not FileAccess.file_exists(path):
+		tuning.mission_errors = PackedStringArray(["no such file"])
+		battle.start(_seed, threads)
+		return
+	var errors: PackedStringArray = battle.start_mission(FileAccess.get_file_as_string(path), threads)
+	if not errors.is_empty():
+		tuning.mission_errors = errors
+		push_warning("Mission file %s has errors:\n%s" % [path, "\n".join(errors)])
+		battle.start(_seed, threads)
+	else:
+		print("Mission \"%s\" from %s" % [battle.mission_name(), path])
+	tuning.queue_redraw()
 
 
 ## Landing from launch arguments, and the overview camera until then.
@@ -129,6 +161,8 @@ func _after_start() -> void:
 		battle.fortress()
 	elif _args.has("site"):
 		battle.land(maxi(0, int(_args["site"]) - 1))
+	elif battle.mission_site() > 0:
+		battle.land(battle.mission_site() - 1)
 	elif (_args.has("smoke") or _args.has("shot")) and not _args.has("pick"):
 		battle.land(0)
 	if _args.has("debug"):
@@ -364,6 +398,15 @@ func _build_ui() -> void:
 	wave_editor = WAVE_EDITOR.new()
 	wave_editor.battle = battle
 	layer.add_child(wave_editor)
+	tuning = TUNING.new()
+	if _args.has("tuning"):
+		tuning.path = String(_args.tuning)
+	layer.add_child(tuning)
+	report = BATTLE_REPORT.new()
+	report.battle = battle
+	layer.add_child(report)
+	hud.report = report
+	report.restart_requested.connect(func() -> void: _start_battle(int(_args.get("threads", "0"))))
 	tutorial = TUTORIAL.new()
 	tutorial.structures = structures
 	layer.add_child(tutorial)

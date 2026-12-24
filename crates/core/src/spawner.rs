@@ -8,7 +8,7 @@ use crate::terrain::Terrain;
 use crate::TICK_HZ;
 
 /// Spawn settings for one race. Rates are per node.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SpawnConfig {
     pub nodes_min: u32,
     pub nodes_max: u32,

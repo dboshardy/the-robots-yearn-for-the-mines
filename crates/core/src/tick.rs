@@ -954,6 +954,9 @@ fn combat(world: &mut World, steered: &[Steer]) {
             let (wave, nearest) = (u.wave[i], u.nearest[i]);
             world.sentry.unit_gone(wave, nearest);
         }
+        let (kind, team, weapon) = (u.kind[i], u.team[i], u.last_hit[i]);
+        world.report_death(kind, team, weapon);
+        let u = &world.units;
         let y = world.terrain.height_at(p);
         world.events.push(Event::UnitDied {
             kind: u.kind[i],
@@ -986,6 +989,7 @@ fn combat(world: &mut World, steered: &[Steer]) {
         }
     }
     world.victory_step();
+    world.report_step();
 }
 
 fn ms(a: Instant, b: Instant) -> f32 {
@@ -1644,7 +1648,7 @@ mod order_tests {
         w.apply(&Command::SetSpawning(false));
         run(&mut w, 1.0);
         assert!(!w.won);
-        w.bank.ore = w.extraction_target;
+        w.bank.ore = crate::tuning::get().extraction_target;
         run(&mut w, 0.1);
         assert!(w.won);
     }

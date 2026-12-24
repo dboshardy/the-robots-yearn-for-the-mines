@@ -14,8 +14,8 @@ use crate::snapshot::StructView;
 use crate::spawner::{SpawnConfig, Spawner};
 use crate::structures::{
     field_cells, field_mines, field_rect, footprint_cells, wall_cells, PlaceError, StructKind,
-    Structure, FIELD_MAX, FIELD_MIN, MINE_ORE, MINE_SPACING, MINE_SPACING_MAX, MINE_SPACING_MIN,
-    TRENCH_ORE_PER_M, WALL_MAX, WALL_MIN, WALL_ORE_PER_M,
+    Structure, FIELD_MAX, FIELD_MIN, MINE_SPACING, MINE_SPACING_MAX, MINE_SPACING_MIN, WALL_MAX,
+    WALL_MIN,
 };
 use crate::terrain::Terrain;
 use crate::units::{Order, Units};
@@ -145,8 +145,10 @@ pub struct World {
     /// Structures destroyed by the Hive (conveyors not counted).
     pub structures_lost: u32,
     pub stability: crate::victory::Stability,
-    /// Ore the Core must hold at once to win.
-    pub extraction_target: f32,
+    /// The battle report (see `report`).
+    pub report: crate::report::Report,
+    /// What this battle was started from (see [`crate::mission`]).
+    pub mission: crate::mission::Mission,
     /// Production over the last minute.
     pub prod: crate::economy::Prod,
     /// Colony research.
@@ -183,8 +185,26 @@ pub struct World {
 impl World {
     /// A battle on terrain generated from `seed`.
     pub fn new(seed: u64) -> World {
-        let (map, terrain) = MapInfo::generate(seed, MAP_HALF);
-        World::with_map(seed, terrain, map)
+        World::from_mission(&crate::mission::Mission::seeded(seed))
+    }
+
+    /// The battle a mission file describes (see [`crate::mission`]).
+    pub fn from_mission(m: &crate::mission::Mission) -> World {
+        let (map, terrain) = MapInfo::generate(m.seed, MAP_HALF);
+        let mut w = World::with_map(m.seed, terrain, map);
+        w.spawner = Spawner::generate(
+            m.seed,
+            &w.terrain,
+            m.hive.clone(),
+            w.map.hive_center,
+            w.map.hive_radius,
+        );
+        for (node, p) in w.spawner.nodes.iter_mut().zip(&m.nests) {
+            node.pos = w.terrain.nearest_open(*p).unwrap_or(*p);
+        }
+        w.bank.ore = m.start_ore;
+        w.mission = m.clone();
+        w
     }
 
     /// A battle on flat, open ground (tests).
@@ -239,7 +259,8 @@ impl World {
             nest_spots: Vec::new(),
             structures_lost: 0,
             stability: Default::default(),
-            extraction_target: crate::map::EXTRACTION_TARGET,
+            report: Default::default(),
+            mission: crate::mission::Mission::seeded(seed),
             prod: Default::default(),
             research: Default::default(),
             mods_dirty: false,
@@ -685,7 +706,7 @@ impl World {
         let mut s = Structure::new(id, kind, pos, a, b, yaw, cells.clone());
         s.on_wall = on_wall;
         if wall {
-            s.eco.cost = (a.dist(b) * WALL_ORE_PER_M).ceil();
+            s.eco.cost = (a.dist(b) * crate::tuning::get().wall_ore_per_m).ceil();
         }
         s.eco.deposit = deposit_for(&self.deposits, kind, center);
         if kind == StructKind::Core {
@@ -738,14 +759,14 @@ impl World {
         };
         let mut s = Structure::new(id, kind, center, a, b, face, cells.clone());
         if kind == StructKind::Trench {
-            s.eco.cost = (a.dist(b) * TRENCH_ORE_PER_M).ceil();
+            s.eco.cost = (a.dist(b) * crate::tuning::get().trench_ore_per_m).ceil();
         } else {
             s.spacing = if yaw > 0.0 {
                 yaw.clamp(MINE_SPACING_MIN, MINE_SPACING_MAX)
             } else {
                 MINE_SPACING
             };
-            s.eco.cost = field_mines(a, b, s.spacing).len() as f32 * MINE_ORE;
+            s.eco.cost = field_mines(a, b, s.spacing).len() as f32 * crate::tuning::get().mine_ore;
         }
         let ck = Arc::make_mut(&mut self.cell_kind);
         for &c in &cells {
@@ -802,6 +823,7 @@ impl World {
             if s.kind != StructKind::Conveyor {
                 self.structures_lost += 1;
             }
+            self.report_lost(s.kind, s.pos);
             let y = self.terrain.height_at(s.pos);
             self.events.push(Event::StructureDied {
                 id,
@@ -866,8 +888,13 @@ impl World {
             self.belt_built(mg1, mg2);
         }
         self.recompute_links();
-        self.spawn_group(UnitKind::Crew, c - fwd * 9.0, 6, 3.0);
-        self.spawn_group(UnitKind::Walker, c + fwd * 9.0, 4, 4.0);
+        let (crew, walkers) = (self.mission.start_crew, self.mission.start_walkers);
+        if crew > 0 {
+            self.spawn_group(UnitKind::Crew, c - fwd * 9.0, crew, 3.0);
+        }
+        if walkers > 0 {
+            self.spawn_group(UnitKind::Walker, c + fwd * 9.0, walkers, 4.0);
+        }
         self.spawner.start(self.tick);
         self.place_nests();
         self.fields_dirty = true;
