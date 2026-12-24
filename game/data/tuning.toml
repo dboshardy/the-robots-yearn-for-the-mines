@@ -1,0 +1,364 @@
+# Tuning for The Robots Yearn for the Mines.
+# The game reads this file at start and again whenever it changes.
+# Every key is optional: a missing key keeps the value in code.
+# A file with an error changes nothing; the game shows the error.
+# Hit points of units and structures already on the field keep their
+# current value against a new maximum.
+
+[rules]
+# Ore held in the Core's store at once to win by Extraction.
+extraction_target = 10000
+# Waves held in a row to win by Stability.
+stable_waves = 5
+# Most structures (not conveyors) lost in a wave that still counts as held.
+stable_losses = 2
+
+[lines]
+# Ore per meter of walls, conveyors and trenches; ore per mine in a field.
+wall_ore_per_m = 4
+conveyor_ore_per_m = 1
+trench_ore_per_m = 2
+mine_ore = 10
+
+# Units. speed m/s, radius m (at most 2.2), turn_rate rad/s, hp.
+# Built units: ore, crystals, build_s (seconds), magazine (rounds; 0 never runs dry).
+
+[unit.drone]
+speed = 6
+radius = 0.45
+turn_rate = 10
+hp = 20
+
+[unit.walker]
+speed = 3.5
+radius = 1.6
+turn_rate = 3
+hp = 600
+ore = 200
+crystals = 0
+build_s = 20
+magazine = 120
+
+[unit.crew]
+speed = 2.5
+radius = 0.4
+turn_rate = 8
+hp = 40
+
+[unit.builder_bot]
+speed = 4
+radius = 0.5
+turn_rate = 8
+hp = 80
+ore = 60
+crystals = 0
+build_s = 10
+magazine = 0
+
+[unit.scout]
+speed = 9
+radius = 0.7
+turn_rate = 8
+hp = 120
+ore = 50
+crystals = 0
+build_s = 8
+magazine = 0
+
+[unit.anti_swarm]
+speed = 3
+radius = 1.1
+turn_rate = 4
+hp = 350
+ore = 90
+crystals = 0
+build_s = 12
+magazine = 240
+
+[unit.heavy_walker]
+speed = 2.5
+radius = 2.2
+turn_rate = 2
+hp = 1500
+ore = 400
+crystals = 80
+build_s = 30
+magazine = 60
+
+[unit.breacher]
+speed = 5
+radius = 0.8
+turn_rate = 8
+hp = 70
+
+[unit.warrior]
+speed = 4.2
+radius = 1.2
+turn_rate = 5
+hp = 500
+
+[unit.tunneler]
+speed = 3.5
+radius = 1.1
+turn_rate = 4
+hp = 300
+
+[unit.nest]
+speed = 0
+radius = 2.2
+turn_rate = 0
+hp = 6000
+
+# Weapons. range and min_range m, rate rounds/s, damage per round,
+# splash radius m (0 none), speed m/s (0: arcing shell with a fixed flight
+# time in s), turn_rate rad/s, sweep rad (machine gun's next-target cone).
+
+[weapon.machine_gun]
+range = 32
+min_range = 0
+rate = 15
+damage = 10
+splash = 0
+speed = 260
+flight = 0
+turn_rate = 4
+sweep = 0.35
+
+[weapon.autocannon]
+range = 38
+min_range = 0
+rate = 2.5
+damage = 60
+splash = 0
+speed = 140
+flight = 0
+turn_rate = 2.5
+sweep = 0
+
+[weapon.mortar]
+range = 64
+min_range = 12
+rate = 0.33
+damage = 25
+splash = 2.5
+speed = 0
+flight = 1.6
+turn_rate = 1.5
+sweep = 0
+
+[weapon.walker_gun]
+range = 26
+min_range = 0
+rate = 1.5
+damage = 40
+splash = 0
+speed = 120
+flight = 0
+turn_rate = 3
+sweep = 0
+
+[weapon.crew_rifle]
+range = 16
+min_range = 0
+rate = 2
+damage = 8
+splash = 0
+speed = 200
+flight = 0
+turn_rate = 6
+sweep = 0
+
+[weapon.Hive_claws]
+range = 0.7
+min_range = 0
+rate = 1
+damage = 6
+splash = 0
+speed = 0
+flight = 0
+turn_rate = 10
+sweep = 0
+
+[weapon.scatter_gun]
+range = 16
+min_range = 0
+rate = 3
+damage = 16
+splash = 1.8
+speed = 150
+flight = 0
+turn_rate = 5
+sweep = 0.3
+
+[weapon.lance]
+range = 42
+min_range = 0
+rate = 0.5
+damage = 260
+splash = 1.2
+speed = 180
+flight = 0
+turn_rate = 1.5
+sweep = 0
+
+[weapon.claymore]
+range = 12
+min_range = 0
+rate = 0
+damage = 90
+splash = 0
+speed = 0
+flight = 0
+turn_rate = 0
+sweep = 0
+
+[weapon.bouncing_betty]
+range = 4
+min_range = 0
+rate = 0
+damage = 70
+splash = 5
+speed = 0
+flight = 0
+turn_rate = 0
+sweep = 0
+
+[weapon.electrified_wall]
+range = 0
+min_range = 0
+rate = 0
+damage = 8
+splash = 0
+speed = 0
+flight = 0
+turn_rate = 0
+sweep = 0
+
+[weapon.concertina_wire]
+range = 0
+min_range = 0
+rate = 0
+damage = 3
+splash = 0
+speed = 0
+flight = 0
+turn_rate = 0
+sweep = 0
+
+[weapon.warrior_spit]
+range = 18
+min_range = 0
+rate = 0.6
+damage = 30
+splash = 0
+speed = 35
+flight = 0
+turn_rate = 5
+sweep = 0
+
+[weapon.breacher_blast]
+range = 0
+min_range = 0
+rate = 0
+damage = 1000
+splash = 4
+speed = 0
+flight = 0
+turn_rate = 0
+sweep = 0
+
+[weapon.mine_field]
+range = 0
+min_range = 0
+rate = 0
+damage = 150
+splash = 4
+speed = 0
+flight = 0
+turn_rate = 0
+sweep = 0
+
+# Structures. hp, ore and crystals to build. Walls, conveyors, trenches and
+# mine fields cost by length or mine count ([lines]).
+
+[structure.core]
+hp = 20000
+ore = 0
+crystals = 0
+
+[structure.wall]
+hp = 1500
+
+[structure.machine_gun]
+hp = 700
+ore = 120
+crystals = 0
+
+[structure.autocannon]
+hp = 900
+ore = 220
+crystals = 0
+
+[structure.mortar]
+hp = 600
+ore = 180
+crystals = 0
+
+[structure.drill_large]
+hp = 1200
+ore = 260
+crystals = 0
+
+[structure.munitions_plant]
+hp = 1200
+ore = 300
+crystals = 0
+
+[structure.factory_small]
+hp = 1400
+ore = 350
+crystals = 0
+
+[structure.conveyor]
+hp = 150
+
+[structure.hub]
+hp = 500
+ore = 60
+crystals = 0
+
+[structure.drill_small]
+hp = 500
+ore = 90
+crystals = 0
+
+[structure.crystal_drill]
+hp = 700
+ore = 200
+crystals = 0
+
+[structure.depot]
+hp = 1000
+ore = 150
+crystals = 0
+
+[structure.factory_medium]
+hp = 2200
+ore = 600
+crystals = 0
+
+[structure.factory_large]
+hp = 3200
+ore = 1200
+crystals = 200
+
+[structure.seismic_sensor]
+hp = 400
+ore = 100
+crystals = 0
+
+[structure.trench]
+hp = 800
+
+[structure.mine_field]
+hp = 300

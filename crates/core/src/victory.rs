@@ -81,7 +81,9 @@ impl World {
                     .iter()
                     .filter_map(|id| self.units.index_of(*id))
                     .find(|&i| self.units.pos[i].dist(*p) < 1.0)
-                    .map_or(0.0, |i| (self.units.hp[i] / crate::kinds::NEST_HP).max(0.0));
+                    .map_or(0.0, |i| {
+                        (self.units.hp[i] / crate::kinds::UnitKind::Nest.stats().max_hp).max(0.0)
+                    });
                 [p.x, p.y, hp]
             })
             .collect()
@@ -131,14 +133,15 @@ impl World {
         while self.stability.scored < self.sentry.scored {
             self.stability.scored += 1;
             let (lost, ammo_ok) = self.stability_window();
-            let held = lost <= STABLE_LOSSES && ammo_ok;
+            let held = lost <= crate::tuning::get().stable_losses && ammo_ok;
             let s = &mut self.stability;
-            s.last_fail = u8::from(lost > STABLE_LOSSES) + 2 * u8::from(!ammo_ok);
+            s.last_fail =
+                u8::from(lost > crate::tuning::get().stable_losses) + 2 * u8::from(!ammo_ok);
             s.streak = if held { s.streak + 1 } else { 0 };
             s.lost_mark = self.structures_lost;
             s.made_mark = self.prod.total[P_AMMO_MADE];
             s.used_mark = self.prod.total[P_AMMO_USED];
-            if s.streak >= STABLE_WAVES && self.victory == Victory::None {
+            if s.streak >= crate::tuning::get().stable_waves && self.victory == Victory::None {
                 self.win(Victory::Stability);
             }
         }
@@ -220,7 +223,11 @@ mod tests {
         assert!(w.structure(m).is_some());
         run(&mut w, 20.0);
         let i = w.units.index_of(id).unwrap();
-        assert!(w.units.hp[i] < crate::kinds::NEST_HP, "{}", w.units.hp[i]);
+        assert!(
+            w.units.hp[i] < crate::kinds::UnitKind::Nest.stats().max_hp,
+            "{}",
+            w.units.hp[i]
+        );
     }
 
     #[test]
@@ -250,7 +257,7 @@ mod tests {
     fn five_held_waves_in_a_row_win_by_stability() {
         let mut w = landed();
         // Ammunition made keeps up; no losses.
-        for k in 0..STABLE_WAVES {
+        for k in 0..crate::tuning::get().stable_waves {
             w.prod.add(P_AMMO_MADE, 100.0);
             w.prod.add(P_AMMO_USED, 50.0);
             w.sentry.scored += 1;
@@ -274,12 +281,12 @@ mod tests {
         assert_eq!(w.stability.last_fail, 2);
         // Too many structures lost.
         w.sentry.scored += 1;
-        w.structures_lost += STABLE_LOSSES + 1;
+        w.structures_lost += crate::tuning::get().stable_losses + 1;
         run(&mut w, 0.05);
         assert_eq!(w.stability.streak, 0);
         assert_eq!(w.stability.last_fail, 1);
         w.sentry.scored += 1;
-        w.structures_lost += STABLE_LOSSES;
+        w.structures_lost += crate::tuning::get().stable_losses;
         run(&mut w, 0.05);
         assert_eq!(w.stability.streak, 1);
         assert!(!w.won);

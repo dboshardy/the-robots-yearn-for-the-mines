@@ -14,8 +14,8 @@ use crate::snapshot::StructView;
 use crate::spawner::{SpawnConfig, Spawner};
 use crate::structures::{
     field_cells, field_mines, field_rect, footprint_cells, wall_cells, PlaceError, StructKind,
-    Structure, FIELD_MAX, FIELD_MIN, MINE_ORE, MINE_SPACING, MINE_SPACING_MAX, MINE_SPACING_MIN,
-    TRENCH_ORE_PER_M, WALL_MAX, WALL_MIN, WALL_ORE_PER_M,
+    Structure, FIELD_MAX, FIELD_MIN, MINE_SPACING, MINE_SPACING_MAX, MINE_SPACING_MIN, WALL_MAX,
+    WALL_MIN,
 };
 use crate::terrain::Terrain;
 use crate::units::{Order, Units};
@@ -147,8 +147,6 @@ pub struct World {
     pub stability: crate::victory::Stability,
     /// The battle report (see `report`).
     pub report: crate::report::Report,
-    /// Ore the Core must hold at once to win.
-    pub extraction_target: f32,
     /// Production over the last minute.
     pub prod: crate::economy::Prod,
     /// Colony research.
@@ -242,7 +240,6 @@ impl World {
             structures_lost: 0,
             stability: Default::default(),
             report: Default::default(),
-            extraction_target: crate::map::EXTRACTION_TARGET,
             prod: Default::default(),
             research: Default::default(),
             mods_dirty: false,
@@ -688,7 +685,7 @@ impl World {
         let mut s = Structure::new(id, kind, pos, a, b, yaw, cells.clone());
         s.on_wall = on_wall;
         if wall {
-            s.eco.cost = (a.dist(b) * WALL_ORE_PER_M).ceil();
+            s.eco.cost = (a.dist(b) * crate::tuning::get().wall_ore_per_m).ceil();
         }
         s.eco.deposit = deposit_for(&self.deposits, kind, center);
         if kind == StructKind::Core {
@@ -741,14 +738,14 @@ impl World {
         };
         let mut s = Structure::new(id, kind, center, a, b, face, cells.clone());
         if kind == StructKind::Trench {
-            s.eco.cost = (a.dist(b) * TRENCH_ORE_PER_M).ceil();
+            s.eco.cost = (a.dist(b) * crate::tuning::get().trench_ore_per_m).ceil();
         } else {
             s.spacing = if yaw > 0.0 {
                 yaw.clamp(MINE_SPACING_MIN, MINE_SPACING_MAX)
             } else {
                 MINE_SPACING
             };
-            s.eco.cost = field_mines(a, b, s.spacing).len() as f32 * MINE_ORE;
+            s.eco.cost = field_mines(a, b, s.spacing).len() as f32 * crate::tuning::get().mine_ore;
         }
         let ck = Arc::make_mut(&mut self.cell_kind);
         for &c in &cells {

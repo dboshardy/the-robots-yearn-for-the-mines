@@ -92,6 +92,19 @@ impl StructKind {
     }
 
     pub fn max_hp(self) -> f32 {
+        crate::tuning::get().struct_hp[self as usize]
+    }
+
+    /// Walls, conveyors, trenches and mine fields: their cost is by length
+    /// or mine count (the tuning file's `[lines]`), not per structure.
+    pub fn costs_by_line(self) -> bool {
+        matches!(
+            self,
+            StructKind::Wall | StructKind::Conveyor | StructKind::Trench | StructKind::MineField
+        )
+    }
+
+    pub(crate) fn default_max_hp(self) -> f32 {
         match self {
             StructKind::Core => 20000.0,
             StructKind::Wall => 1500.0,
@@ -128,6 +141,10 @@ impl StructKind {
     /// Ore to build one. Walls and conveyors cost per meter (see
     /// [`WALL_ORE_PER_M`], [`BELT_ORE_PER_M`]).
     pub fn ore_cost(self) -> f32 {
+        crate::tuning::get().struct_ore[self as usize]
+    }
+
+    pub(crate) fn default_ore_cost(self) -> f32 {
         match self {
             StructKind::Core => 0.0,
             StructKind::Wall | StructKind::Conveyor => 0.0,
@@ -201,6 +218,10 @@ impl StructKind {
     /// Drills must stand on a deposit of this resource.
     /// Crystals to build one, on top of ore.
     pub fn crystal_cost(self) -> f32 {
+        crate::tuning::get().struct_crystals[self as usize]
+    }
+
+    pub(crate) fn default_crystal_cost(self) -> f32 {
         match self {
             StructKind::FactoryLarge => 200.0,
             _ => 0.0,

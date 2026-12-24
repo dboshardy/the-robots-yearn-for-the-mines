@@ -34,6 +34,7 @@ const ICONS := preload("res://scripts/icons.gd")
 const TUNNELS := preload("res://scripts/tunnel_layer.gd")
 const WAVE_EDITOR := preload("res://scripts/wave_editor.gd")
 const BATTLE_REPORT := preload("res://scripts/battle_report.gd")
+const TUNING := preload("res://scripts/tuning.gd")
 
 var battle := Battle.new()
 var units: UnitLayer
@@ -46,6 +47,7 @@ var fx: CombatFx
 var tunnels: Node3D
 var wave_editor: Control
 var report: Control
+var tuning: Control
 var hud: Hud
 var build: BuildTool
 var terrain: TerrainLayer
@@ -85,6 +87,7 @@ func _ready() -> void:
 	_build_camera()
 	add_child(ICONS.new())
 	_build_ui()
+	tuning.load_now()
 	_start_battle(int(_args.get("threads", "0")))
 	# The map comes from the core, so it is built after the battle starts.
 	terrain = TerrainLayer.new()
@@ -368,6 +371,10 @@ func _build_ui() -> void:
 	wave_editor = WAVE_EDITOR.new()
 	wave_editor.battle = battle
 	layer.add_child(wave_editor)
+	tuning = TUNING.new()
+	if _args.has("tuning"):
+		tuning.path = String(_args.tuning)
+	layer.add_child(tuning)
 	report = BATTLE_REPORT.new()
 	report.battle = battle
 	layer.add_child(report)

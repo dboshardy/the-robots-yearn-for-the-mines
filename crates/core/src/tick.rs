@@ -1648,7 +1648,7 @@ mod order_tests {
         w.apply(&Command::SetSpawning(false));
         run(&mut w, 1.0);
         assert!(!w.won);
-        w.bank.ore = w.extraction_target;
+        w.bank.ore = crate::tuning::get().extraction_target;
         run(&mut w, 0.1);
         assert!(w.won);
     }

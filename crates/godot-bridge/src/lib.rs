@@ -16,8 +16,8 @@ use game_core::math::V2;
 use game_core::runner::{default_threads, Control, Runner};
 use game_core::snapshot::{Snapshot, INSTANCE_FLOATS, ITEM_FLOATS};
 use game_core::structures::{
-    field_mines, field_rect, FireOrder, StructKind, BELT_ORE_PER_M, MINE_ORE, MINE_SPACING,
-    MINE_SPACING_MAX, MINE_SPACING_MIN, TRENCH_ORE_PER_M, WALL_ORE_PER_M,
+    field_mines, field_rect, FireOrder, StructKind, MINE_SPACING, MINE_SPACING_MAX,
+    MINE_SPACING_MIN,
 };
 use game_core::units::{Order, UnitId};
 use game_core::upgrades::{upgrade_cost_for, Addon, Research, UpKind};
@@ -717,14 +717,27 @@ impl Battle {
             .map_or(0.0, |k| k.footprint() as f32 * game_core::terrain::NAV_CELL)
     }
 
+    /// Reads a tuning file (see `game_core::tuning`) and makes it current.
+    /// Returns the errors, one per line; with any error nothing changes.
+    #[func]
+    fn load_tuning(text: GString) -> PackedStringArray {
+        match game_core::tuning::parse(&text.to_string()) {
+            Ok(t) => {
+                game_core::tuning::install(t);
+                PackedStringArray::new()
+            }
+            Err(e) => e.iter().map(|l| GString::from(l.as_str())).collect(),
+        }
+    }
+
     /// Ore to build one of a kind (walls and conveyors: per meter).
     #[func]
     fn ore_cost(kind: GString) -> f32 {
         match StructKind::from_name(&kind.to_string()) {
-            Some(StructKind::Wall) => WALL_ORE_PER_M,
-            Some(StructKind::Trench) => TRENCH_ORE_PER_M,
-            Some(StructKind::MineField) => MINE_ORE,
-            Some(StructKind::Conveyor) => BELT_ORE_PER_M,
+            Some(StructKind::Wall) => game_core::tuning::get().wall_ore_per_m,
+            Some(StructKind::Trench) => game_core::tuning::get().trench_ore_per_m,
+            Some(StructKind::MineField) => game_core::tuning::get().mine_ore,
+            Some(StructKind::Conveyor) => game_core::tuning::get().belt_ore_per_m,
             Some(k) => k.ore_cost(),
             None => 0.0,
         }
@@ -1098,9 +1111,9 @@ impl Battle {
         let a = V2::new(ax, az);
         let b = V2::new(bx, bz);
         let cost = if kind == StructKind::Wall {
-            (a.dist(b) * WALL_ORE_PER_M).ceil()
+            (a.dist(b) * game_core::tuning::get().wall_ore_per_m).ceil()
         } else if kind == StructKind::Trench {
-            (a.dist(b) * TRENCH_ORE_PER_M).ceil()
+            (a.dist(b) * game_core::tuning::get().trench_ore_per_m).ceil()
         } else {
             kind.ore_cost()
         };
@@ -1143,7 +1156,7 @@ impl Battle {
         let (lo, hi) = field_rect(r.terrain(), a, b);
         let spots = field_mines(lo, hi, sp);
         let mines: PackedVector2Array = spots.iter().map(|p| Vector2::new(p.x, p.y)).collect();
-        let cost = spots.len() as f32 * MINE_ORE;
+        let cost = spots.len() as f32 * game_core::tuning::get().mine_ore;
         let res = check_place(
             r.terrain(),
             &s.cell_kind,
@@ -1458,9 +1471,9 @@ impl Battle {
             "nests_left" => s.nests_left as i64,
             "nests_total" => s.nests.len() as i64,
             "stable_streak" => s.stable_streak as i64,
-            "stable_waves" => game_core::victory::STABLE_WAVES as i64,
+            "stable_waves" => game_core::tuning::get().stable_waves as i64,
             "stable_lost" => s.stable_lost as i64,
-            "stable_losses_max" => game_core::victory::STABLE_LOSSES as i64,
+            "stable_losses_max" => game_core::tuning::get().stable_losses as i64,
             "stable_ammo_ok" => s.stable_ammo_ok,
             "stable_fail" => s.stable_fail as i64,
             "prod_minute" => &PackedFloat32Array::from(&s.prod_minute[..]).to_variant(),

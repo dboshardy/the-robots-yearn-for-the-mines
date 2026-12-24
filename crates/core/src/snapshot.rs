@@ -434,7 +434,7 @@ impl Snapshot {
                 .map(|s| (s.id, s.fire.clone()))
                 .collect(),
             won: world.won,
-            extraction_target: world.extraction_target,
+            extraction_target: crate::tuning::get().extraction_target,
             victory: world.victory,
             report: world.report.clone(),
             nests: world.nest_states(),

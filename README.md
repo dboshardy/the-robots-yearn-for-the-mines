@@ -11,6 +11,7 @@ Design document: https://claude.ai/artifact/7Qa7huRLKH48GKvPYiF7ih
 | `crates/core` | Game core (Rust, no Godot types): units, spatial grid, fixed 20 Hz tick on its own thread with a worker pool, render buffers |
 | `crates/godot-bridge` | GDExtension: the `Battle` class Godot scripts call |
 | `game/` | Godot 4.7 project: models, shaders, camera, HUD, debug tools |
+| `game/data/tuning.toml` | Tuning file: unit, weapon and structure stats and costs, line costs, victory rules |
 | `tools/` | Setup script for Windows |
 
 The game core runs on a thread of its own. Each tick it updates every unit in
@@ -57,6 +58,31 @@ Other targets: `make help`. The ones you will use most:
 | `make bench` | tick time at 5,000 and 20,000 drones, 1 thread vs all |
 | `make smoke` | headless run with 4,000 drones, prints stats |
 | `make shot` | screenshot to `shots/shot.png` |
+
+## Tuning file
+
+`game/data/tuning.toml` holds the numbers a designer changes without a
+rebuild (`crates/core/src/tuning.rs`):
+
+- `[rules]`: ore for the Extraction victory; waves and the loss limit for
+  Stability.
+- `[lines]`: ore per meter of walls, conveyors and trenches; ore per mine.
+- `[unit.<kind>]`: speed, radius (at most 2.2), turn rate, hit points; for
+  built units also ore, crystals, build time and magazine.
+- `[weapon.<kind>]`: range, minimum range, rate, damage, splash, projectile
+  speed or flight time, turn rate, sweep.
+- `[structure.<kind>]`: hit points; ore and crystals for those not built by
+  length.
+
+The game reads the file at start and checks it once a second; a change
+applies without a restart and a panel at the top says "Tuning reloaded".
+A file with any error (unknown section or key, a value that is not a number
+or is below 0, a radius above 2.2) changes nothing: the panel lists the
+errors with their line numbers until the file is fixed. Every key is
+optional; a missing key keeps the value in code. Hit points already on the
+field keep their value against a new maximum. `--tuning=<path>` reads
+another file. To write the file again from the values in code:
+`cargo test -p game-core write_tuning_file -- --ignored`.
 
 ## Rules
 
@@ -293,5 +319,6 @@ Pass after `--` (or through `ARGS=` in make):
 `--fortress` (milestone 2 test base), `--pick` (with `--shot`/`--smoke`: stay
 on the site picker; they land at site 1 otherwise),
 `--cam=x,z,distance,yaw_deg`, `--escalate=minutes[,factor]`, `--difficulty=normal`,
+`--tuning=PATH` (tuning file other than `game/data/tuning.toml`),
 `--shot=PATH --ticks=N` (screenshot and quit), `--smoke --ticks=N` (print
 stats and quit).

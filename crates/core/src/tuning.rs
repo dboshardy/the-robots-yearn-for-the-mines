@@ -1,0 +1,388 @@
+//! Tuning: the numbers a designer changes without a rebuild.
+//!
+//! One table holds unit stats and build costs, weapon stats, structure hit
+//! points and costs, the cost per meter of lines, and the victory rules.
+//! The defaults are the values in code (`kinds.rs`, `weapons.rs`,
+//! `structures.rs`, `map.rs`, `victory.rs`). [`parse`] reads a tuning file
+//! (`game/data/tuning.toml`): every key is optional and a missing key keeps
+//! its default. [`install`] makes a table current for the whole process;
+//! every lookup (`UnitKind::stats`, `StructKind::max_hp`, ...) reads it.
+//!
+//! The file is a small subset of TOML: `[section]` or `[section.name]`
+//! headers, `key = number` lines, `#` comments. Unknown sections, names or
+//! keys and bad numbers are errors, and a file with any error changes
+//! nothing.
+//!
+//! A change applies to what happens next: unit and structure hit points
+//! already on the field keep their current value against the new maximum.
+
+use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::Once;
+
+use crate::kinds::{KindStats, UnitKind};
+use crate::structures::StructKind;
+use crate::weapons::{WeaponKind, WeaponStats};
+
+/// Largest unit radius the separation grid allows (`tick::MAX_RADIUS`).
+pub const MAX_UNIT_RADIUS: f32 = 2.2;
+
+/// Every tunable number.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tuning {
+    pub units: [KindStats; UnitKind::COUNT],
+    /// Ore, crystals and seconds to build one at a factory.
+    pub unit_cost: [(f32, f32, f32); UnitKind::COUNT],
+    /// Rounds carried; 0 for units that never draw ammunition.
+    pub magazine: [f32; UnitKind::COUNT],
+    pub weapons: [WeaponStats; WeaponKind::COUNT],
+    pub struct_hp: [f32; StructKind::ALL.len()],
+    pub struct_ore: [f32; StructKind::ALL.len()],
+    pub struct_crystals: [f32; StructKind::ALL.len()],
+    pub wall_ore_per_m: f32,
+    pub belt_ore_per_m: f32,
+    pub trench_ore_per_m: f32,
+    pub mine_ore: f32,
+    /// Ore held in the Core's store at once for the Extraction victory.
+    pub extraction_target: f32,
+    /// Waves held in a row for the Stability victory.
+    pub stable_waves: u32,
+    /// Most structures lost in a wave that still counts as held.
+    pub stable_losses: u32,
+}
+
+impl Tuning {
+    /// The values in code.
+    pub fn defaults() -> Tuning {
+        Tuning {
+            units: crate::kinds::DEFAULT_STATS.clone(),
+            unit_cost: UnitKind::ALL.map(UnitKind::default_build_cost),
+            magazine: UnitKind::ALL.map(|k| k.default_magazine().unwrap_or(0.0)),
+            weapons: crate::weapons::DEFAULT_STATS.clone(),
+            struct_hp: StructKind::ALL.map(StructKind::default_max_hp),
+            struct_ore: StructKind::ALL.map(StructKind::default_ore_cost),
+            struct_crystals: StructKind::ALL.map(StructKind::default_crystal_cost),
+            wall_ore_per_m: crate::structures::WALL_ORE_PER_M,
+            belt_ore_per_m: crate::structures::BELT_ORE_PER_M,
+            trench_ore_per_m: crate::structures::TRENCH_ORE_PER_M,
+            mine_ore: crate::structures::MINE_ORE,
+            extraction_target: crate::map::EXTRACTION_TARGET,
+            stable_waves: crate::victory::STABLE_WAVES,
+            stable_losses: crate::victory::STABLE_LOSSES,
+        }
+    }
+
+    /// The whole table as a tuning file, with every key.
+    pub fn to_toml(&self) -> String {
+        let mut s = String::from(
+            "# Tuning for The Robots Yearn for the Mines.\n\
+             # The game reads this file at start and again whenever it changes.\n\
+             # Every key is optional: a missing key keeps the value in code.\n\
+             # A file with an error changes nothing; the game shows the error.\n\
+             # Hit points of units and structures already on the field keep their\n\
+             # current value against a new maximum.\n\n",
+        );
+        s += "[rules]\n";
+        s += "# Ore held in the Core's store at once to win by Extraction.\n";
+        s += &format!("extraction_target = {}\n", self.extraction_target);
+        s += "# Waves held in a row to win by Stability.\n";
+        s += &format!("stable_waves = {}\n", self.stable_waves);
+        s += "# Most structures (not conveyors) lost in a wave that still counts as held.\n";
+        s += &format!("stable_losses = {}\n\n", self.stable_losses);
+        s +=
+            "[lines]\n# Ore per meter of walls, conveyors and trenches; ore per mine in a field.\n";
+        s += &format!("wall_ore_per_m = {}\n", self.wall_ore_per_m);
+        s += &format!("conveyor_ore_per_m = {}\n", self.belt_ore_per_m);
+        s += &format!("trench_ore_per_m = {}\n", self.trench_ore_per_m);
+        s += &format!("mine_ore = {}\n", self.mine_ore);
+        s += "\n# Units. speed m/s, radius m (at most 2.2), turn_rate rad/s, hp.\n";
+        s += "# Built units: ore, crystals, build_s (seconds), magazine (rounds; 0 never runs dry).\n";
+        for k in UnitKind::ALL {
+            let st = &self.units[k as usize];
+            s += &format!("\n[unit.{}]\n", k.name());
+            s += &format!("speed = {}\n", st.speed);
+            s += &format!("radius = {}\n", st.radius);
+            s += &format!("turn_rate = {}\n", st.turn_rate);
+            s += &format!("hp = {}\n", st.max_hp);
+            let (o, c, t) = self.unit_cost[k as usize];
+            if o > 0.0 || c > 0.0 || t > 0.0 || self.magazine[k as usize] > 0.0 {
+                s += &format!("ore = {o}\ncrystals = {c}\nbuild_s = {t}\n");
+                s += &format!("magazine = {}\n", self.magazine[k as usize]);
+            }
+        }
+        s += "\n# Weapons. range and min_range m, rate rounds/s, damage per round,\n";
+        s += "# splash radius m (0 none), speed m/s (0: arcing shell with a fixed flight\n";
+        s += "# time in s), turn_rate rad/s, sweep rad (machine gun's next-target cone).\n";
+        for w in WeaponKind::ALL {
+            let st = &self.weapons[w as usize];
+            s += &format!("\n[weapon.{}]\n", w.key());
+            s += &format!("range = {}\n", st.range);
+            s += &format!("min_range = {}\n", st.min_range);
+            s += &format!("rate = {}\n", st.rate);
+            s += &format!("damage = {}\n", st.damage);
+            s += &format!("splash = {}\n", st.splash);
+            s += &format!("speed = {}\n", st.speed);
+            s += &format!("flight = {}\n", st.flight);
+            s += &format!("turn_rate = {}\n", st.turn_rate);
+            s += &format!("sweep = {}\n", st.sweep);
+        }
+        s += "\n# Structures. hp, ore and crystals to build. Walls, conveyors, trenches and\n";
+        s += "# mine fields cost by length or mine count ([lines]).\n";
+        for k in StructKind::ALL {
+            let i = k as usize;
+            s += &format!("\n[structure.{}]\n", k.name());
+            s += &format!("hp = {}\n", self.struct_hp[i]);
+            if !k.costs_by_line() {
+                s += &format!("ore = {}\n", self.struct_ore[i]);
+                s += &format!("crystals = {}\n", self.struct_crystals[i]);
+            }
+        }
+        s
+    }
+}
+
+/// Reads a tuning file over the defaults. Errors name their line.
+pub fn parse(text: &str) -> Result<Tuning, Vec<String>> {
+    let mut t = Tuning::defaults();
+    let mut errors = Vec::new();
+    let mut section = Section::None;
+    for (n, raw) in text.lines().enumerate() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        let at = n + 1;
+        if let Some(head) = line.strip_prefix('[') {
+            let Some(head) = head.strip_suffix(']') else {
+                errors.push(format!("line {at}: a section header ends with ]"));
+                section = Section::Bad;
+                continue;
+            };
+            section = Section::from(head.trim());
+            if section == Section::Bad {
+                errors.push(format!("line {at}: unknown section [{}]", head.trim()));
+            }
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            errors.push(format!("line {at}: expected key = number"));
+            continue;
+        };
+        let key = key.trim();
+        let Ok(v) = value.trim().parse::<f32>() else {
+            errors.push(format!(
+                "line {at}: {key}: \"{}\" is not a number",
+                value.trim()
+            ));
+            continue;
+        };
+        if !v.is_finite() || v < 0.0 {
+            errors.push(format!("line {at}: {key}: must be 0 or more"));
+            continue;
+        }
+        if let Err(e) = set(&mut t, section, key, v) {
+            errors.push(format!("line {at}: {e}"));
+        }
+    }
+    if errors.is_empty() {
+        Ok(t)
+    } else {
+        Err(errors)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Section {
+    None,
+    Bad,
+    Rules,
+    Lines,
+    Unit(UnitKind),
+    Weapon(WeaponKind),
+    Structure(StructKind),
+}
+
+impl Section {
+    fn from(head: &str) -> Section {
+        match head.split_once('.') {
+            None if head == "rules" => Section::Rules,
+            None if head == "lines" => Section::Lines,
+            Some(("unit", n)) => UnitKind::from_name(n).map_or(Section::Bad, Section::Unit),
+            Some(("weapon", n)) => WeaponKind::ALL
+                .into_iter()
+                .find(|w| w.key() == n)
+                .map_or(Section::Bad, Section::Weapon),
+            Some(("structure", n)) => {
+                StructKind::from_name(n).map_or(Section::Bad, Section::Structure)
+            }
+            _ => Section::Bad,
+        }
+    }
+}
+
+fn set(t: &mut Tuning, section: Section, key: &str, v: f32) -> Result<(), String> {
+    let unknown = || format!("unknown key {key}");
+    match section {
+        Section::None => return Err(format!("{key} comes before any [section]")),
+        // Already reported at the header.
+        Section::Bad => return Ok(()),
+        Section::Rules => match key {
+            "extraction_target" => t.extraction_target = v,
+            "stable_waves" => t.stable_waves = (v.round() as u32).max(1),
+            "stable_losses" => t.stable_losses = v.round() as u32,
+            _ => return Err(unknown()),
+        },
+        Section::Lines => match key {
+            "wall_ore_per_m" => t.wall_ore_per_m = v,
+            "conveyor_ore_per_m" => t.belt_ore_per_m = v,
+            "trench_ore_per_m" => t.trench_ore_per_m = v,
+            "mine_ore" => t.mine_ore = v,
+            _ => return Err(unknown()),
+        },
+        Section::Unit(k) => {
+            let i = k as usize;
+            let st = &mut t.units[i];
+            match key {
+                "speed" => st.speed = v,
+                "radius" => {
+                    if v > MAX_UNIT_RADIUS || v == 0.0 {
+                        return Err(format!(
+                            "radius: must be above 0 and at most {MAX_UNIT_RADIUS}"
+                        ));
+                    }
+                    st.radius = v;
+                }
+                "turn_rate" => st.turn_rate = v,
+                "hp" => st.max_hp = v.max(1.0),
+                "ore" => t.unit_cost[i].0 = v,
+                "crystals" => t.unit_cost[i].1 = v,
+                "build_s" => t.unit_cost[i].2 = v,
+                "magazine" => t.magazine[i] = v,
+                _ => return Err(unknown()),
+            }
+        }
+        Section::Weapon(w) => {
+            let st = &mut t.weapons[w as usize];
+            match key {
+                "range" => st.range = v,
+                "min_range" => st.min_range = v,
+                "rate" => st.rate = v,
+                "damage" => st.damage = v,
+                "splash" => st.splash = v,
+                "speed" => st.speed = v,
+                "flight" => st.flight = v,
+                "turn_rate" => st.turn_rate = v,
+                "sweep" => st.sweep = v,
+                _ => return Err(unknown()),
+            }
+        }
+        Section::Structure(k) => {
+            let i = k as usize;
+            match key {
+                "hp" => t.struct_hp[i] = v.max(1.0),
+                "ore" if !k.costs_by_line() => t.struct_ore[i] = v,
+                "crystals" if !k.costs_by_line() => t.struct_crystals[i] = v,
+                "ore" | "crystals" => {
+                    return Err(format!(
+                        "{} costs by length or mine count: set it under [lines]",
+                        k.name()
+                    ))
+                }
+                _ => return Err(unknown()),
+            }
+        }
+    }
+    Ok(())
+}
+
+static CURRENT: AtomicPtr<Tuning> = AtomicPtr::new(std::ptr::null_mut());
+static INIT: Once = Once::new();
+
+/// The current table.
+#[inline]
+pub fn get() -> &'static Tuning {
+    let mut p = CURRENT.load(Ordering::Acquire);
+    if p.is_null() {
+        INIT.call_once(|| {
+            let _ = CURRENT.compare_exchange(
+                std::ptr::null_mut(),
+                Box::into_raw(Box::new(Tuning::defaults())),
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
+        });
+        p = CURRENT.load(Ordering::Acquire);
+    }
+    // SAFETY: every pointer stored in CURRENT comes from Box::into_raw and is
+    // never freed (a replaced table is leaked: reloads are rare and a table
+    // is a few kilobytes), so it lives for the rest of the process.
+    unsafe { &*p }
+}
+
+/// Makes `t` the current table for the whole process.
+pub fn install(t: Tuning) {
+    get();
+    CURRENT.store(Box::into_raw(Box::new(t)), Ordering::Release);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_round_trip_through_the_file() {
+        let d = Tuning::defaults();
+        assert_eq!(parse(&d.to_toml()).unwrap(), d);
+        assert_eq!(parse("").unwrap(), d);
+    }
+
+    #[test]
+    fn shipped_file_parses() {
+        let text = include_str!("../../../game/data/tuning.toml");
+        if let Err(e) = parse(text) {
+            panic!("{}", e.join("\n"));
+        }
+    }
+
+    #[test]
+    fn keys_override_defaults() {
+        let t = parse(
+            "[unit.drone]\nspeed = 7.5 # faster\n\n[weapon.machine_gun]\ndamage = 12\n\
+             [structure.mortar]\nore = 200\n[rules]\nstable_waves = 3\n[lines]\nmine_ore = 5\n",
+        )
+        .unwrap();
+        assert_eq!(t.units[UnitKind::Drone as usize].speed, 7.5);
+        assert_eq!(t.weapons[WeaponKind::MachineGun as usize].damage, 12.0);
+        assert_eq!(t.struct_ore[StructKind::Mortar as usize], 200.0);
+        assert_eq!(t.stable_waves, 3);
+        assert_eq!(t.mine_ore, 5.0);
+        // Untouched keys keep their defaults.
+        let d = Tuning::defaults();
+        assert_eq!(
+            t.units[UnitKind::Walker as usize],
+            d.units[UnitKind::Walker as usize]
+        );
+    }
+
+    #[test]
+    fn errors_name_the_line_and_change_nothing() {
+        let e = parse("[unit.drone]\nspeed = fast\n[unit.dragon]\nhp = 1\n[weapon.mortar]\nreach = 3\n[unit.walker]\nradius = 4\n[structure.wall]\nore = 1\n")
+            .unwrap_err();
+        assert_eq!(e.len(), 5, "{e:?}");
+        assert!(e[0].starts_with("line 2:"), "{}", e[0]);
+        assert!(e[1].contains("[unit.dragon]"), "{}", e[1]);
+        assert!(e[2].contains("reach"), "{}", e[2]);
+        assert!(e[3].contains("radius"), "{}", e[3]);
+        assert!(e[4].contains("[lines]"), "{}", e[4]);
+        assert!(parse("speed = 1\n").is_err());
+        assert!(parse("[rules]\nextraction_target = -5\n").is_err());
+    }
+
+    /// Writes the shipped file from the defaults:
+    /// `cargo test -p game-core write_tuning_file -- --ignored`.
+    #[test]
+    #[ignore]
+    fn write_tuning_file() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../game/data/tuning.toml");
+        std::fs::write(path, Tuning::defaults().to_toml()).unwrap();
+    }
+}
