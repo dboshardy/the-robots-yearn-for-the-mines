@@ -43,6 +43,7 @@ pub struct Battle {
     /// Name and fixed landing site of the running mission (see `start_mission`).
     mission: String,
     mission_site: i64,
+    paused: bool,
     base: Base<RefCounted>,
 }
 
@@ -83,6 +84,7 @@ impl Battle {
         self.snap = None;
         self.seen_at = None;
         self.speed = 1;
+        self.paused = false;
         self.seed = seed;
         self.mission = String::new();
         self.mission_site = 0;
@@ -107,6 +109,7 @@ impl Battle {
         self.snap = None;
         self.seen_at = None;
         self.speed = 1;
+        self.paused = false;
         self.seed = m.seed as i64;
         self.mission = m.name.clone();
         self.mission_site = m.site as i64;
@@ -1809,7 +1812,27 @@ impl Battle {
         true
     }
 
+    /// Stops or resumes the game. Commands sent while paused apply on resume.
+    #[func]
+    fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+        if let Some(r) = &self.runner {
+            r.send(Control::SetPaused(paused));
+        }
+    }
+
+    #[func]
+    fn is_paused(&self) -> bool {
+        self.paused
+    }
+
     /// Game speed: 1, 2 or 3.
+    #[func]
+    fn speed(&self) -> i64 {
+        self.speed as i64
+    }
+
+    /// Sets the game speed: 1, 2 or 3.
     #[func]
     fn set_speed(&mut self, speed: i64) {
         self.speed = speed.clamp(1, 3) as u32;

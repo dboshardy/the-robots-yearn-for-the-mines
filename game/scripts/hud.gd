@@ -180,6 +180,8 @@ func _draw_top(font: Font, s: Dictionary) -> void:
 	var ammo_cap: float = maxf(float(s.ammo_cap), 1.0)
 	var line := "Ore %d / %d    Crystals %d    Ammunition %d%%" % [
 		int(s.ore), int(s.extraction_target), int(s.crystals), roundi(float(s.ammo) / ammo_cap * 100.0)]
+	if battle.speed() > 1:
+		line += "    Speed x%d" % battle.speed()
 	if bool(s.debug):
 		line += "    DEBUG MODE"
 	var wave := ""

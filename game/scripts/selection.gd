@@ -91,7 +91,9 @@ func _unhandled_input(event: InputEvent) -> void:
 					if c != null:
 						_marker(c, HOLD_COLOR)
 			KEY_ESCAPE:
-				selected.clear()
+				if not selected.is_empty():
+					selected.clear()
+					get_viewport().set_input_as_handled()
 
 
 func _process(delta: float) -> void:

@@ -25,6 +25,9 @@ pub enum Control {
     Command(Command),
     /// Game speed multiplier: 1, 2 or 3.
     SetSpeed(u32),
+    /// Stop or resume ticking. Commands sent while paused wait and apply,
+    /// in order, when play resumes.
+    SetPaused(bool),
 }
 
 pub struct Runner {
@@ -154,13 +157,29 @@ fn run(
         .build()
         .expect("build worker pool");
     let mut speed = 1u32;
+    let mut paused = false;
+    let mut held: Vec<Command> = Vec::new();
     let mut next = Instant::now();
     while !stop.load(Ordering::Relaxed) {
         for c in rx.try_iter() {
             match c {
+                Control::Command(cmd) if paused => held.push(cmd),
                 Control::Command(cmd) => world.apply(&cmd),
                 Control::SetSpeed(s) => speed = s.clamp(1, 3),
+                Control::SetPaused(p) => {
+                    paused = p;
+                    if !p {
+                        for cmd in held.drain(..) {
+                            world.apply(&cmd);
+                        }
+                        next = Instant::now();
+                    }
+                }
             }
+        }
+        if paused {
+            std::thread::sleep(Duration::from_millis(10));
+            continue;
         }
         let snap = pool.install(|| {
             let times = step(&mut world);
@@ -213,5 +232,33 @@ mod tests {
             assert!(Instant::now() < deadline, "no snapshot with units");
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn pause_stops_ticks_and_holds_commands() {
+        let r = Runner::start(9, 2);
+        let wait = |f: &dyn Fn(&Snapshot) -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !f(&r.latest()) {
+                assert!(Instant::now() < deadline, "timed out");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        wait(&|s| s.tick >= 2);
+        r.send(Control::SetPaused(true));
+        std::thread::sleep(Duration::from_millis(60));
+        let at = r.latest().tick;
+        r.command(Command::Spawn {
+            kind: UnitKind::Drone,
+            center: V2::new(50.0, 0.0),
+            count: 10,
+            spread: 5.0,
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        let s = r.latest();
+        assert_eq!(s.tick, at, "ticked while paused");
+        assert_eq!(s.hive_units, 0, "applied a command while paused");
+        r.send(Control::SetPaused(false));
+        wait(&|s| s.tick > at && s.hive_units == 10);
     }
 }

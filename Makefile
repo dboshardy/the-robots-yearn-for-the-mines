@@ -171,6 +171,9 @@ shot: build game/.godot/extension_list.cfg $(CLASS_CACHE) ## Screenshot after 4,
 smoke: build game/.godot/extension_list.cfg $(CLASS_CACHE) ## Run the game headless for 60 ticks with 4,000 drones and print stats
 	"$(GODOT)" --headless --path game -- --smoke --wave=4000 --ticks=60
 
+mission-sim: ## Play the first mission headless at full speed (about 30 s), print the course of the battle
+	$(CARGO) test --release -p game-core --test mission_sim -- --ignored --nocapture --test-threads=1
+
 ci: fmt-check lint test build ## What CI runs
 
 clean: ## Remove build output
