@@ -10,6 +10,10 @@
 //! strings and lists of numbers (`[1, 2, 4]`). Every key is optional: a
 //! missing key keeps the value of a generated battle ([`Mission::seeded`]).
 //! Unknown sections or keys and bad values are errors.
+//!
+//! `[hive]` takes `<kind>_from_wave` and `<kind>_per_drones` for every
+//! enemy kind but drones and nests (breacher, warrior, tunneler, strider,
+//! colossus): from that wave on, one per that many drones joins each wave.
 
 use crate::kinds::UnitKind;
 use crate::math::V2;
@@ -211,18 +215,22 @@ fn set(
                     }
                     _ => return Err("expected a list of sizes, such as [1, 2, 4]".into()),
                 },
-                "breacher_from_wave" | "warrior_from_wave" | "tunneler_from_wave" => {
-                    let kind = mix_kind(key);
-                    let w = num(&v)? as u32;
-                    for e in h.mix.iter_mut().filter(|e| e.1 == kind) {
-                        e.0 = w;
+                k if k.ends_with("_from_wave") || k.ends_with("_per_drones") => {
+                    let (name, field) = k
+                        .rsplit_once("_from_wave")
+                        .map_or_else(|| (k.trim_end_matches("_per_drones"), 2), |(n, _)| (n, 0));
+                    let kind = mix_kind(name).ok_or("unknown unit kind")?;
+                    let n = num(&v)? as u32;
+                    if !h.mix.iter().any(|e| e.1 == kind) {
+                        // Off until both keys are given: from no wave, one per 50.
+                        h.mix.push((u32::MAX, kind, 50));
                     }
-                }
-                "breacher_per_drones" | "warrior_per_drones" | "tunneler_per_drones" => {
-                    let kind = mix_kind(key);
-                    let d = (num(&v)? as u32).max(1);
                     for e in h.mix.iter_mut().filter(|e| e.1 == kind) {
-                        e.2 = d;
+                        if field == 0 {
+                            e.0 = n;
+                        } else {
+                            e.2 = n.max(1);
+                        }
                     }
                 }
                 _ => return unknown(),
@@ -255,12 +263,10 @@ fn set(
     Ok(())
 }
 
-fn mix_kind(key: &str) -> UnitKind {
-    match key.split('_').next() {
-        Some("breacher") => UnitKind::Breacher,
-        Some("warrior") => UnitKind::Warrior,
-        _ => UnitKind::Tunneler,
-    }
+/// Enemy kinds that can join waves beside the drones.
+fn mix_kind(name: &str) -> Option<UnitKind> {
+    UnitKind::from_name(name)
+        .filter(|k| k.is_hive() && !matches!(k, UnitKind::Drone | UnitKind::Nest))
 }
 
 #[cfg(test)]

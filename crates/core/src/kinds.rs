@@ -38,10 +38,22 @@ pub enum UnitKind {
     /// Hive nest: a spawn node on the map. It never moves; destroying it
     /// stops its spawning (see `World::nests`).
     Nest = 10,
+    /// Ascendant strider: a tall shielded walker with a laser.
+    Strider = 11,
+    /// Ascendant colossus: a huge shielded walker with an energy cannon.
+    Colossus = 12,
+}
+
+/// Which enemy race a kind belongs to; Colony kinds have none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Race {
+    Colony,
+    Hive,
+    Ascendant,
 }
 
 impl UnitKind {
-    pub const ALL: [UnitKind; 11] = [
+    pub const ALL: [UnitKind; 13] = [
         UnitKind::Drone,
         UnitKind::Walker,
         UnitKind::Crew,
@@ -53,6 +65,8 @@ impl UnitKind {
         UnitKind::Warrior,
         UnitKind::Tunneler,
         UnitKind::Nest,
+        UnitKind::Strider,
+        UnitKind::Colossus,
     ];
     pub const COUNT: usize = Self::ALL.len();
 
@@ -77,6 +91,8 @@ impl UnitKind {
             UnitKind::Warrior => "warrior",
             UnitKind::Tunneler => "tunneler",
             UnitKind::Nest => "nest",
+            UnitKind::Strider => "strider",
+            UnitKind::Colossus => "colossus",
         }
     }
 
@@ -91,6 +107,8 @@ impl UnitKind {
             UnitKind::Bot | UnitKind::Scout => None,
             UnitKind::AntiSwarm => Some(WeaponKind::Scatter),
             UnitKind::HeavyWalker => Some(WeaponKind::Lance),
+            UnitKind::Strider => Some(WeaponKind::Laser),
+            UnitKind::Colossus => Some(WeaponKind::EnergyCannon),
         }
     }
 
@@ -140,6 +158,19 @@ impl UnitKind {
         self.stats().team == Team::Hive
     }
 
+    pub fn race(self) -> Race {
+        match self {
+            UnitKind::Strider | UnitKind::Colossus => Race::Ascendant,
+            k if k.is_hive() => Race::Hive,
+            _ => Race::Colony,
+        }
+    }
+
+    /// Ascendant kinds: shielded, fire from range (see `World::ascendant_fire`).
+    pub fn is_ascendant(self) -> bool {
+        matches!(self, UnitKind::Strider | UnitKind::Colossus)
+    }
+
     pub fn stats(self) -> &'static KindStats {
         &crate::tuning::get().units[self as usize]
     }
@@ -156,6 +187,12 @@ pub struct KindStats {
     /// Radians per second.
     pub turn_rate: f32,
     pub max_hp: f32,
+    /// Damage taken off each hit to the hull, after shields (see `World::hurt`).
+    pub armor: f32,
+    /// Shield points, and their regeneration per second once the unit has
+    /// not been hit for `SHIELD_WAIT_S`.
+    pub shield: f32,
+    pub shield_regen: f32,
 }
 
 pub(crate) const DEFAULT_STATS: [KindStats; UnitKind::COUNT] = [
@@ -165,6 +202,9 @@ pub(crate) const DEFAULT_STATS: [KindStats; UnitKind::COUNT] = [
         radius: 0.45,
         turn_rate: 10.0,
         max_hp: 20.0,
+        armor: 0.0,
+        shield: 0.0,
+        shield_regen: 0.0,
     },
     KindStats {
         team: Team::Colony,
@@ -172,6 +212,9 @@ pub(crate) const DEFAULT_STATS: [KindStats; UnitKind::COUNT] = [
         radius: 1.6,
         turn_rate: 3.0,
         max_hp: 600.0,
+        armor: 0.0,
+        shield: 0.0,
+        shield_regen: 0.0,
     },
     KindStats {
         team: Team::Colony,
@@ -179,6 +222,9 @@ pub(crate) const DEFAULT_STATS: [KindStats; UnitKind::COUNT] = [
         radius: 0.4,
         turn_rate: 8.0,
         max_hp: 40.0,
+        armor: 0.0,
+        shield: 0.0,
+        shield_regen: 0.0,
     },
     KindStats {
         team: Team::Colony,
@@ -186,6 +232,9 @@ pub(crate) const DEFAULT_STATS: [KindStats; UnitKind::COUNT] = [
         radius: 0.5,
         turn_rate: 8.0,
         max_hp: 80.0,
+        armor: 0.0,
+        shield: 0.0,
+        shield_regen: 0.0,
     },
     KindStats {
         team: Team::Colony,
@@ -193,6 +242,9 @@ pub(crate) const DEFAULT_STATS: [KindStats; UnitKind::COUNT] = [
         radius: 0.7,
         turn_rate: 8.0,
         max_hp: 120.0,
+        armor: 0.0,
+        shield: 0.0,
+        shield_regen: 0.0,
     },
     KindStats {
         team: Team::Colony,
@@ -200,6 +252,9 @@ pub(crate) const DEFAULT_STATS: [KindStats; UnitKind::COUNT] = [
         radius: 1.1,
         turn_rate: 4.0,
         max_hp: 350.0,
+        armor: 0.0,
+        shield: 0.0,
+        shield_regen: 0.0,
     },
     KindStats {
         team: Team::Colony,
@@ -207,6 +262,9 @@ pub(crate) const DEFAULT_STATS: [KindStats; UnitKind::COUNT] = [
         radius: 2.2,
         turn_rate: 2.0,
         max_hp: 1500.0,
+        armor: 0.0,
+        shield: 0.0,
+        shield_regen: 0.0,
     },
     // Breacher: a swollen drone, quick, fragile.
     KindStats {
@@ -215,6 +273,9 @@ pub(crate) const DEFAULT_STATS: [KindStats; UnitKind::COUNT] = [
         radius: 0.8,
         turn_rate: 8.0,
         max_hp: 70.0,
+        armor: 0.0,
+        shield: 0.0,
+        shield_regen: 0.0,
     },
     // Warrior: big, slower than drones; the horde around it keeps its pace.
     KindStats {
@@ -223,6 +284,9 @@ pub(crate) const DEFAULT_STATS: [KindStats; UnitKind::COUNT] = [
         radius: 1.2,
         turn_rate: 5.0,
         max_hp: 500.0,
+        armor: 0.0,
+        shield: 0.0,
+        shield_regen: 0.0,
     },
     // Tunneler: armored digger.
     KindStats {
@@ -231,6 +295,9 @@ pub(crate) const DEFAULT_STATS: [KindStats; UnitKind::COUNT] = [
         radius: 1.1,
         turn_rate: 4.0,
         max_hp: 300.0,
+        armor: 0.0,
+        shield: 0.0,
+        shield_regen: 0.0,
     },
     // Nest: a fixed Hive spawn node. The radius is the largest the
     // separation grid allows; the model is drawn wider.
@@ -240,8 +307,36 @@ pub(crate) const DEFAULT_STATS: [KindStats; UnitKind::COUNT] = [
         radius: 2.2,
         turn_rate: 0.0,
         max_hp: NEST_HP,
+        armor: 0.0,
+        shield: 0.0,
+        shield_regen: 0.0,
+    },
+    // Strider: tall, armored, shielded; stops to fire its laser.
+    KindStats {
+        team: Team::Hive,
+        speed: 3.0,
+        radius: 1.6,
+        turn_rate: 3.0,
+        max_hp: 900.0,
+        armor: 9.0,
+        shield: 500.0,
+        shield_regen: 25.0,
+    },
+    // Colossus: the largest walker the separation grid allows.
+    KindStats {
+        team: Team::Hive,
+        speed: 2.0,
+        radius: 2.2,
+        turn_rate: 1.5,
+        max_hp: 3200.0,
+        armor: 16.0,
+        shield: 1500.0,
+        shield_regen: 60.0,
     },
 ];
+
+/// Seconds without a hit before a shield regenerates.
+pub const SHIELD_WAIT_S: f32 = 3.0;
 
 /// Hit points of a Hive nest.
 pub const NEST_HP: f32 = 6000.0;

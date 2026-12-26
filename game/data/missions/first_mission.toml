@@ -37,6 +37,12 @@ warrior_from_wave = 4
 warrior_per_drones = 25
 tunneler_from_wave = 5
 tunneler_per_drones = 30
+# The Ascendant: shielded walkers that machine guns barely scratch. Heavy
+# guns (autocannon, heavy cannon) and energy weapons break them.
+strider_from_wave = 8
+strider_per_drones = 40
+colossus_from_wave = 12
+colossus_per_drones = 150
 
 # Hive nests: each spawns waves; destroying all of them wins by Conquest.
 # Remove every [nest.N] to place 2 to 4 nests from the seed instead.

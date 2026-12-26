@@ -92,6 +92,10 @@ pub enum Command {
     Demolish(u32),
     /// The milestone 2 test base around the Core: a wall ring with guns.
     Fortress,
+    /// The milestone 6 test line toward the nearest nest: machine guns, and
+    /// with `true` also lancers, arc projectors and a heavy cannon. All
+    /// built; guns never run dry.
+    TestLine(bool),
     /// Land the colony at a site (index into the map's sites).
     Land(usize),
     /// Debug mode: endless resources and instant construction.

@@ -18,6 +18,7 @@ const C_S1 := Color("#338ced")
 const C_S2 := Color("#e76624")
 const KIND_NAMES := {
 	"drone": "Drones", "breacher": "Breachers", "warrior": "Warriors", "tunneler": "Tunnelers",
+	"strider": "Striders", "colossus": "Colossi",
 	"nest": "Nests", "walker": "Walkers", "crew": "Crew", "builder_bot": "Builder bots",
 	"scout": "Scouts", "anti_swarm": "Anti-swarm units", "heavy_walker": "Heavy walkers",
 }

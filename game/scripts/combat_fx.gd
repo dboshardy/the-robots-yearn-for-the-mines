@@ -34,10 +34,21 @@ const WIRE := 11
 const SPIT := 12
 const BURST := 13
 const MINE := 14
+const LASER := 15
+const ENERGY_CANNON := 16
+const LANCER := 17
+const ARC := 18
+const HEAVY_CANNON := 19
+const LASER_MINE := 20
+const ARC_MINE := 21
+## Beams: drawn the whole way at once for a moment.
+const BEAMS := [LASER, LANCER, ARC]
+const ASCENDANT := ["strider", "colossus"]
 ## Hive unit kinds (game_core::kinds::UnitKind) and how big their deaths are.
-const HIVE_SIZE := {"drone": 1.0, "breacher": 1.2, "warrior": 2.2, "tunneler": 2.0, "nest": 4.0}
+const HIVE_SIZE := {"drone": 1.0, "breacher": 1.2, "warrior": 2.2, "tunneler": 2.0, "nest": 4.0,
+	"strider": 3.0, "colossus": 5.0}
 # Speeds for tracer travel, m/s (rounds in the core use the same).
-const SPEED := {0: 260.0, 1: 140.0, 3: 120.0, 4: 200.0, 6: 150.0, 7: 180.0, 12: 35.0}
+const SPEED := {0: 260.0, 1: 140.0, 3: 120.0, 4: 200.0, 6: 150.0, 7: 180.0, 12: 35.0, 16: 45.0, 19: 110.0}
 const TRACER_COLOR := {
 	0: Color(1.0, 0.85, 0.35),
 	1: Color(1.0, 0.55, 0.2),
@@ -46,6 +57,11 @@ const TRACER_COLOR := {
 	6: Color(1.0, 0.75, 0.4),
 	7: Color(0.6, 0.9, 1.0),
 	12: Color(0.75, 1.0, 0.3),
+	15: Color(0.45, 0.9, 1.0),
+	16: Color(0.5, 0.95, 1.0),
+	17: Color(0.55, 0.75, 1.0),
+	18: Color(0.75, 0.65, 1.0),
+	19: Color(1.0, 0.6, 0.25),
 }
 
 ## Fog of war bytes from the core (empty: fog off) and cells per side.
@@ -54,7 +70,7 @@ var fog := PackedByteArray()
 var fog_n := 0
 const FOG_CELL := 4.0
 
-var _tracers: Array = []  # [from, to, age, life, color]
+var _tracers: Array = []  # [from, to, age, life, color, beam]
 var _bits: Array = []  # [pos, vel, age, life, size, color, gravity]
 var _corpses: Array = []  # [transform, birth time]
 var _corpse_head := 0
@@ -137,6 +153,9 @@ func consume(battle: Battle) -> void:
 		if alerts and type in [2, 3, 7, 8, 10, 11, 12, 13]:
 			alerts.on_event(type, sub, a, e[i + 9])
 		match type:
+			14:
+				if _seen(a):
+					_shield(a, e[i + 8], sub == 1)
 			0:
 				_shot(sub, a, b)
 			1:
@@ -172,7 +191,17 @@ func _shot(weapon: int, from: Vector3, to: Vector3) -> void:
 	# Muzzle flash: a short bright blob.
 	if weapon == SPIT:
 		if _seen(from) and _tracers.size() < MAX_TRACERS:
-			_tracers.append([from, to, 0.0, maxf(from.distance_to(to) / 35.0, 0.05), TRACER_COLOR[SPIT]])
+			_tracers.append([from, to, 0.0, maxf(from.distance_to(to) / 35.0, 0.05), TRACER_COLOR[SPIT], false])
+		return
+	if weapon in BEAMS:
+		if (_seen(from) or _seen(to)) and _tracers.size() < MAX_TRACERS:
+			_tracers.append([from, to, 0.0, 0.14, TRACER_COLOR[weapon], true])
+			_add_bit(from, Vector3.ZERO, 0.1, 0.5, TRACER_COLOR[weapon], false)
+		return
+	if weapon == ENERGY_CANNON:
+		if (_seen(from) or _seen(to)) and _tracers.size() < MAX_TRACERS:
+			_add_bit(from, Vector3.ZERO, 0.2, 1.4, TRACER_COLOR[weapon], false)
+			_tracers.append([from, to, 0.0, maxf(from.distance_to(to) / 45.0, 0.05), TRACER_COLOR[weapon], false])
 		return
 	var flash := Color(1.0, 0.9, 0.5) if weapon != MORTAR else Color(1.0, 0.7, 0.35)
 	_add_bit(from, Vector3.ZERO, 0.06, 0.55 if weapon != RIFLE else 0.3, flash, false)
@@ -187,10 +216,12 @@ func _shot(weapon: int, from: Vector3, to: Vector3) -> void:
 		# A spread of pellets.
 		for k in 3:
 			var off := Vector3(randf_range(-1.2, 1.2), 0, randf_range(-1.2, 1.2))
-			_tracers.append([from, to + off, 0.0, maxf(from.distance_to(to) / 150.0, 0.04), TRACER_COLOR[SCATTER]])
+			_tracers.append([from, to + off, 0.0, maxf(from.distance_to(to) / 150.0, 0.04), TRACER_COLOR[SCATTER], false])
 		return
 	var life := maxf(from.distance_to(to) / float(SPEED.get(weapon, 200.0)), 0.04)
-	_tracers.append([from, to, 0.0, life, TRACER_COLOR.get(weapon, Color.WHITE)])
+	if weapon == HEAVY_CANNON:
+		_add_bit(from, Vector3.ZERO, 0.12, 1.4, Color(1.0, 0.8, 0.45), false)
+	_tracers.append([from, to, 0.0, life, TRACER_COLOR.get(weapon, Color.WHITE), false])
 
 
 func _impact(weapon: int, at: Vector3) -> void:
@@ -220,6 +251,24 @@ func _impact(weapon: int, at: Vector3) -> void:
 			Explosion.spawn(self, at + Vector3(0, 0.8, 0), 1.0,
 				[P.HIVE_GLOW, Color(0.32, 0.29, 0.26)], at.y)
 			_sparks(at, 12, P.HIVE_GLOW, 10.0)
+		LASER, LANCER:
+			_sparks(at, 5, TRACER_COLOR[weapon], 4.0)
+		ARC:
+			_sparks(at, 14, TRACER_COLOR[ARC], 7.0)
+		ENERGY_CANNON:
+			Explosion.spawn(self, at + Vector3(0, 0.6, 0), 0.9, [P.ASC_GLOW, Color(0.32, 0.29, 0.26)], at.y)
+			_sparks(at, 10, P.ASC_GLOW, 8.0)
+		HEAVY_CANNON:
+			Explosion.spawn(self, at + Vector3(0, 0.6, 0), 1.0, [Color(0.32, 0.29, 0.26), Color(0.22, 0.18, 0.14)], at.y)
+			_sparks(at, 10, Color(1.0, 0.75, 0.3), 12.0)
+		LASER_MINE:
+			# A beam straight up from the ground.
+			_tracers.append([at, at + Vector3(0, 9, 0), 0.0, 0.25, TRACER_COLOR[LANCER], true])
+			_sparks(at + Vector3(0, 1.5, 0), 8, TRACER_COLOR[LANCER], 5.0)
+		ARC_MINE:
+			for k in 16:
+				var d := Vector3.FORWARD.rotated(Vector3.UP, TAU * k / 16.0)
+				_add_bit(at + Vector3(0, 0.5, 0), d * 14.0, 0.4, 0.3, TRACER_COLOR[ARC], false)
 		MINE:
 			# A buried charge: a dirt column.
 			Explosion.spawn(self, at + Vector3(0, 0.3, 0), 0.8, [Color(0.32, 0.29, 0.26), Color(0.22, 0.18, 0.14)], at.y)
@@ -273,6 +322,15 @@ func _unit_died(kind: int, at: Vector3, heading: float, weapon: int) -> void:
 		return
 	var chit := P.HIVE_CHITIN
 	var glow := P.HIVE_GLOW
+	if name in ASCENDANT:
+		# Shell plates thrown off, a flash of its light.
+		var size: float = HIVE_SIZE[name]
+		Explosion.spawn(self, at + Vector3(0, 0.8 * size, 0), 0.4 * size, [P.ASC_GLOW, P.ASC_DARK], at.y)
+		for k in int(6 * size):
+			var v := Vector3(randf_range(-1, 1), randf_range(0.8, 1.6), randf_range(-1, 1)) * 4.0 * size
+			_add_bit(at + Vector3(0, 0.9 * size, 0), v, 1.4, 0.3 * size, P.ASC_SHELL if k % 2 else P.ASC_DARK, true)
+		_sparks(at + Vector3(0, size, 0), int(5 * size), P.ASC_GLOW, 6.0)
+		return
 	if name != "drone":
 		# Specialists: a burst of chunks sized to the body; breachers go off.
 		var size: float = HIVE_SIZE[name]
@@ -300,6 +358,20 @@ func _unit_died(kind: int, at: Vector3, heading: float, weapon: int) -> void:
 				var v := Vector3(randf_range(-1, 1), randf_range(0.5, 1.0), randf_range(-1, 1)) * 3.0
 				_add_bit(at + Vector3(0, 0.4, 0), v, 0.8, 0.18, chit if k else glow, true)
 	_add_corpse(at, heading)
+
+
+## An Ascendant shield: a few glints on its surface when hit; a burst of
+## light outward when it goes down.
+func _shield(at: Vector3, radius: float, down: bool) -> void:
+	var r := radius * 1.5 + 0.5
+	if down:
+		for k in 28:
+			var d := Vector3(randf_range(-1, 1), randf_range(-0.4, 1), randf_range(-1, 1)).normalized()
+			_add_bit(at + d * r, d * 6.0, 0.5, 0.45, P.ASC_GLOW, false)
+		return
+	for k in 2:
+		var d := Vector3(randf_range(-1, 1), randf_range(-0.2, 1), randf_range(-1, 1)).normalized()
+		_add_bit(at + d * r, Vector3.ZERO, 0.18, 0.7, Color(P.ASC_GLOW, 0.8), false)
 
 
 func _structure_died(kind: String, at: Vector3) -> void:
@@ -367,8 +439,9 @@ func _process(delta: float) -> void:
 		if dist < 0.01:
 			k += 1
 			continue
-		var length := minf(3.0, dist)
-		var head: Vector3 = from + dir * (float(t[2]) / float(t[3]))
+		var beam: bool = t[5]
+		var length := dist if beam else minf(3.0, dist)
+		var head: Vector3 = to if beam else from + dir * (float(t[2]) / float(t[3]))
 		var basis := Basis.looking_at(dir / dist, Vector3.UP if absf(dir.y) < dist * 0.99 else Vector3.RIGHT)
 		basis = basis.scaled(Vector3(1, 1, length))
 		_tracer_mm.set_instance_transform(live, Transform3D(basis, head - dir / dist * length * 0.5))

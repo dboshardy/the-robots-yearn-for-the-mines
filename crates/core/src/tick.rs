@@ -280,6 +280,7 @@ pub fn step(world: &mut World) -> StageTimes {
     // Workers take jobs, deliver kits and repair; crew flee (serial, cheap).
     world.workers_step();
     world.hive_fire();
+    world.ascendant_fire();
     let t1 = Instant::now();
     times.grid = ms(t0, t1);
 
@@ -434,6 +435,14 @@ pub fn step(world: &mut World) -> StageTimes {
                     }
                 };
 
+                // The Ascendant stand still while they have a target in range.
+                let ascendant = kind.is_ascendant();
+                let goal = if ascendant && u.target[i] != 0 {
+                    None
+                } else {
+                    goal
+                };
+
                 // Separation, and for drones the nearest Colony unit in
                 // claw reach, in one pass over the neighbors.
                 let mut push = V2::ZERO;
@@ -508,7 +517,7 @@ pub fn step(world: &mut World) -> StageTimes {
                 }
                 let mut cooldown = u.cooldown[i];
                 let mut hit = Strike::None;
-                if hive {
+                if hive && !ascendant {
                     cooldown = (cooldown - TICK_DT).max(0.0);
                     if engaged != Strike::None && cooldown == 0.0 {
                         hit = engaged;
@@ -682,7 +691,8 @@ fn combat(world: &mut World, steered: &[Steer]) {
         let at = match s.hit {
             Strike::None => continue,
             Strike::Unit(j) => {
-                world.units.hp[j] -= damage * world.cover_at(world.units.pos[j]);
+                let cover = world.cover_at(world.units.pos[j]);
+                world.units.hurt(j, damage * cover, WeaponKind::Claws);
                 world.units.pos[j]
             }
             Strike::Structure(id) => {
@@ -713,8 +723,9 @@ fn combat(world: &mut World, steered: &[Steer]) {
                 }
                 // An electrified wall shocks what strikes it.
                 if shock {
-                    world.units.hp[i] -= WeaponKind::Shock.stats().damage;
-                    world.units.last_hit[i] = WeaponKind::Shock;
+                    world
+                        .units
+                        .hurt(i, WeaponKind::Shock.stats().damage, WeaponKind::Shock);
                 }
                 world.units.pos[i]
             }
@@ -901,28 +912,44 @@ fn combat(world: &mut World, steered: &[Steer]) {
         let ws = p.weapon.stats();
         let u = &mut world.units;
         if ws.splash > 0.0 {
+            // Enemy splash hurts the Colony; the Colony's hurts the enemy.
+            let victims = if p.weapon.hostile() {
+                Team::Colony
+            } else {
+                Team::Hive
+            };
             let mut hit = Vec::new();
             world.grid.for_each_near(p.to, ws.splash + 2.0, |j| {
                 let j = j as usize;
-                if j < u.len() && u.team[j] == Team::Hive && u.pos[j].dist(p.to) <= ws.splash {
+                if j < u.len() && u.team[j] == victims && u.pos[j].dist(p.to) <= ws.splash {
                     hit.push(j);
                 }
             });
             for j in hit {
-                u.hp[j] -= p.damage;
-                u.last_hit[j] = p.weapon;
+                let cover = if victims == Team::Colony {
+                    world.cover_at(world.units.pos[j])
+                } else {
+                    1.0
+                };
+                world.units.hurt(j, p.damage * cover, p.weapon);
+            }
+            // An enemy blast also strikes the structure it was aimed at.
+            if p.structure != 0 {
+                if let Some(Some(st)) = world.structures.get_mut(p.structure as usize - 1) {
+                    st.hp -= p.damage / st.mods.armor;
+                }
+            }
+        } else if p.structure != 0 {
+            // Checked before the unit target: a shot at a structure carries
+            // target 0, which is also the id of the first unit ever spawned.
+            if let Some(Some(st)) = world.structures.get_mut(p.structure as usize - 1) {
+                st.hp -= p.damage / st.mods.armor;
             }
         } else if let Some(j) = u.index_of(UnitId::from_bits(p.target)) {
             let pos = u.pos[j];
             let colony = u.team[j] == Team::Colony;
             let cover = if colony { world.cover_at(pos) } else { 1.0 };
-            let u = &mut world.units;
-            u.hp[j] -= p.damage * cover;
-            u.last_hit[j] = p.weapon;
-        } else if p.structure != 0 {
-            if let Some(Some(st)) = world.structures.get_mut(p.structure as usize - 1) {
-                st.hp -= p.damage / st.mods.armor;
-            }
+            world.units.hurt(j, p.damage * cover, p.weapon);
         }
         world.shell_tunnels(p.weapon, p.to, p.damage);
         let y = world.terrain.height_at(p.to) + if ws.splash > 0.0 { 0.0 } else { 0.5 };
@@ -988,6 +1015,7 @@ fn combat(world: &mut World, steered: &[Steer]) {
             world.remove_structure(id, true);
         }
     }
+    world.shields_step();
     world.victory_step();
     world.report_step();
 }

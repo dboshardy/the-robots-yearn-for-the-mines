@@ -197,11 +197,11 @@ func _counts() -> Dictionary:
 				out.drill += 1
 			"hub":
 				out.hub += 1
-			"machine_gun", "autocannon", "mortar":
+			"machine_gun", "autocannon", "mortar", "lancer", "arc_projector", "heavy_cannon":
 				out.gun += 1
 			"wall":
 				out.wall += 1
-			"trench", "mine_field":
+			"trench", "mine_field", "laser_field", "arc_field":
 				out.trench += 1
 			"seismic_sensor":
 				out.seismic += 1
