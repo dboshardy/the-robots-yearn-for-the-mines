@@ -195,9 +195,8 @@ impl World {
         for j in 0..self.units.len() {
             if self.units.team[j] == Team::Colony && self.units.pos[j].dist(at) <= r {
                 let cover = self.cover_at(self.units.pos[j]);
-                let u = &mut self.units;
-                u.hp[j] -= BREACH_UNIT_DAMAGE * cover;
-                u.last_hit[j] = WeaponKind::Burst;
+                self.units
+                    .hurt(j, BREACH_UNIT_DAMAGE * cover, WeaponKind::Burst);
             }
         }
         let y = self.terrain.height_at(at);

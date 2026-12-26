@@ -192,6 +192,7 @@ pub fn magazine(weapon: WeaponKind) -> f32 {
         WeaponKind::MachineGun => 900.0,
         WeaponKind::Autocannon => 400.0,
         WeaponKind::Mortar => 150.0,
+        WeaponKind::HeavyCannon => 120.0,
         _ => 0.0,
     }
 }
@@ -202,6 +203,7 @@ pub fn ammo_per_shot(weapon: WeaponKind) -> f32 {
         WeaponKind::MachineGun => 1.0,
         WeaponKind::Autocannon => 4.0,
         WeaponKind::Mortar => 12.0,
+        WeaponKind::HeavyCannon => 10.0,
         _ => 0.0,
     }
 }
@@ -962,7 +964,7 @@ impl World {
             },
             kind if kind.weapon().is_some() => {
                 let cap = magazine(kind.weapon().expect("armed"));
-                if item == Item::Ammo && (e.mag + AMMO_PER_CRATE <= cap || infinite) {
+                if item == Item::Ammo && cap > 0.0 && (e.mag + AMMO_PER_CRATE <= cap || infinite) {
                     e.mag = (e.mag + AMMO_PER_CRATE).min(cap);
                     true
                 } else {
@@ -1210,7 +1212,7 @@ impl World {
                 .structures
                 .iter()
                 .flatten()
-                .filter(|g| g.eco.built && g.pos.dist(dp) <= DEPOT_REACH)
+                .filter(|g| g.eco.built && !g.kind.powered() && g.pos.dist(dp) <= DEPOT_REACH)
                 .filter_map(|g| {
                     let w = g.kind.weapon()?;
                     let fill = g.eco.mag / magazine(w);
@@ -1472,7 +1474,7 @@ impl World {
                 }
                 kind if kind.weapon().is_some() => {
                     let w = kind.weapon().expect("armed");
-                    if infinite {
+                    if infinite || kind.powered() {
                         Status::Ok
                     } else if e.mag < ammo_per_shot(w) {
                         Status::NoAmmo

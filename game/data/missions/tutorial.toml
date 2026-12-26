@@ -1,0 +1,34 @@
+# Tutorial: the first mission's map with more time and smaller waves.
+# Started from the title menu (Tutorial) or with --mission=res://data/missions/tutorial.toml --tutorial.
+# The wave editor's saved curve, difficulty and escalation do not apply here.
+
+[mission]
+name = "Tutorial"
+seed = 7
+# The canyon: a rock ring with two passes, so walls and guns have chokepoints.
+site = 4
+
+[start]
+ore = 2500
+crew = 6
+walkers = 4
+
+[hive]
+first_wave_s = 480
+wave_interval_s = 90
+jitter = 0.1
+wave_sizes = [2, 3, 4, 6, 8, 10, 12, 15, 20]
+breacher_from_wave = 3
+breacher_per_drones = 8
+warrior_from_wave = 5
+warrior_per_drones = 12
+tunneler_from_wave = 6
+tunneler_per_drones = 15
+
+[nest.1]
+x = 55
+z = 197
+
+[nest.2]
+x = 20
+z = 228

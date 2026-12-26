@@ -9,6 +9,7 @@
 //! [`runner::Runner`]: commands go in, [`snapshot::Snapshot`]s come out.
 
 pub mod abilities;
+pub mod ascendant;
 pub mod command;
 pub mod crossings;
 pub mod economy;

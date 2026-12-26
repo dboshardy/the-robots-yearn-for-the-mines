@@ -85,6 +85,26 @@ field keep their value against a new maximum. `--tuning=<path>` reads
 another file. To write the file again from the values in code:
 `cargo test -p game-core write_tuning_file -- --ignored`.
 
+## Title menu and tutorial
+
+A launch with no arguments opens the title menu over the map: First landing
+(the mission file below), Tutorial, Random map (a new seed), Quit. Esc or F10
+during a battle pauses it and opens the pause menu: Resume, Restart, Main
+menu, Quit. Any launch argument skips the title menu.
+
+The Tutorial plays `game/data/missions/tutorial.toml`: the first mission's
+map, landing at the canyon site, 2,500 ore, two nests, 8 minutes to the first
+wave and small waves. The wave editor's saved curve, difficulty and
+escalation do not apply (escalation x1.25 every 10 minutes). An 11-step guide
+covers the camera, drill, hub, gun, wall, unit orders, threats, trenches and
+mine fields, seismic sensors, the three goals and the battle report; steps
+that ask for a structure end when it is built.
+
+`make mission-sim` plays the first mission headless at full speed
+(`crates/core/tests/mission_sim.rs`, about 30 s) and prints the course of
+each battle: with only the landing base the Core falls at about 17.7
+minutes; with eight more machine guns on the front line, at about 20.8.
+
 ## Mission map file
 
 `game/data/missions/first_mission.toml` is the first mission
@@ -97,7 +117,10 @@ restart; it is not reloaded while playing.
 - `[start]`: ore in the Core's store, crew and walkers that land.
 - `[hive]`: seconds to the first wave and between waves, jitter; wave sizes
   and when breachers, warriors and tunnelers join (these two apply only
-  while no wave curve is active in the F6 editor).
+  while no wave curve is active in the F6 editor). Any Hive or Ascendant
+  kind can join with `<kind>_from_wave` and `<kind>_per_drones` (one per
+  that many drones in a wave); the first mission adds striders from wave 8
+  and colossi from wave 12.
 - `[nest.N]`: x and z of each Hive nest (meters from the map center, x east,
   z south). Without any, 2 to 4 nests are placed from the seed.
 
@@ -182,6 +205,28 @@ battle starts from a random seed and a panel at the top lists the errors.
   2.5 to 8 m apart (default 4 m). A mine goes off when a Hive unit comes
   within 2 m: 150 damage within 4 m, Hive units only. Builders rearm spent
   mines for 5 ore each once no Hive unit is within 15 m.
+- The Ascendant: striders (hp 900, armor 9, shield 500, laser at 30 m) and
+  colossi (hp 3200, armor 16, shield 1500, energy cannon at 40 m, 3 m
+  splash). They walk toward the Core and stop to fire at the nearest Colony
+  unit or structure in range. A shield soaks hits first: light rounds
+  (machine guns, walker and rifle rounds, scatter, wire, claymores, bettys,
+  claws, spit) count 1/50 against it, heavy rounds (autocannon, mortar,
+  lance, heavy cannon, mines) in full, energy (lancer, arc projector, shock,
+  laser and electric mines) 2.5x. Damage past the shield goes to the hull,
+  where armor takes its value off each hit (at least 1/50 of the hit gets
+  through). The shield regenerates after 3 s without a hit (25/s strider,
+  60/s colossus). It flickers when hit and bursts when it goes down.
+- Lancer (B, L; 260 ore, 60 crystals): energy beam, 44 m, 160 damage, 0.8
+  shots/s. Arc projector (B, P; 220 ore, 40 crystals): 32 m, 55 damage in
+  4 m, 1.2/s. Both need no ammunition and no conveyor. Heavy cannon (B, K;
+  450 ore): 50 m (6 m minimum), 450 damage in 2.5 m, 0.3/s; 120-round
+  magazine, 10 rounds a shot, fed by conveyor like the other guns. All
+  three take gun upgrades and fire orders.
+- Laser mine field (B, Z; 30 ore per mine): each mine fires a beam into the
+  unit that sets it off, 400 energy damage. Electric mine field (B, Q; 20
+  ore per mine): 90 energy damage to every Hive unit within 6 m. Same
+  rectangle and spacing rules as the mine field; spent mines rearm for half
+  their ore.
 - Spawn escalation: every 5 minutes that spawning is on, wave sizes and
   the trickle grow by 1.5x (console `escalate`, launch `--escalate`). The
   top-left panel shows the current multiplier and the time to the next step.
@@ -271,7 +316,7 @@ battle starts from a random seed and a panel at the top lists the errors.
 | Number | select that control group; press twice quickly to center the camera on it |
 | Esc | clear the selection, or cancel an order waiting for a click |
 | 1-4 or click a marker (before landing) | land at that site |
-| B | defense and logistics menu: W wall, G machine gun, A autocannon, M mortar, C conveyor, H hub, D depot, E seismic sensor, T trench, N mine field |
+| B | defense and logistics menu: W wall, G machine gun, A autocannon, M mortar, L lancer, P arc projector, K heavy cannon, C conveyor, H hub, D depot, E seismic sensor, T trench, N mine field, Z laser mine field, Q electric mine field |
 | V | mining and production menu: S small drill, L large drill, C crystal drill, P munitions plant, F small robotics factory, M medium, H heavy (large, also 200 crystals) |
 | | Both menus show as buttons on the command card (bottom right) with key and cost; unaffordable ones are grey with the reason in the tooltip. With nothing selected the card has B, V and X buttons. B or V while placing returns to that menu. |
 | X | demolish mode (half the ore spent comes back) |
@@ -303,13 +348,15 @@ battle starts from a random seed and a panel at the top lists the errors.
 | E (units selected) | use abilities: walker Overdrive (double fire rate 6 s, 40 s cooldown), scout Sprint (double speed 5 s, 25 s), builder bot Emergency repair (structures within 12 m regain 30% health, 45 s) |
 | F then left click (scouts selected) | Flare: lights up 20 m around a point within 80 m of the nearest ready scout for 15 s; 30 s cooldown |
 | Q then left click (mortar shown) | Barrage: 8 shells within 5 m of the point over 3 s; needs shells in the magazine; 60 s cooldown |
-| F1 | show or hide the guide to the first expansion (it opens after the first landing until finished or closed) |
+| F1 | show or hide the guide (first expansion; in the Tutorial, the full guide) |
+| Esc (nothing selected, no order or build mode waiting) / F10 | pause menu: resume, restart, main menu, quit |
+| - / = | game speed down / up (1x to 3x; the HUD shows x2 and x3) |
 | Space | move the camera to the latest alert |
 | P | production statistics: last minute and since landing |
 | F8 | debug mode: endless resources, instant construction |
 | R (after defeat or victory) | restart |
 | `` ` `` | debug console |
-| F3 | performance overlay |
+| F3 | performance overlay and key help (hidden at start; `--overlay` shows it) |
 | F6 | wave curve editor |
 | F7 | battle report |
 | F9 | wave of 2,000 drones |
@@ -317,11 +364,14 @@ battle starts from a random seed and a panel at the top lists the errors.
 ### Debug console
 
 ```
-spawn <kind> <count> [x z] [spread]   kinds: drone, breacher, warrior, tunneler, walker, crew, builder_bot, ...
+spawn <kind> <count> [x z] [spread]   kinds: drone, breacher, warrior, tunneler, strider, colossus, walker, crew, ...
 land <n>                              land at site n
 debug on|off                          debug mode (F8)
 fortress                              milestone 2 test base: wall ring, guns never run dry
 wave <count>                          a wave of drones now, split over the spawn nodes
+ascendant <n> [c]                     Ascendant wave now: n striders and c colossi, split over the spawn nodes
+testline mg|energy                    milestone 6 test: 5 machine guns toward the nearest nest; energy adds
+                                      2 lancers, 2 arc projectors and a heavy cannon (built, never run dry)
 nextwave <seconds>                    move the next scheduled wave to that many seconds from now
 difficulty <name>                     sentry: off, easiest, easy, normal, hard, hardest
 escalate <minutes> [factor]           spawning grows by factor (1.5) every that many game minutes; 0: off
@@ -337,7 +387,7 @@ threads <n>                           restart with n worker threads (0 = cores -
 Pass after `--` (or through `ARGS=` in make):
 `--seed=N` (a map generated from seed N instead of the mission file; shown in the F3 overlay),
 `--threads=N`, `--wave=N`, `--nospawn` (scheduled spawning off),
-`--site=N` (land at site N at once), `--debug` (debug mode),
+`--site=N` (land at site N at once), `--debug` (debug mode), `--tutorial` (full guide, tutorial wave settings), `--title` (title menu), `--overlay` (F3 overlay at start),
 `--fortress` (milestone 2 test base), `--pick` (with `--shot`/`--smoke`: stay
 on the site picker; they land at site 1 otherwise),
 `--cam=x,z,distance,yaw_deg`, `--escalate=minutes[,factor]`, `--difficulty=normal`,

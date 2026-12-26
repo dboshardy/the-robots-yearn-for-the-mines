@@ -121,7 +121,7 @@ func _draw_structures() -> void:
 				draw_line(to_map(s.a.x, s.a.y), to_map(s.b.x, s.b.y), Color(1.0, 0.85, 0.2, 0.8), 1.0)
 			"trench":
 				draw_line(to_map(s.a.x, s.a.y), to_map(s.b.x, s.b.y), Color(0.65, 0.5, 0.3), 1.5)
-			"mine_field":
+			"mine_field", "laser_field", "arc_field":
 				var lo := to_map(s.a.x, s.a.y)
 				var hi := to_map(s.b.x, s.b.y)
 				draw_rect(Rect2(lo, hi - lo).abs(), Color(0.95, 0.3, 0.2, 0.7), false, 1.0)

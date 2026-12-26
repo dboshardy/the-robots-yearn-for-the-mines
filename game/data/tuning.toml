@@ -19,9 +19,13 @@ wall_ore_per_m = 4
 conveyor_ore_per_m = 1
 trench_ore_per_m = 2
 mine_ore = 10
+laser_mine_ore = 30
+arc_mine_ore = 20
 
 # Units. speed m/s, radius m (at most 2.2), turn_rate rad/s, hp.
 # Built units: ore, crystals, build_s (seconds), magazine (rounds; 0 never runs dry).
+# Any unit may have armor (taken off each hit to the hull), shield (points that
+# soak hits first) and shield_regen (per second, after 3 s without a hit).
 
 [unit.drone]
 speed = 6
@@ -108,6 +112,24 @@ speed = 0
 radius = 2.2
 turn_rate = 0
 hp = 6000
+
+[unit.strider]
+speed = 3
+radius = 1.6
+turn_rate = 3
+hp = 900
+armor = 9
+shield = 500
+shield_regen = 25
+
+[unit.colossus]
+speed = 2
+radius = 2.2
+turn_rate = 1.5
+hp = 3200
+armor = 16
+shield = 1500
+shield_regen = 60
 
 # Weapons. range and min_range m, rate rounds/s, damage per round,
 # splash radius m (0 none), speed m/s (0: arcing shell with a fixed flight
@@ -278,6 +300,83 @@ flight = 0
 turn_rate = 0
 sweep = 0
 
+[weapon.strider_laser]
+range = 30
+min_range = 0
+rate = 1.5
+damage = 45
+splash = 0
+speed = 900
+flight = 0
+turn_rate = 3
+sweep = 0
+
+[weapon.colossus_cannon]
+range = 40
+min_range = 0
+rate = 0.4
+damage = 260
+splash = 3
+speed = 45
+flight = 0
+turn_rate = 1.5
+sweep = 0
+
+[weapon.lancer]
+range = 44
+min_range = 0
+rate = 0.8
+damage = 160
+splash = 0
+speed = 900
+flight = 0
+turn_rate = 2
+sweep = 0
+
+[weapon.arc_projector]
+range = 32
+min_range = 0
+rate = 1.2
+damage = 55
+splash = 4
+speed = 900
+flight = 0
+turn_rate = 3
+sweep = 0
+
+[weapon.heavy_cannon]
+range = 50
+min_range = 6
+rate = 0.3
+damage = 450
+splash = 2.5
+speed = 110
+flight = 0
+turn_rate = 1.2
+sweep = 0
+
+[weapon.laser_mine]
+range = 0
+min_range = 0
+rate = 0
+damage = 400
+splash = 0
+speed = 0
+flight = 0
+turn_rate = 0
+sweep = 0
+
+[weapon.electric_mine]
+range = 0
+min_range = 0
+rate = 0
+damage = 90
+splash = 6
+speed = 0
+flight = 0
+turn_rate = 0
+sweep = 0
+
 # Structures. hp, ore and crystals to build. Walls, conveyors, trenches and
 # mine fields cost by length or mine count ([lines]).
 
@@ -361,4 +460,25 @@ crystals = 0
 hp = 800
 
 [structure.mine_field]
+hp = 300
+
+[structure.lancer]
+hp = 800
+ore = 260
+crystals = 60
+
+[structure.arc_projector]
+hp = 700
+ore = 220
+crystals = 40
+
+[structure.heavy_cannon]
+hp = 1400
+ore = 450
+crystals = 0
+
+[structure.laser_field]
+hp = 300
+
+[structure.arc_field]
 hp = 300

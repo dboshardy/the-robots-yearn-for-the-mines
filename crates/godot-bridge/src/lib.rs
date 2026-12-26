@@ -43,6 +43,7 @@ pub struct Battle {
     /// Name and fixed landing site of the running mission (see `start_mission`).
     mission: String,
     mission_site: i64,
+    paused: bool,
     base: Base<RefCounted>,
 }
 
@@ -83,6 +84,7 @@ impl Battle {
         self.snap = None;
         self.seen_at = None;
         self.speed = 1;
+        self.paused = false;
         self.seed = seed;
         self.mission = String::new();
         self.mission_site = 0;
@@ -107,6 +109,7 @@ impl Battle {
         self.snap = None;
         self.seen_at = None;
         self.speed = 1;
+        self.paused = false;
         self.seed = m.seed as i64;
         self.mission = m.name.clone();
         self.mission_site = m.site as i64;
@@ -391,6 +394,15 @@ impl Battle {
     fn fortress(&self) {
         if let Some(r) = &self.runner {
             r.command(Command::Fortress);
+        }
+    }
+
+    /// The milestone 6 test line toward the nearest nest: machine guns, and
+    /// with `energy` also lancers, arc projectors and a heavy cannon.
+    #[func]
+    fn test_line(&self, energy: bool) {
+        if let Some(r) = &self.runner {
+            r.command(Command::TestLine(energy));
         }
     }
 
@@ -778,7 +790,7 @@ impl Battle {
         match StructKind::from_name(&kind.to_string()) {
             Some(StructKind::Wall) => game_core::tuning::get().wall_ore_per_m,
             Some(StructKind::Trench) => game_core::tuning::get().trench_ore_per_m,
-            Some(StructKind::MineField) => game_core::tuning::get().mine_ore,
+            Some(k) if k.is_field() => k.mine_ore(),
             Some(StructKind::Conveyor) => game_core::tuning::get().belt_ore_per_m,
             Some(k) => k.ore_cost(),
             None => 0.0,
@@ -1094,6 +1106,23 @@ impl Battle {
                     0.0,
                     count as f32,
                 ],
+                Event::Shield {
+                    at,
+                    radius,
+                    frac,
+                    down,
+                } => [
+                    14.0,
+                    if down { 1.0 } else { 0.0 },
+                    at[0],
+                    at[1],
+                    at[2],
+                    0.0,
+                    0.0,
+                    0.0,
+                    radius,
+                    frac,
+                ],
                 Event::NestDestroyed { at, left } => [
                     13.0,
                     0.0,
@@ -1177,12 +1206,23 @@ impl Battle {
         }
     }
 
-    /// Checks a mine field dragged from (ax, az) to (bx, bz) with mines
+    /// Checks a mine field of `kind` dragged from (ax, az) to (bx, bz) with mines
     /// `spacing` meters apart (0: default). Returns `ok`, `reason`, the
     /// snapped corners `lo` and `hi`, `spacing`, `mines` (positions),
     /// and `cost`.
     #[func]
-    fn check_field(&self, ax: f32, az: f32, bx: f32, bz: f32, spacing: f32) -> VarDictionary {
+    fn check_field(
+        &self,
+        kind: GString,
+        ax: f32,
+        az: f32,
+        bx: f32,
+        bz: f32,
+        spacing: f32,
+    ) -> VarDictionary {
+        let kind = StructKind::from_name(&kind.to_string())
+            .filter(|k| k.is_field())
+            .unwrap_or(StructKind::MineField);
         let (Some(r), Some(s)) = (&self.runner, &self.snap) else {
             return vdict! { "ok" => false, "reason" => "not running" };
         };
@@ -1198,13 +1238,13 @@ impl Battle {
         let (lo, hi) = field_rect(r.terrain(), a, b);
         let spots = field_mines(lo, hi, sp);
         let mines: PackedVector2Array = spots.iter().map(|p| Vector2::new(p.x, p.y)).collect();
-        let cost = spots.len() as f32 * game_core::tuning::get().mine_ore;
+        let cost = spots.len() as f32 * kind.mine_ore();
         let res = check_place(
             r.terrain(),
             &s.cell_kind,
             &s.belt_occ,
             &r.map().deposits,
-            StructKind::MineField,
+            kind,
             a,
             b,
         );
@@ -1228,7 +1268,7 @@ impl Battle {
         let Some(v) = s
             .structures
             .iter()
-            .find(|v| v.id as i64 == id && v.kind == StructKind::MineField)
+            .find(|v| v.id as i64 == id && v.kind.is_field())
         else {
             return PackedVector3Array::new();
         };
@@ -1809,7 +1849,27 @@ impl Battle {
         true
     }
 
+    /// Stops or resumes the game. Commands sent while paused apply on resume.
+    #[func]
+    fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+        if let Some(r) = &self.runner {
+            r.send(Control::SetPaused(paused));
+        }
+    }
+
+    #[func]
+    fn is_paused(&self) -> bool {
+        self.paused
+    }
+
     /// Game speed: 1, 2 or 3.
+    #[func]
+    fn speed(&self) -> i64 {
+        self.speed as i64
+    }
+
+    /// Sets the game speed: 1, 2 or 3.
     #[func]
     fn set_speed(&mut self, speed: i64) {
         self.speed = speed.clamp(1, 3) as u32;

@@ -113,7 +113,7 @@ pub fn structure_sight(kind: StructKind, range_mod: f32) -> f32 {
         StructKind::Core => 70.0,
         StructKind::Depot => 32.0,
         StructKind::Wall | StructKind::Trench => 18.0,
-        StructKind::MineField => 12.0,
+        StructKind::MineField | StructKind::LaserField | StructKind::ArcField => 12.0,
         StructKind::Conveyor => 8.0,
         _ => 20.0,
     }

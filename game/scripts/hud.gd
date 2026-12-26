@@ -56,6 +56,7 @@ const UNIT_NAMES := {
 	"walker": "Walker", "crew": "Crew", "builder_bot": "Builder bot", "scout": "Scout",
 	"anti_swarm": "Anti-swarm unit", "heavy_walker": "Heavy walker",
 	"drone": "Drone", "breacher": "Breacher", "warrior": "Warrior", "tunneler": "Tunneler",
+	"strider": "Ascendant strider", "colossus": "Ascendant colossus",
 }
 const NAMES := {
 	"core": "Core", "wall": "Wall", "machine_gun": "Machine gun", "autocannon": "Autocannon",
@@ -65,6 +66,8 @@ const NAMES := {
 	"depot": "Depot", "factory_medium": "Medium robotics factory",
 	"factory_large": "Large robotics factory", "seismic_sensor": "Seismic sensor",
 	"trench": "Trench", "mine_field": "Mine field",
+	"laser_field": "Laser mine field", "arc_field": "Electric mine field",
+	"lancer": "Lancer", "arc_projector": "Arc projector", "heavy_cannon": "Heavy cannon",
 }
 
 var _defeat: PanelContainer
@@ -180,6 +183,8 @@ func _draw_top(font: Font, s: Dictionary) -> void:
 	var ammo_cap: float = maxf(float(s.ammo_cap), 1.0)
 	var line := "Ore %d / %d    Crystals %d    Ammunition %d%%" % [
 		int(s.ore), int(s.extraction_target), int(s.crystals), roundi(float(s.ammo) / ammo_cap * 100.0)]
+	if battle.speed() > 1:
+		line += "    Speed x%d" % battle.speed()
 	if bool(s.debug):
 		line += "    DEBUG MODE"
 	var wave := ""
@@ -300,25 +305,27 @@ func _draw_panel(font: Font) -> void:
 	var st: int = r.status
 	if st != 0:
 		lines.append("Status: %s" % Battle.status_name(st))
-	if Battle.weapon_range(r.kind).y > 0.0:
+	if r.kind in ["lancer", "arc_projector"]:
+		lines.append("Energy weapon: no ammunition")
+	elif Battle.weapon_range(r.kind).y > 0.0:
 		lines.append("Magazine %d%%" % roundi(float(r.mag) * 100.0))
 	if r.kind == "conveyor":
 		lines.append("Load %d%%" % roundi(float(r.load) * 100.0))
 		if r.end_free:
 			lines.append("End leads nowhere")
-	elif int(r.free_in) + int(r.free_out) > 0 or not r.kind in ["wall", "trench", "mine_field"]:
+	elif int(r.free_in) + int(r.free_out) > 0 or not r.kind in ["wall", "trench", "mine_field", "laser_field", "arc_field", "lancer", "arc_projector"]:
 		lines.append("Free ports: %d in, %d out" % [r.free_in, r.free_out])
 	if r.kind.begins_with("factory"):
 		lines.append("Queue %d/5   %d%%" % [r.queue, roundi(float(r.queue_t) * 100.0)])
 	match r.kind:
-		"machine_gun", "autocannon", "mortar", "wall":
+		"machine_gun", "autocannon", "mortar", "lancer", "arc_projector", "heavy_cannon", "wall":
 			if int(r.level) > 0:
 				lines.append("Upgrade level %d/3" % int(r.level))
 		"hub":
 			lines.append("Level %d/3" % (int(r.level) + 1))
 		"conveyor":
 			lines.append("Lines %d/4   Speed %d/3" % [int(r.level) + 1, int(r.speed_level)])
-	if r.kind == "mine_field":
+	if r.kind in ["mine_field", "laser_field", "arc_field"]:
 		lines.append("Mines armed %d/%d   %.1f m apart" % [int(r.mines_armed), int(r.mines), float(r.spacing)])
 	if r.kind == "trench":
 		lines.append("Drones, breachers x0.2 speed; warriors, tunnelers x0.7; Colony units in it take half damage")
@@ -345,7 +352,7 @@ func _draw_panel(font: Font) -> void:
 			lines.append("  " + ", ".join(parts.slice(3)))
 			if int(rs.active) >= 0:
 				lines.append("Researching %s: %d s left" % [Battle.research_name(int(rs.active)), ceili(float(rs.left))])
-	if r.kind in ["machine_gun", "autocannon", "mortar"] and r.built:
+	if r.kind in OrderTool.GUNS and r.built:
 		lines.append("Orders: %s" % battle.fire_order(inspect_id).name)
 	if r.kind == "mortar" and r.built:
 		if r.barrage:

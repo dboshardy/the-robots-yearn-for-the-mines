@@ -27,8 +27,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 	elif event is InputEventKey and event.pressed and not event.echo:
 		var k := (event as InputEventKey).keycode
-		if k == KEY_ESCAPE:
+		if k == KEY_ESCAPE and hud.inspect_id >= 0:
 			hud.inspect_id = -1
+			get_viewport().set_input_as_handled()
 
 
 ## The structure under a ground point: inside a footprint, or on a wall or
@@ -39,7 +40,7 @@ func structure_at(p: Vector2) -> int:
 	for id in structures.records:
 		var r: Dictionary = structures.records[id]
 		var d: float
-		if r.kind == "mine_field":
+		if r.kind in ["mine_field", "laser_field", "arc_field"]:
 			var lo: Vector2 = r.a
 			var hi: Vector2 = r.b
 			if p.x < lo.x or p.y < lo.y or p.x > hi.x or p.y > hi.y:

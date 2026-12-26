@@ -11,11 +11,14 @@ var _line := LineEdit.new()
 const HELP := """Commands:
   help                         this list
   spawn <kind> <count> [x z] [spread]   kinds: drone, walker, crew, builder_bot, scout, anti_swarm, heavy_walker,
-                                        breacher, warrior, tunneler
+                                        breacher, warrior, tunneler, strider, colossus
   land <n>                     land at site n (1-based)
   debug on|off                 debug mode: endless resources, instant builds (F8)
   fortress                     milestone 2 test base: wall ring, guns never run dry
   wave <count>                 a wave of drones now, split over the spawn nodes
+  ascendant <n> [c]            Ascendant wave now: n striders and c colossi, split over the spawn nodes
+  testline mg|energy           milestone 6 test: 5 machine guns toward the nearest nest; energy adds 2 lancers,
+                               2 arc projectors and a heavy cannon (all built, guns never run dry)
   nextwave <seconds>           move the next scheduled wave to that many seconds from now
   difficulty <name>            sentry: off, easiest, easy, normal, hard, hardest
   escalate <minutes> [factor]  spawning grows by factor (default 1.5) every that many game minutes; 0 turns it off
@@ -96,7 +99,7 @@ func run(text: String) -> String:
 			var z := float(a[4]) if a.size() > 4 else 0.0
 			var spread := float(a[5]) if a.size() > 5 else 4.0 + sqrt(float(a[2]))
 			if not battle.spawn(a[1], x, z, int(a[2]), spread):
-				return "unknown kind %s (drone, walker, crew, builder_bot, scout, anti_swarm, heavy_walker)" % a[1]
+				return "unknown kind %s (drone, breacher, warrior, tunneler, strider, colossus, walker, crew, builder_bot, scout, anti_swarm, heavy_walker)" % a[1]
 			return "spawned %d %s" % [int(a[2]), a[1]]
 		"land":
 			if a.size() < 2:
@@ -116,6 +119,27 @@ func run(text: String) -> String:
 				return "usage: wave <count>"
 			battle.wave(int(a[1]))
 			return "wave of %d drones" % int(a[1])
+		"testline":
+			var energy := a.size() > 1 and a[1] == "energy"
+			battle.test_line(energy)
+			return "test line: machine guns%s" % (", lancers, arc projectors, heavy cannon" if energy else "")
+		"ascendant":
+			if a.size() < 2:
+				return "usage: ascendant <striders> [colossi]"
+			var spots := battle.nests()
+			if spots.is_empty():
+				return "no spawn nodes (land first)"
+			var n := int(a[1])
+			var c := int(a[2]) if a.size() > 2 else 0
+			for k in spots.size():
+				var p := spots[k]
+				var ns := n / spots.size() + (1 if k < n % spots.size() else 0)
+				var nc := c / spots.size() + (1 if k < c % spots.size() else 0)
+				if ns > 0:
+					battle.spawn("strider", p.x, p.y, ns, 4.0 + ns)
+				if nc > 0:
+					battle.spawn("colossus", p.x, p.y, nc, 5.0 + nc)
+			return "Ascendant wave: %d striders, %d colossi" % [n, c]
 		"difficulty":
 			if a.size() < 2 or not battle.set_difficulty(a[1]):
 				return "usage: difficulty off|easiest|easy|normal|hard|hardest"

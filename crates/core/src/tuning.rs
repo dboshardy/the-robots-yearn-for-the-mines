@@ -42,6 +42,8 @@ pub struct Tuning {
     pub belt_ore_per_m: f32,
     pub trench_ore_per_m: f32,
     pub mine_ore: f32,
+    pub laser_mine_ore: f32,
+    pub arc_mine_ore: f32,
     /// Ore held in the Core's store at once for the Extraction victory.
     pub extraction_target: f32,
     /// Waves held in a row for the Stability victory.
@@ -65,6 +67,8 @@ impl Tuning {
             belt_ore_per_m: crate::structures::BELT_ORE_PER_M,
             trench_ore_per_m: crate::structures::TRENCH_ORE_PER_M,
             mine_ore: crate::structures::MINE_ORE,
+            laser_mine_ore: crate::structures::LASER_MINE_ORE,
+            arc_mine_ore: crate::structures::ARC_MINE_ORE,
             extraction_target: crate::map::EXTRACTION_TARGET,
             stable_waves: crate::victory::STABLE_WAVES,
             stable_losses: crate::victory::STABLE_LOSSES,
@@ -94,8 +98,12 @@ impl Tuning {
         s += &format!("conveyor_ore_per_m = {}\n", self.belt_ore_per_m);
         s += &format!("trench_ore_per_m = {}\n", self.trench_ore_per_m);
         s += &format!("mine_ore = {}\n", self.mine_ore);
+        s += &format!("laser_mine_ore = {}\n", self.laser_mine_ore);
+        s += &format!("arc_mine_ore = {}\n", self.arc_mine_ore);
         s += "\n# Units. speed m/s, radius m (at most 2.2), turn_rate rad/s, hp.\n";
         s += "# Built units: ore, crystals, build_s (seconds), magazine (rounds; 0 never runs dry).\n";
+        s += "# Any unit may have armor (taken off each hit to the hull), shield (points that\n";
+        s += "# soak hits first) and shield_regen (per second, after 3 s without a hit).\n";
         for k in UnitKind::ALL {
             let st = &self.units[k as usize];
             s += &format!("\n[unit.{}]\n", k.name());
@@ -103,6 +111,11 @@ impl Tuning {
             s += &format!("radius = {}\n", st.radius);
             s += &format!("turn_rate = {}\n", st.turn_rate);
             s += &format!("hp = {}\n", st.max_hp);
+            if st.armor > 0.0 || st.shield > 0.0 {
+                s += &format!("armor = {}\n", st.armor);
+                s += &format!("shield = {}\n", st.shield);
+                s += &format!("shield_regen = {}\n", st.shield_regen);
+            }
             let (o, c, t) = self.unit_cost[k as usize];
             if o > 0.0 || c > 0.0 || t > 0.0 || self.magazine[k as usize] > 0.0 {
                 s += &format!("ore = {o}\ncrystals = {c}\nbuild_s = {t}\n");
@@ -236,6 +249,8 @@ fn set(t: &mut Tuning, section: Section, key: &str, v: f32) -> Result<(), String
             "conveyor_ore_per_m" => t.belt_ore_per_m = v,
             "trench_ore_per_m" => t.trench_ore_per_m = v,
             "mine_ore" => t.mine_ore = v,
+            "laser_mine_ore" => t.laser_mine_ore = v,
+            "arc_mine_ore" => t.arc_mine_ore = v,
             _ => return Err(unknown()),
         },
         Section::Unit(k) => {
@@ -253,6 +268,9 @@ fn set(t: &mut Tuning, section: Section, key: &str, v: f32) -> Result<(), String
                 }
                 "turn_rate" => st.turn_rate = v,
                 "hp" => st.max_hp = v.max(1.0),
+                "armor" => st.armor = v,
+                "shield" => st.shield = v,
+                "shield_regen" => st.shield_regen = v,
                 "ore" => t.unit_cost[i].0 = v,
                 "crystals" => t.unit_cost[i].1 = v,
                 "build_s" => t.unit_cost[i].2 = v,
