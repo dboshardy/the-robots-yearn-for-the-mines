@@ -26,6 +26,8 @@ static func parts_of(name: String) -> Array:
 		"breacher": return breacher()
 		"warrior": return warrior()
 		"tunneler": return tunneler()
+		"strider": return strider()
+		"colossus": return colossus()
 		"seismic_sensor": return seismic_sensor()
 		"walker": return walker()
 		"crew": return crew()
@@ -62,6 +64,13 @@ static func parts_of(name: String) -> Array:
 		"autocannon": return autocannon()
 		"machine_gun": return machine_gun()
 		"mortar": return mortar()
+		"lancer": return lancer()
+		"arc_projector": return arc_projector()
+		"heavy_cannon": return heavy_cannon()
+		"field_mine_laser": return field_mine_laser()
+		"field_mine_arc": return field_mine_arc()
+		"laser_field": return mine_field("field_mine_laser")
+		"arc_field": return mine_field("field_mine_arc")
 		"ore_deposit": return ore_deposit()
 		"crystal_deposit": return crystal_deposit()
 		"rock": return rock()
@@ -134,6 +143,45 @@ static func warrior() -> Array:
 			var z := -0.5 + k * 0.6
 			parts.append(K.box(Vector3(1.1, 0.12, 0.12), Vector3(side * 0.85, 0.5, z), P.HIVE_DARK,
 				Vector3(0, (k - 1) * 22.0 * side, side * -40.0)))
+	return parts
+
+
+## Ascendant strider: a smooth lens-shaped body high on two long legs, a
+## glowing band around it and a laser emitter under the front.
+static func strider() -> Array:
+	var parts := [
+		K.ball(1.3, Vector3(0, 4.2, 0), P.ASC_SHELL, Vector3(1.0, 0.45, 1.25), 12, 6),
+		K.cyl(1.32, 1.32, 0.12, Vector3(0, 4.2, 0), P.ASC_GLOW, 16),
+		K.ball(0.55, Vector3(0, 4.75, 0), P.ASC_DARK, Vector3(1.0, 0.5, 1.0), 10, 4),
+		K.cyl(0.14, 0.22, 0.9, Vector3(0, 3.8, -1.2), P.ASC_DARK, 8, Vector3(90, 0, 0)),
+		K.ball(0.16, Vector3(0, 3.8, -1.68), P.ASC_GLOW, Vector3.ONE, 8, 4),
+	]
+	for side in [-1.0, 1.0]:
+		parts.append(K.box(Vector3(0.22, 2.4, 0.22), Vector3(side * 0.8, 2.6, 0), P.ASC_SHELL, Vector3(0, 0, side * 12)))
+		parts.append(K.box(Vector3(0.2, 2.0, 0.2), Vector3(side * 1.05, 1.0, 0), P.ASC_DARK, Vector3(0, 0, side * -8)))
+		parts.append(K.ball(0.2, Vector3(side * 1.0, 1.9, 0), P.ASC_GLOW, Vector3.ONE, 8, 4))
+		parts.append(K.box(Vector3(0.5, 0.12, 0.8), Vector3(side * 1.15, 0.06, 0), P.ASC_SHELL))
+	return parts
+
+
+## Ascendant colossus: a wide dome on four legs with a ring of light and a
+## large disc cannon in front.
+static func colossus() -> Array:
+	var parts := [
+		K.ball(2.4, Vector3(0, 5.6, 0), P.ASC_SHELL, Vector3(1.0, 0.55, 1.0), 14, 7),
+		K.cyl(2.42, 2.42, 0.18, Vector3(0, 5.3, 0), P.ASC_GLOW, 20),
+		K.ball(1.0, Vector3(0, 6.7, 0), P.ASC_DARK, Vector3(1.0, 0.45, 1.0), 12, 5),
+		K.cyl(0.9, 0.9, 0.35, Vector3(0, 5.2, -2.3), P.ASC_DARK, 16, Vector3(90, 0, 0)),
+		K.cyl(0.55, 0.55, 0.38, Vector3(0, 5.2, -2.35), P.ASC_GLOW, 16, Vector3(90, 0, 0)),
+	]
+	for k in 4:
+		var a := deg_to_rad(45.0 + 90.0 * k)
+		var d := Vector3(sin(a), 0, cos(a))
+		parts.append(K.box(Vector3(0.4, 3.2, 0.4), d * 1.8 + Vector3(0, 3.4, 0), P.ASC_SHELL,
+			Vector3(rad_to_deg(-d.z) * 0.3, 0, rad_to_deg(d.x) * 0.3)))
+		parts.append(K.box(Vector3(0.36, 2.6, 0.36), d * 2.4 + Vector3(0, 1.3, 0), P.ASC_DARK))
+		parts.append(K.ball(0.3, d * 2.2 + Vector3(0, 2.7, 0), P.ASC_GLOW, Vector3.ONE, 8, 4))
+		parts.append(K.box(Vector3(0.8, 0.15, 0.8), d * 2.4 + Vector3(0, 0.08, 0), P.ASC_SHELL))
 	return parts
 
 
@@ -550,7 +598,7 @@ static func field_mine() -> Array:
 
 
 ## Icon of a mine field: posts, tape and a few mines.
-static func mine_field() -> Array:
+static func mine_field(mine := "field_mine") -> Array:
 	var parts := []
 	for c in [Vector3(-1.6, 0, -1.6), Vector3(1.6, 0, -1.6), Vector3(1.6, 0, 1.6), Vector3(-1.6, 0, 1.6)]:
 		for p in field_post():
@@ -562,11 +610,29 @@ static func mine_field() -> Array:
 	for z in [-1.6, 1.6]:
 		parts.append(K.box(Vector3(3.2, 0.06, 0.02), Vector3(0, 0.75, z), P.HAZARD))
 	for c in [Vector3(-0.7, 0, -0.6), Vector3(0.7, 0, -0.6), Vector3(0, 0, 0.7)]:
-		for p in field_mine():
+		for p in parts_of(mine):
 			var q: Dictionary = p.duplicate()
 			q.xform = Transform3D(q.xform.basis, q.xform.origin + c)
 			parts.append(q)
 	return parts
+
+
+## Laser mine: a flat housing with a crystal lens facing up.
+static func field_mine_laser() -> Array:
+	return [
+		K.cyl(0.36, 0.42, 0.1, Vector3(0, 0.05, 0), P.GUNMETAL_DARK, 10),
+		K.cyl(0.2, 0.22, 0.08, Vector3(0, 0.13, 0), P.GUNMETAL, 8),
+		K.ball(0.13, Vector3(0, 0.18, 0), P.CRYSTAL, Vector3(1, 0.6, 1), 8, 4),
+	]
+
+
+## Electric mine: a squat drum with a coil and a short spike.
+static func field_mine_arc() -> Array:
+	return [
+		K.cyl(0.34, 0.38, 0.16, Vector3(0, 0.08, 0), P.GUNMETAL_DARK, 10),
+		K.cyl(0.24, 0.24, 0.06, Vector3(0, 0.2, 0), P.ORE, 10),
+		K.cyl(0.03, 0.05, 0.3, Vector3(0, 0.36, 0), P.GUNMETAL, 6),
+	]
 
 
 ## Border post of a mine field.
@@ -606,6 +672,48 @@ static func machine_gun() -> Array:
 		parts.append(K.cyl(0.24, 0.24, 0.08, Vector3(0, 1.2, -0.7 - k * 0.4), P.GUNMETAL_DARK, 8,
 			Vector3(90, 0, 0)))
 	return parts
+
+
+## Lancer: a long lens barrel on a crystal housing.
+static func lancer() -> Array:
+	var parts := [
+		K.cyl(1.0, 1.25, 0.8, Vector3(0, 0.4, 0), P.GUNMETAL, 8),
+		K.box(Vector3(1.2, 0.9, 1.6), Vector3(0, 1.25, 0.2), P.GUNMETAL_DARK),
+		K.box(Vector3(0.5, 0.5, 0.9), Vector3(0, 1.85, 0.5), P.CRYSTAL),
+		K.cyl(0.2, 0.26, 2.6, Vector3(0, 1.3, -1.8), P.GUNMETAL, 8, Vector3(90, 0, 0)),
+		K.cyl(0.32, 0.32, 0.25, Vector3(0, 1.3, -3.1), P.GUNMETAL_DARK, 8, Vector3(90, 0, 0)),
+		K.cyl(0.18, 0.18, 0.06, Vector3(0, 1.3, -3.24), P.CRYSTAL, 8, Vector3(90, 0, 0)),
+	]
+	# Focusing rings along the barrel.
+	for k in 3:
+		parts.append(K.cyl(0.3, 0.3, 0.08, Vector3(0, 1.3, -0.9 - k * 0.6), P.ACCENT, 8, Vector3(90, 0, 0)))
+	return parts
+
+
+## Arc projector: a mast with a coil column and a ball electrode.
+static func arc_projector() -> Array:
+	var parts := [
+		K.cyl(1.0, 1.2, 0.6, Vector3(0, 0.3, 0), P.GUNMETAL, 8),
+		K.box(Vector3(1.1, 0.6, 1.1), Vector3(0, 0.9, 0.1), P.GUNMETAL_DARK),
+		K.cyl(0.22, 0.28, 1.8, Vector3(0, 2.1, 0), P.GUNMETAL, 8),
+		K.ball(0.45, Vector3(0, 3.2, 0), P.CRYSTAL, Vector3.ONE, 10, 5),
+		K.box(Vector3(0.12, 0.12, 0.9), Vector3(0, 3.0, -0.55), P.GUNMETAL_DARK),
+	]
+	for k in 4:
+		parts.append(K.cyl(0.42, 0.42, 0.08, Vector3(0, 1.5 + k * 0.35, 0), P.ACCENT, 10))
+	return parts
+
+
+## Heavy cannon: a wide armored mount with a long thick barrel.
+static func heavy_cannon() -> Array:
+	return [
+		K.cyl(1.9, 2.2, 0.9, Vector3(0, 0.45, 0), P.GUNMETAL, 10),
+		K.box(Vector3(2.4, 1.4, 2.6), Vector3(0, 1.6, 0.3), P.OLIVE),
+		K.box(Vector3(2.45, 0.25, 0.6), Vector3(0, 2.35, 0.9), P.ACCENT),
+		K.cyl(0.36, 0.42, 4.0, Vector3(0, 1.8, -2.6), P.GUNMETAL_DARK, 8, Vector3(90, 0, 0)),
+		K.cyl(0.5, 0.5, 0.6, Vector3(0, 1.8, -4.7), P.GUNMETAL_DARK, 8, Vector3(90, 0, 0)),
+		K.box(Vector3(0.7, 0.8, 1.0), Vector3(1.45, 1.5, 0.6), P.AMMO),
+	]
 
 
 static func mortar() -> Array:

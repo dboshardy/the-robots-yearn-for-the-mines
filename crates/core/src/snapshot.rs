@@ -138,10 +138,13 @@ impl StructView {
             built: e.built,
             progress: e.progress(),
             status: e.status,
-            mag: s
-                .kind
-                .weapon()
-                .map_or(0.0, |w| (e.mag / magazine(w)).clamp(0.0, 1.0)),
+            mag: s.kind.weapon().map_or(0.0, |w| {
+                if magazine(w) > 0.0 {
+                    (e.mag / magazine(w)).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                }
+            }),
             free_in: pi.saturating_sub(e.ins.len()) as u8,
             free_out: po.saturating_sub(e.outs.len()) as u8,
             start_free,

@@ -40,7 +40,7 @@ func structure_at(p: Vector2) -> int:
 	for id in structures.records:
 		var r: Dictionary = structures.records[id]
 		var d: float
-		if r.kind == "mine_field":
+		if r.kind in ["mine_field", "laser_field", "arc_field"]:
 			var lo: Vector2 = r.a
 			var hi: Vector2 = r.b
 			if p.x < lo.x or p.y < lo.y or p.x > hi.x or p.y > hi.y:

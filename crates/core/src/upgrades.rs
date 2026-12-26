@@ -570,8 +570,7 @@ impl World {
                 }
                 if let Some(c) = self.terrain.cell_of(u.pos[i]) {
                     if self.slow[c] == 1 {
-                        u.hp[i] -= dmg;
-                        u.last_hit[i] = WeaponKind::Wire;
+                        u.hurt(i, dmg, WeaponKind::Wire);
                     }
                 }
             }
@@ -580,10 +579,10 @@ impl World {
             return;
         }
         let core = self.core_pos;
-        let mut blasts: Vec<(WeaponKind, V2, V2)> = Vec::new();
+        let mut blasts: Vec<(WeaponKind, V2, V2, usize)> = Vec::new();
         let tick = self.tick;
         for s in self.structures.iter_mut().flatten() {
-            let field = s.kind == StructKind::MineField;
+            let field = s.kind.is_field();
             if !(field || matches!(s.addon, Addon::Claymore | Addon::Betty)) || !s.eco.built {
                 continue;
             }
@@ -598,8 +597,8 @@ impl World {
             } else {
                 (mine_spots(s, core), wall_out(s, core))
             };
-            let (w, r) = if field {
-                (WeaponKind::Mine, MINE_TRIGGER)
+            let (w, r) = if let Some(fw) = s.kind.field_weapon() {
+                (fw, MINE_TRIGGER)
             } else if s.addon == Addon::Claymore {
                 (WeaponKind::Claymore, CLAYMORE_TRIGGER)
             } else {
@@ -615,15 +614,28 @@ impl World {
                         && u.team[j] == Team::Hive
                         && (w != WeaponKind::Claymore || (u.pos[j] - *p).dot(out) > 0.0)
                 });
-                if near.is_some() {
+                if let Some(j) = near {
                     s.mines[k] = false;
                     s.eco.last_hit = tick;
-                    blasts.push((w, *p, out));
+                    blasts.push((w, *p, out, j));
                 }
             }
         }
-        for (w, p, out) in blasts {
+        for (w, p, out, first) in blasts {
             let ws = w.stats();
+            // A laser mine's beam hits the one that set it off.
+            if ws.splash <= 0.0 && w != WeaponKind::Claymore {
+                let u = &mut self.units;
+                if first < u.len() {
+                    u.hurt(first, ws.damage, w);
+                    let y = self.terrain.height_at(p);
+                    self.events.push(Event::Impact {
+                        weapon: w,
+                        at: [p.x, y + 0.8, p.y],
+                    });
+                }
+                continue;
+            }
             let reach = if w == WeaponKind::Claymore {
                 ws.range
             } else {
@@ -648,8 +660,7 @@ impl World {
                 hit.push(j);
             });
             for j in hit {
-                u.hp[j] -= ws.damage;
-                u.last_hit[j] = w;
+                u.hurt(j, ws.damage, w);
             }
             let at = if w == WeaponKind::Claymore {
                 p + out * 4.0
@@ -734,7 +745,13 @@ impl World {
         if spent == 0 {
             return false;
         }
-        let cost = spent as f32 * REARM_ORE;
+        // Field mines cost half their build price to rearm.
+        let per = if s.kind.is_field() {
+            s.kind.mine_ore() * 0.5
+        } else {
+            REARM_ORE
+        };
+        let cost = spent as f32 * per;
         if !self.debug {
             let Some(src) = src else { return false };
             if self.source_ore(src) < cost {

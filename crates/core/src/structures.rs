@@ -36,10 +36,21 @@ pub enum StructKind {
     Trench = 16,
     /// A rectangle of buried mines that go off under the Hive.
     MineField = 17,
+    /// Energy turret: a long beam that breaks Ascendant shields. Needs no
+    /// ammunition; costs crystals to build.
+    Lancer = 18,
+    /// Energy turret: short-range arcs that jump over a group.
+    ArcProjector = 19,
+    /// A slow, long gun with heavy shells; fed by conveyor like the others.
+    HeavyCannon = 20,
+    /// A mine field of buried emitters that fire a beam up into what passes.
+    LaserField = 21,
+    /// A mine field of charges that discharge over a wide circle.
+    ArcField = 22,
 }
 
 impl StructKind {
-    pub const ALL: [StructKind; 18] = [
+    pub const ALL: [StructKind; 23] = [
         StructKind::Core,
         StructKind::Wall,
         StructKind::MachineGun,
@@ -58,6 +69,11 @@ impl StructKind {
         StructKind::Seismic,
         StructKind::Trench,
         StructKind::MineField,
+        StructKind::Lancer,
+        StructKind::ArcProjector,
+        StructKind::HeavyCannon,
+        StructKind::LaserField,
+        StructKind::ArcField,
     ];
 
     pub fn from_u8(v: u8) -> Option<StructKind> {
@@ -88,6 +104,11 @@ impl StructKind {
             StructKind::Seismic => "seismic_sensor",
             StructKind::Trench => "trench",
             StructKind::MineField => "mine_field",
+            StructKind::Lancer => "lancer",
+            StructKind::ArcProjector => "arc_projector",
+            StructKind::HeavyCannon => "heavy_cannon",
+            StructKind::LaserField => "laser_field",
+            StructKind::ArcField => "arc_field",
         }
     }
 
@@ -100,8 +121,43 @@ impl StructKind {
     pub fn costs_by_line(self) -> bool {
         matches!(
             self,
-            StructKind::Wall | StructKind::Conveyor | StructKind::Trench | StructKind::MineField
+            StructKind::Wall | StructKind::Conveyor | StructKind::Trench
+        ) || self.is_field()
+    }
+
+    /// Mine fields of any charge.
+    pub fn is_field(self) -> bool {
+        matches!(
+            self,
+            StructKind::MineField | StructKind::LaserField | StructKind::ArcField
         )
+    }
+
+    /// What a field's mines carry.
+    pub fn field_weapon(self) -> Option<WeaponKind> {
+        match self {
+            StructKind::MineField => Some(WeaponKind::Mine),
+            StructKind::LaserField => Some(WeaponKind::LaserMine),
+            StructKind::ArcField => Some(WeaponKind::ArcMine),
+            _ => None,
+        }
+    }
+
+    /// Ore per mine of a field (0 for other kinds).
+    pub fn mine_ore(self) -> f32 {
+        let t = crate::tuning::get();
+        match self {
+            StructKind::MineField => t.mine_ore,
+            StructKind::LaserField => t.laser_mine_ore,
+            StructKind::ArcField => t.arc_mine_ore,
+            _ => 0.0,
+        }
+    }
+
+    /// Turrets that fire without ammunition (energy weapons).
+    pub fn powered(self) -> bool {
+        self.weapon()
+            .is_some_and(|w| crate::economy::magazine(w) == 0.0)
     }
 
     pub(crate) fn default_max_hp(self) -> f32 {
@@ -122,7 +178,10 @@ impl StructKind {
             StructKind::FactoryLarge => 3200.0,
             StructKind::Seismic => 400.0,
             StructKind::Trench => 800.0,
-            StructKind::MineField => 300.0,
+            StructKind::MineField | StructKind::LaserField | StructKind::ArcField => 300.0,
+            StructKind::Lancer => 800.0,
+            StructKind::ArcProjector => 700.0,
+            StructKind::HeavyCannon => 1400.0,
         }
     }
 
@@ -130,7 +189,7 @@ impl StructKind {
     /// mine fields. They hold `cell_kind` (so nothing else is built on
     /// them) but no `occupant`.
     pub fn on_ground(self) -> bool {
-        matches!(self, StructKind::Trench | StructKind::MineField)
+        self == StructKind::Trench || self.is_field()
     }
 
     /// Drawn between two points: walls and trenches.
@@ -148,7 +207,10 @@ impl StructKind {
         match self {
             StructKind::Core => 0.0,
             StructKind::Wall | StructKind::Conveyor => 0.0,
-            StructKind::Trench | StructKind::MineField => 0.0,
+            StructKind::Trench
+            | StructKind::MineField
+            | StructKind::LaserField
+            | StructKind::ArcField => 0.0,
             StructKind::MachineGun => 120.0,
             StructKind::Autocannon => 220.0,
             StructKind::Mortar => 180.0,
@@ -162,6 +224,9 @@ impl StructKind {
             StructKind::FactoryMedium => 600.0,
             StructKind::FactoryLarge => 1200.0,
             StructKind::Seismic => 100.0,
+            StructKind::Lancer => 260.0,
+            StructKind::ArcProjector => 220.0,
+            StructKind::HeavyCannon => 450.0,
         }
     }
 
@@ -170,6 +235,9 @@ impl StructKind {
             StructKind::MachineGun => Some(WeaponKind::MachineGun),
             StructKind::Autocannon => Some(WeaponKind::Autocannon),
             StructKind::Mortar => Some(WeaponKind::Mortar),
+            StructKind::Lancer => Some(WeaponKind::Lancer),
+            StructKind::ArcProjector => Some(WeaponKind::ArcProjector),
+            StructKind::HeavyCannon => Some(WeaponKind::HeavyCannon),
             _ => None,
         }
     }
@@ -180,8 +248,16 @@ impl StructKind {
         match self {
             StructKind::Core => 5,
             StructKind::Wall | StructKind::Conveyor => 0,
-            StructKind::Trench | StructKind::MineField => 0,
-            StructKind::MachineGun | StructKind::Autocannon | StructKind::Mortar => 2,
+            StructKind::Trench
+            | StructKind::MineField
+            | StructKind::LaserField
+            | StructKind::ArcField => 0,
+            StructKind::MachineGun
+            | StructKind::Autocannon
+            | StructKind::Mortar
+            | StructKind::Lancer
+            | StructKind::ArcProjector => 2,
+            StructKind::HeavyCannon => 3,
             StructKind::DrillLarge
             | StructKind::MunitionsPlant
             | StructKind::CrystalDrill
@@ -198,7 +274,10 @@ impl StructKind {
     pub fn ports(self) -> (usize, usize) {
         match self {
             StructKind::Core => (8, 8),
-            StructKind::MachineGun | StructKind::Autocannon | StructKind::Mortar => (2, 2),
+            StructKind::MachineGun
+            | StructKind::Autocannon
+            | StructKind::Mortar
+            | StructKind::HeavyCannon => (2, 2),
             StructKind::Hub => (3, 3),
             StructKind::MunitionsPlant => (2, 2),
             StructKind::Depot => (2, 2),
@@ -211,7 +290,11 @@ impl StructKind {
             | StructKind::FactoryLarge
             | StructKind::Seismic
             | StructKind::Trench
-            | StructKind::MineField => (0, 0),
+            | StructKind::MineField
+            | StructKind::LaserField
+            | StructKind::ArcField
+            | StructKind::Lancer
+            | StructKind::ArcProjector => (0, 0),
         }
     }
 
@@ -224,6 +307,8 @@ impl StructKind {
     pub(crate) fn default_crystal_cost(self) -> f32 {
         match self {
             StructKind::FactoryLarge => 200.0,
+            StructKind::Lancer => 60.0,
+            StructKind::ArcProjector => 40.0,
             _ => 0.0,
         }
     }
@@ -276,6 +361,9 @@ pub const TRENCH_COVER: f32 = 0.5;
 
 /// Ore per mine in a mine field.
 pub const MINE_ORE: f32 = 10.0;
+/// Ore per laser mine and per electric mine.
+pub const LASER_MINE_ORE: f32 = 30.0;
+pub const ARC_MINE_ORE: f32 = 20.0;
 /// Mine field side limits, meters, and mine spacing.
 pub const FIELD_MIN: f32 = 4.0;
 pub const FIELD_MAX: f32 = 32.0;
@@ -444,7 +532,7 @@ impl Structure {
         e.claimed = 0;
         e.status = crate::economy::Status::Ok;
         self.hp = self.kind.max_hp();
-        if self.kind == StructKind::MineField {
+        if self.kind.is_field() {
             self.mines = vec![true; field_mines(self.a, self.b, self.spacing).len()];
         }
     }

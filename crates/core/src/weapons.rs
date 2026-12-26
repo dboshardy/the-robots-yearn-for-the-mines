@@ -35,6 +35,31 @@ pub enum WeaponKind {
     Burst = 13,
     /// A buried mine in a mine field (see `upgrades::traps_step`).
     Mine = 14,
+    /// Ascendant strider: a beam that hits at once.
+    Laser = 15,
+    /// Ascendant colossus: a slow, heavy energy bolt with a small splash.
+    EnergyCannon = 16,
+    /// Colony lancer: a long-range energy beam, one target, high damage.
+    Lancer = 17,
+    /// Colony arc projector: short-range energy arc that splashes.
+    ArcProjector = 18,
+    /// Colony heavy cannon: very heavy kinetic shell, small splash.
+    HeavyCannon = 19,
+    /// Laser mine field: a beam up at one target.
+    LaserMine = 20,
+    /// Electric mine field: an arc through everything close.
+    ArcMine = 21,
+}
+
+/// How a weapon's damage meets shields and armor (see `World::hurt`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DamageClass {
+    /// Many small rounds: barely touch shields, stopped by armor.
+    Light,
+    /// Few big rounds or blasts: full damage to shields, beat armor.
+    Heavy,
+    /// Energy: tear shields down fast.
+    Energy,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -62,7 +87,7 @@ pub struct WeaponStats {
 }
 
 impl WeaponKind {
-    pub const COUNT: usize = 15;
+    pub const COUNT: usize = 22;
 
     pub const ALL: [WeaponKind; WeaponKind::COUNT] = [
         WeaponKind::MachineGun,
@@ -80,6 +105,13 @@ impl WeaponKind {
         WeaponKind::Spit,
         WeaponKind::Burst,
         WeaponKind::Mine,
+        WeaponKind::Laser,
+        WeaponKind::EnergyCannon,
+        WeaponKind::Lancer,
+        WeaponKind::ArcProjector,
+        WeaponKind::HeavyCannon,
+        WeaponKind::LaserMine,
+        WeaponKind::ArcMine,
     ];
 
     /// Name in the tuning file: [`Self::name`] with underscores.
@@ -90,8 +122,28 @@ impl WeaponKind {
     pub fn from_u8(v: u8) -> Option<WeaponKind> {
         use WeaponKind::*;
         [
-            MachineGun, Autocannon, Mortar, WalkerGun, Rifle, Claws, Scatter, Lance, Claymore,
-            Betty, Shock, Wire, Spit, Burst, Mine,
+            MachineGun,
+            Autocannon,
+            Mortar,
+            WalkerGun,
+            Rifle,
+            Claws,
+            Scatter,
+            Lance,
+            Claymore,
+            Betty,
+            Shock,
+            Wire,
+            Spit,
+            Burst,
+            Mine,
+            Laser,
+            EnergyCannon,
+            Lancer,
+            ArcProjector,
+            HeavyCannon,
+            LaserMine,
+            ArcMine,
         ]
         .get(v as usize)
         .copied()
@@ -116,7 +168,39 @@ impl WeaponKind {
             Spit => "warrior spit",
             Burst => "breacher blast",
             Mine => "mine field",
+            Laser => "strider laser",
+            EnergyCannon => "colossus cannon",
+            Lancer => "lancer",
+            ArcProjector => "arc projector",
+            HeavyCannon => "heavy cannon",
+            LaserMine => "laser mine",
+            ArcMine => "electric mine",
         }
+    }
+
+    pub fn class(self) -> DamageClass {
+        use WeaponKind::*;
+        match self {
+            MachineGun | WalkerGun | Rifle | Claws | Scatter | Wire | Claymore | Betty | Spit => {
+                DamageClass::Light
+            }
+            Autocannon | Mortar | Lance | Burst | Mine | HeavyCannon => DamageClass::Heavy,
+            Shock | Laser | EnergyCannon | Lancer | ArcProjector | LaserMine | ArcMine => {
+                DamageClass::Energy
+            }
+        }
+    }
+
+    /// Fired by the enemy side: it hurts Colony units and structures.
+    pub fn hostile(self) -> bool {
+        matches!(
+            self,
+            WeaponKind::Claws
+                | WeaponKind::Spit
+                | WeaponKind::Burst
+                | WeaponKind::Laser
+                | WeaponKind::EnergyCannon
+        )
     }
 
     pub fn stats(self) -> &'static WeaponStats {
@@ -298,6 +382,91 @@ pub(crate) const DEFAULT_STATS: [WeaponStats; WeaponKind::COUNT] = [
         rate: 0.0,
         damage: 150.0,
         splash: 4.0,
+        speed: 0.0,
+        flight: 0.0,
+        turn_rate: 0.0,
+        sweep: 0.0,
+    },
+    // Laser: strider beam; arrives almost at once.
+    WeaponStats {
+        range: 30.0,
+        min_range: 0.0,
+        rate: 1.5,
+        damage: 45.0,
+        splash: 0.0,
+        speed: 900.0,
+        flight: 0.0,
+        turn_rate: 3.0,
+        sweep: 0.0,
+    },
+    // Energy cannon: colossus bolt, slow, splashes.
+    WeaponStats {
+        range: 40.0,
+        min_range: 0.0,
+        rate: 0.4,
+        damage: 260.0,
+        splash: 3.0,
+        speed: 45.0,
+        flight: 0.0,
+        turn_rate: 1.5,
+        sweep: 0.0,
+    },
+    // Lancer: long beam, one target.
+    WeaponStats {
+        range: 44.0,
+        min_range: 0.0,
+        rate: 0.8,
+        damage: 160.0,
+        splash: 0.0,
+        speed: 900.0,
+        flight: 0.0,
+        turn_rate: 2.0,
+        sweep: 0.0,
+    },
+    // Arc projector: shorter arc that splashes over a group; just outreaches
+    // a strider's laser.
+    WeaponStats {
+        range: 32.0,
+        min_range: 0.0,
+        rate: 1.2,
+        damage: 55.0,
+        splash: 4.0,
+        speed: 900.0,
+        flight: 0.0,
+        turn_rate: 3.0,
+        sweep: 0.0,
+    },
+    // Heavy cannon: slow, very heavy shell.
+    WeaponStats {
+        range: 50.0,
+        min_range: 6.0,
+        rate: 0.3,
+        damage: 450.0,
+        splash: 2.5,
+        speed: 110.0,
+        flight: 0.0,
+        turn_rate: 1.2,
+        sweep: 0.0,
+    },
+    // Laser mine: a beam up at one target over the mine.
+    WeaponStats {
+        range: 0.0,
+        min_range: 0.0,
+        rate: 0.0,
+        damage: 400.0,
+        splash: 0.0,
+        speed: 0.0,
+        flight: 0.0,
+        turn_rate: 0.0,
+        sweep: 0.0,
+    },
+    // Electric mine: an arc through everything close.
+    WeaponStats {
+        range: 0.0,
+        min_range: 0.0,
+        rate: 0.0,
+        damage: 90.0,
+        splash: 6.0,
         speed: 0.0,
         flight: 0.0,
         turn_rate: 0.0,

@@ -24,3 +24,8 @@ const ROCK := Color(0.42, 0.39, 0.36)
 const HIVE_CHITIN := Color(0.33, 0.15, 0.28)
 const HIVE_DARK := Color(0.18, 0.08, 0.15)
 const HIVE_GLOW := Color(0.88, 0.36, 0.52)
+# Ascendant: smooth pale shells, dark joints, cyan light. Symmetric, no
+# exposed machinery.
+const ASC_SHELL := Color(0.78, 0.8, 0.86)
+const ASC_DARK := Color(0.28, 0.3, 0.38)
+const ASC_GLOW := Color(0.35, 0.85, 1.0)

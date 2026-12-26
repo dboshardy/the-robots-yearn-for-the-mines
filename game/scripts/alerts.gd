@@ -28,6 +28,8 @@ const STRUCT_NAMES := {
 	"depot": "Depot", "factory_medium": "Medium robotics factory",
 	"factory_large": "Large robotics factory", "seismic_sensor": "Seismic sensor",
 	"trench": "Trench", "mine_field": "Mine field",
+	"laser_field": "Laser mine field", "arc_field": "Electric mine field",
+	"lancer": "Lancer", "arc_projector": "Arc projector", "heavy_cannon": "Heavy cannon",
 }
 const C_TUNNEL := Color(1.0, 0.3, 0.2)
 

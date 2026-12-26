@@ -69,6 +69,14 @@ pub enum Event {
     WaveLaunched { at: [f32; 3], count: u32 },
     /// A Hive nest fell; `left` nests remain.
     NestDestroyed { at: [f32; 3], left: u32 },
+    /// An Ascendant shield took a hit (`down` false) or went down (`down`
+    /// true); `radius` is the unit's, `frac` the shield left (0 to 1).
+    Shield {
+        at: [f32; 3],
+        radius: f32,
+        frac: f32,
+        down: bool,
+    },
     /// A Tunneler went underground.
     Burrowed { at: [f32; 3] },
     /// A seismic sensor picked up a dig; `at` is the predicted exit.
@@ -472,6 +480,7 @@ impl World {
                 }
             }
             Command::Fortress => self.build_fortress(),
+            Command::TestLine(energy) => self.build_test_line(*energy),
             Command::Land(site) => self.land(*site),
             Command::Debug(on) => {
                 self.debug = *on;
@@ -747,7 +756,7 @@ impl World {
         cells: Vec<usize>,
     ) -> u32 {
         let id = self.structures.len() as u32;
-        let (a, b) = if kind == StructKind::MineField {
+        let (a, b) = if kind.is_field() {
             field_rect(&self.terrain, a, b)
         } else {
             (a, b)
@@ -766,7 +775,7 @@ impl World {
             } else {
                 MINE_SPACING
             };
-            s.eco.cost = field_mines(a, b, s.spacing).len() as f32 * crate::tuning::get().mine_ore;
+            s.eco.cost = field_mines(a, b, s.spacing).len() as f32 * kind.mine_ore();
         }
         let ck = Arc::make_mut(&mut self.cell_kind);
         for &c in &cells {
@@ -780,7 +789,11 @@ impl World {
     /// Places a structure already built, guns with full magazines
     /// (starting bases and tests).
     pub fn place_built(&mut self, kind: StructKind, a: V2, b: V2, yaw: f32) -> Option<u32> {
-        let id = self.place(kind, a, b, yaw).ok()?;
+        // Already built: no crystals are charged.
+        let debug = std::mem::replace(&mut self.debug, true);
+        let placed = self.place(kind, a, b, yaw);
+        self.debug = debug;
+        let id = placed.ok()?;
         let s = self.structures[id as usize].as_mut()?;
         s.finish();
         if let Some(w) = kind.weapon() {
@@ -959,6 +972,45 @@ impl World {
             let a = TAU * (k as f32 + 0.5) / 6.0;
             let p = c + V2::from_angle(a) * 26.0;
             let _ = self.place_built(StructKind::Mortar, p, p, a);
+        }
+        self.recompute_links();
+    }
+
+    /// The milestone 6 test line (see [`Command::TestLine`]): five machine
+    /// guns about 24 m out from the Core toward the nearest nest; with
+    /// `energy`, two lancers, a heavy cannon and two arc projectors in the
+    /// same line. Each gun takes the first free spot inward from its planned
+    /// one.
+    pub fn build_test_line(&mut self, energy: bool) {
+        self.infinite_ammo = true;
+        let c = self.core_pos;
+        let u = &self.units;
+        let toward = (0..u.len())
+            .filter(|&i| u.kind[i] == UnitKind::Nest)
+            .map(|i| u.pos[i])
+            .min_by(|a, b| a.dist(c).total_cmp(&b.dist(c)))
+            .map_or(V2::new(1.0, 0.0), |p| (p - c).norm());
+        let f = toward.angle();
+        let mut plan = Vec::new();
+        if energy {
+            plan.extend([
+                (StructKind::HeavyCannon, 0.0, 22.0),
+                (StructKind::Lancer, -0.27, 24.0),
+                (StructKind::Lancer, 0.27, 24.0),
+                (StructKind::ArcProjector, -0.6, 25.0),
+                (StructKind::ArcProjector, 0.6, 25.0),
+            ]);
+        }
+        for k in 0..5 {
+            plan.push((StructKind::MachineGun, (k as f32 - 2.0) * 0.18, 27.0));
+        }
+        for (kind, da, r) in plan {
+            for k in 0..8 {
+                let p = c + V2::from_angle(f + da) * (r - 2.0 * k as f32);
+                if self.place_built(kind, p, p, f).is_some() {
+                    break;
+                }
+            }
         }
         self.recompute_links();
     }

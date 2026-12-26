@@ -182,7 +182,7 @@ func _create(id: int, r: Dictionary, battle: Battle) -> void:
 			for k in pieces:
 				var c := a + d * (k + 0.5)
 				_place(root, "trench", mat, battle, c, yaw, Vector3(d.length() / WALL_PIECE * 1.01, 1, 1))
-		"mine_field":
+		"mine_field", "laser_field", "arc_field":
 			_mine_field(id, root, r, mat, battle)
 		_:
 			var pos: Vector3 = r.pos
@@ -292,7 +292,7 @@ func _mine_field(id: int, root: Node3D, r: Dictionary, mat: Material, battle: Ba
 			_place(root, "field_tape", mat, battle, (q0 + q1) * 0.5, yaw, Vector3(q0.distance_to(q1), 1, 1))
 	for m in battle.field_mines(id):
 		if m.z > 0.5:
-			_place(root, "field_mine", mat, battle, Vector2(m.x, m.y), 0.0, Vector3.ONE)
+			_place(root, BuildTool.FIELD_MINE[r.kind], mat, battle, Vector2(m.x, m.y), 0.0, Vector3.ONE)
 
 
 ## Wire, obstacles or mines outside a wall.
@@ -368,7 +368,7 @@ func structure_near(p: Vector2, radius: float) -> int:
 		var d: float
 		if r.kind == "wall" or r.kind == "conveyor" or r.kind == "trench":
 			d = p.distance_to(Geometry2D.get_closest_point_to_segment(p, r.a, r.b))
-		elif r.kind == "mine_field":
+		elif r.kind in ["mine_field", "laser_field", "arc_field"]:
 			var lo: Vector2 = r.a
 			var hi: Vector2 = r.b
 			d = p.distance_to(p.clamp(lo, hi))

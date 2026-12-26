@@ -4,8 +4,9 @@ extends Node3D
 ##
 ## Two build menus, StarCraft style, also shown as buttons on the command
 ## card. B, defense and logistics: W wall, G machine gun, A autocannon,
-## M mortar, C conveyor, H hub, D depot, E seismic sensor, T trench, N mine
-## field. V, mining and production: S small
+## M mortar, L lancer, P arc projector, K heavy cannon, C conveyor, H hub,
+## D depot, E seismic sensor, T trench, N mine field, Z laser mine field,
+## Q electric mine field. V, mining and production: S small
 ## drill, L large drill, C crystal drill, P munitions plant, F small
 ## robotics factory, M medium factory, H heavy (large) factory. X demolish.
 ## While placing, B or V goes back to that menu; Esc or right click leaves.
@@ -14,7 +15,7 @@ extends Node3D
 ## 64 m of the Core, or from a built depot's stock within 32 m of it;
 ## otherwise the ghost says "not supplied" and shows those rings. Conveyors
 ## and depots build anywhere.
-## Trenches: left-drag like a wall; units walk over them. Mine fields:
+## Trenches: left-drag like a wall; units walk over them. Mine fields (all three):
 ## left-drag a rectangle (up to 32 m a side); the mouse wheel sets the mine
 ## spacing (2.5 to 8 m) and the ghost shows each mine, the count and cost.
 ## Walls and conveyors: left-drag from start to end. Angles snap to 15
@@ -34,9 +35,14 @@ const M := preload("res://scripts/models.gd")
 ## Menu key -> structure kind, in button order.
 const MENU_B := {
 	KEY_W: "wall", KEY_G: "machine_gun", KEY_A: "autocannon", KEY_M: "mortar",
+	KEY_L: "lancer", KEY_P: "arc_projector", KEY_K: "heavy_cannon",
 	KEY_C: "conveyor", KEY_H: "hub", KEY_D: "depot", KEY_E: "seismic_sensor",
-	KEY_T: "trench", KEY_N: "mine_field",
+	KEY_T: "trench", KEY_N: "mine_field", KEY_Z: "laser_field", KEY_Q: "arc_field",
 }
+## Mine fields: dragged as a rectangle, priced per mine.
+const FIELDS := ["mine_field", "laser_field", "arc_field"]
+## Ghost and field model of one mine, by field kind.
+const FIELD_MINE := {"mine_field": "field_mine", "laser_field": "field_mine_laser", "arc_field": "field_mine_arc"}
 const MENU_V := {
 	KEY_S: "drill_small", KEY_L: "drill_large", KEY_C: "crystal_drill", KEY_P: "munitions_plant",
 	KEY_F: "factory_small", KEY_M: "factory_medium", KEY_H: "factory_large",
@@ -47,12 +53,17 @@ const TIPS := {
 	"machine_gun": "Fast fire, short range. Good against swarms.",
 	"autocannon": "Slower, harder hits, longer range.",
 	"mortar": "Shells an area at long range; has a minimum range.",
+	"lancer": "Energy beam at long range. Breaks Ascendant shields. Needs no ammunition or conveyor; costs crystals.",
+	"arc_projector": "Energy arcs over a group at 32 m. Breaks Ascendant shields. Needs no ammunition or conveyor; costs crystals.",
+	"heavy_cannon": "Very heavy shells at 50 m; slow to fire and turn, 6 m minimum range. Breaks Ascendant shields. Fed by conveyor.",
 	"conveyor": "Drag from a port to a port. Carries ore, crystals and shells; joins sites to the Core's store.",
 	"hub": "Splits and merges conveyor lines; filter and priority rules.",
 	"depot": "Holds ore far from the Core; sites near it build from it.",
 	"seismic_sensor": "Detects Hive tunnels within 40 m and marks where and when they surface. Shell the mark with mortars to collapse the tunnel.",
 	"trench": "Drag between two points. Drones and breachers crawl through it at a fifth of their speed, warriors and tunnelers at 70%. Colony units in it take half damage.",
 	"mine_field": "Drag a rectangle. Buried mines go off under the Hive (150 damage, 4 m splash). Builders rearm spent mines for 5 ore each. Mouse wheel: spacing.",
+	"laser_field": "Drag a rectangle. Each mine fires a beam up into the one that sets it off (400 energy damage). Breaks Ascendant shields. Rearm: half the mine's ore. Mouse wheel: spacing.",
+	"arc_field": "Drag a rectangle. Each mine discharges over 6 m (90 energy damage to everything in it). Rearm: half the mine's ore. Mouse wheel: spacing.",
 	"drill_small": "Mines ore from a deposit.",
 	"drill_large": "Mines ore faster from a deposit.",
 	"crystal_drill": "Mines crystals from a crystal deposit.",
@@ -66,6 +77,8 @@ const SHORT := {
 	"factory_small": "Small factory", "factory_medium": "Medium factory",
 	"factory_large": "Heavy factory", "munitions_plant": "Munitions plant",
 	"seismic_sensor": "Seismic sensor", "mine_field": "Mine field",
+	"laser_field": "Laser mines", "arc_field": "Electric mines", "arc_projector": "Arc projector",
+	"heavy_cannon": "Heavy cannon",
 }
 const MENU_NAMES := {"menu_b": "Defense and logistics", "menu_v": "Mining and production"}
 const LABELS := {
@@ -86,6 +99,11 @@ const LABELS := {
 	"seismic_sensor": "Seismic sensor",
 	"trench": "Trench",
 	"mine_field": "Mine field",
+	"laser_field": "Laser mine field",
+	"arc_field": "Electric mine field",
+	"lancer": "Lancer",
+	"arc_projector": "Arc projector",
+	"heavy_cannon": "Heavy cannon",
 	"menu_b": "Defense and logistics",
 	"menu_v": "Mining and production",
 	"demolish": "Demolish",
@@ -161,7 +179,7 @@ func _update_bar() -> void:
 		match mode:
 			"wall", "conveyor", "trench":
 				extra = "drag to draw   G snap %s   Ctrl free angle" % ("on" if snap else "off")
-			"mine_field":
+			"mine_field", "laser_field", "arc_field":
 				extra = "drag a rectangle   mouse wheel: spacing %.1f m" % mine_spacing
 			"demolish":
 				extra = "click a structure (half its ore comes back)"
@@ -212,7 +230,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
-		if mode == "mine_field" and mb.pressed and mb.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		if mode in FIELDS and mb.pressed and mb.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 			var step := 0.5 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else -0.5
 			mine_spacing = clampf(mine_spacing + step, 2.5, 8.0)
 			_update_bar()
@@ -244,13 +262,13 @@ func _unhandled_input(event: InputEvent) -> void:
 						if plan.ok:
 							battle.place("trench", plan.a.x, plan.a.y, plan.b.x, plan.b.y, 0.0)
 						_drag_from = null
-				"mine_field":
+				"mine_field", "laser_field", "arc_field":
 					if mb.pressed:
 						_drag_from = p
 					elif _drag_from != null:
-						var c: Dictionary = battle.check_field(_drag_from.x, _drag_from.y, p.x, p.y, mine_spacing)
+						var c: Dictionary = battle.check_field(mode, _drag_from.x, _drag_from.y, p.x, p.y, mine_spacing)
 						if c.ok:
-							battle.place("mine_field", _drag_from.x, _drag_from.y, p.x, p.y, mine_spacing)
+							battle.place(mode, _drag_from.x, _drag_from.y, p.x, p.y, mine_spacing)
 						_drag_from = null
 				"conveyor":
 					if mb.pressed:
@@ -297,7 +315,7 @@ func unavailable(kind: String) -> String:
 	var st: Dictionary = battle.stats()
 	if bool(st.get("debug", false)):
 		return ""
-	if float(st.get("ore", 0.0)) < Battle.ore_cost(kind) and not kind in ["wall", "conveyor", "trench", "mine_field"]:
+	if float(st.get("ore", 0.0)) < Battle.ore_cost(kind) and not kind in ["wall", "conveyor", "trench"] + FIELDS:
 		return "Not enough ore (%d needed)" % int(Battle.ore_cost(kind))
 	if float(st.get("crystals", 0.0)) < Battle.crystal_cost(kind):
 		return "Not enough crystals (%d needed)" % int(Battle.crystal_cost(kind))
@@ -313,7 +331,7 @@ func menu_buttons() -> Array:
 		var cost := "%d ore" % int(Battle.ore_cost(kind))
 		if kind in ["wall", "conveyor", "trench"]:
 			cost = "%d ore/m" % int(Battle.ore_cost(kind))
-		elif kind == "mine_field":
+		elif kind in FIELDS:
 			cost = "%d ore/mine" % int(Battle.ore_cost(kind))
 		if Battle.crystal_cost(kind) > 0.0:
 			cost += " %d cr" % int(Battle.crystal_cost(kind))
@@ -349,7 +367,7 @@ func _process(_delta: float) -> void:
 				_label.text = ""
 			else:
 				_trench_ghost(_trench_plan(_drag_from, p, Input.is_key_pressed(KEY_CTRL)))
-		"mine_field":
+		"mine_field", "laser_field", "arc_field":
 			_field_ghost(_drag_from if _drag_from != null else p, p)
 		"conveyor":
 			if _drag_from == null:
@@ -369,7 +387,7 @@ func _process(_delta: float) -> void:
 				_label.position = r.pos + Vector3(0, 6, 0)
 		_:
 			_node_ghost(p)
-	var lines := ["wall", "trench", "mine_field"]
+	var lines := ["wall", "trench"] + FIELDS
 	if mode != "conveyor" and mode != "demolish" and mode != "depot" and not battle.in_reach(mode, p.x, p.y, auto and not mode in lines):
 		_label.text += "\nnot supplied: connect it by conveyor (Tab: Auto lays one), or build within %d m of the Core or %d m of a depot" % [
 			int(Battle.supply_reach().x), int(Battle.supply_reach().y)]
@@ -494,7 +512,7 @@ func _trench_ghost(plan: Dictionary) -> void:
 
 ## Mine field ghost: the snapped rectangle's border and every mine.
 func _field_ghost(a: Vector2, p: Vector2) -> void:
-	var c: Dictionary = battle.check_field(a.x, a.y, p.x, p.y, mine_spacing)
+	var c: Dictionary = battle.check_field(mode, a.x, a.y, p.x, p.y, mine_spacing)
 	if not c.has("lo"):
 		return
 	var ok: bool = c.ok or _drag_from == null
@@ -516,7 +534,7 @@ func _field_ghost(a: Vector2, p: Vector2) -> void:
 	if _drag_from != null:
 		for m in c.mines:
 			var mi := MeshInstance3D.new()
-			mi.mesh = M.get_mesh("field_mine")
+			mi.mesh = M.get_mesh(FIELD_MINE[mode])
 			mi.material_override = mat
 			mi.position = Vector3(m.x, battle.height_at(m.x, m.y) + 0.05, m.y)
 			mi.scale = Vector3(1.3, 3.0, 1.3)
@@ -525,9 +543,9 @@ func _field_ghost(a: Vector2, p: Vector2) -> void:
 	_label.position = Vector3(top.x, battle.height_at(top.x, top.y) + 4.0, top.y)
 	var size := "%.0f x %.0f m" % [hi.x - lo.x, hi.y - lo.y]
 	if _drag_from == null:
-		_label.text = "Mine field: drag a rectangle, spacing %.1f m (mouse wheel)" % mine_spacing
+		_label.text = "%s: drag a rectangle, spacing %.1f m (mouse wheel)" % [LABELS[mode], mine_spacing]
 	elif c.ok:
-		_label.text = "Mine field %s: %d mines %.1f m apart, %d ore" % [size, c.mines.size(), float(c.spacing), int(c.cost)]
+		_label.text = LABELS[mode] + " %s: %d mines %.1f m apart, %d ore" % [size, c.mines.size(), float(c.spacing), int(c.cost)]
 	else:
 		_label.text = "%s: %s" % [size, c.reason]
 	_label.modulate = Color(0.6, 1, 0.6) if ok else Color(1, 0.5, 0.4)

@@ -61,6 +61,13 @@ impl Order {
 
 const NO_DENSE: u32 = u32::MAX;
 
+/// Share of a light round's damage that counts against a shield, and an
+/// energy weapon's multiple (see `Units::hurt`).
+pub const SHIELD_LIGHT: f32 = 0.02;
+pub const SHIELD_ENERGY: f32 = 2.5;
+/// Least share of a hit that armor lets through to the hull.
+pub const ARMOR_FLOOR: f32 = 0.02;
+
 #[derive(Default)]
 pub struct Units {
     // Dense, parallel arrays. Index i in each refers to the same unit.
@@ -73,6 +80,12 @@ pub struct Units {
     pub heading: Vec<f32>,
     pub prev_heading: Vec<f32>,
     pub hp: Vec<f32>,
+    /// Shield points left, and seconds until they regenerate (see
+    /// `World::hurt`). 0 for unshielded kinds.
+    pub shield: Vec<f32>,
+    pub shield_wait: Vec<f32>,
+    /// Set by `hurt` this tick: 1 the shield took a hit, 2 it went down.
+    pub shield_flash: Vec<u8>,
     pub order: Vec<Order>,
     /// Queued Move targets after the current order (Shift-click). Empty for
     /// almost every unit, so it costs no allocation.
@@ -142,6 +155,9 @@ impl Units {
         self.heading.push(heading);
         self.prev_heading.push(heading);
         self.hp.push(stats.max_hp);
+        self.shield.push(stats.shield);
+        self.shield_wait.push(0.0);
+        self.shield_flash.push(0);
         self.order.push(Order::Idle);
         self.waypoints.push(Vec::new());
         self.cooldown.push(0.0);
@@ -157,6 +173,44 @@ impl Units {
         self.wave.push(0);
         self.nearest.push(f32::INFINITY);
         id
+    }
+
+    /// Damages unit `i` with `dmg` from `weapon`: the shield soaks it first
+    /// (light rounds count a fiftieth against it, heavy in full, energy two and
+    /// a half times), then armor takes `armor` off what reaches the hull (at
+    /// least a fiftieth of it gets through). Restarts the shield's regeneration
+    /// wait and records the weapon for the death effect.
+    pub fn hurt(&mut self, i: usize, dmg: f32, weapon: crate::weapons::WeaponKind) {
+        use crate::weapons::DamageClass;
+        let st = self.kind[i].stats();
+        let mut dmg = dmg.max(0.0);
+        if self.shield[i] > 0.0 {
+            let mult = match weapon.class() {
+                DamageClass::Light => SHIELD_LIGHT,
+                DamageClass::Heavy => 1.0,
+                DamageClass::Energy => SHIELD_ENERGY,
+            };
+            let soak = (dmg * mult).min(self.shield[i]);
+            self.shield[i] -= soak;
+            dmg -= soak / mult;
+            if self.shield_flash[i] == 0 {
+                self.shield_flash[i] = 1;
+            }
+            if self.shield[i] <= 0.0 {
+                self.shield[i] = 0.0;
+                self.shield_flash[i] = 2;
+            }
+        }
+        if st.shield > 0.0 {
+            self.shield_wait[i] = crate::kinds::SHIELD_WAIT_S;
+        }
+        if dmg > 0.0 {
+            if st.armor > 0.0 {
+                dmg = (dmg - st.armor).max(dmg * ARMOR_FLOOR);
+            }
+            self.hp[i] -= dmg;
+        }
+        self.last_hit[i] = weapon;
     }
 
     /// Dense index of a live unit.
@@ -185,6 +239,9 @@ impl Units {
         self.heading.swap_remove(i);
         self.prev_heading.swap_remove(i);
         self.hp.swap_remove(i);
+        self.shield.swap_remove(i);
+        self.shield_wait.swap_remove(i);
+        self.shield_flash.swap_remove(i);
         self.order.swap_remove(i);
         self.waypoints.swap_remove(i);
         self.cooldown.swap_remove(i);

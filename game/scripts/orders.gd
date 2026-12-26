@@ -41,7 +41,7 @@ const ABILITY_TIPS := {
 const GROUP_KEYS := [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_0]
 const FILTERS := [7, 1, 4]  # anything, ore only, ammunition only
 const FILTER_NAMES := {7: "anything", 1: "ore only", 4: "ammunition only", 0: "nothing"}
-const GUNS := ["machine_gun", "autocannon", "mortar"]
+const GUNS := ["machine_gun", "autocannon", "mortar", "lancer", "arc_projector", "heavy_cannon"]
 const DOUBLE_TAP := 0.4
 const FACTORY_KEYS := [KEY_Q, KEY_W, KEY_E]
 const FACTORY_KEY_TEXT := ["Q", "W", "E"]
@@ -241,7 +241,7 @@ func _upgrade_card(r: Dictionary, out: Array) -> void:
 		return
 	var level_tip := ""
 	match r.kind:
-		"machine_gun", "autocannon", "mortar":
+		"machine_gun", "autocannon", "mortar", "lancer", "arc_projector", "heavy_cannon":
 			level_tip = "Level %d of 3: more damage, health and armor%s." % [int(r.level) + 1,
 				", fire rate" if r.kind == "machine_gun" else ", range"]
 		"wall":
