@@ -21,6 +21,12 @@ layout. The main thread copies those buffers into the GPU; the shader
 interpolates between ticks. Results are identical at any thread count (a test
 checks this).
 
+Blasts go through one effects pipeline (`game/scripts/effects.gd`): pooled
+GPU particle presets for flash, fireball, smoke, dust, debris, sparks and the
+ground shockwave, plus a few pooled flash lights. `Explosion.spawn(...)` calls
+it. Smoke and fire everywhere are soft camera-facing sprites. Models are built
+from kit parts (`game/scripts/model_kit.gd`); kit boxes have chamfered edges.
+
 ## Setup
 
 You need Rust (stable) and Godot 4.7.
