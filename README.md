@@ -150,7 +150,8 @@ battle starts from a random seed and a panel at the top lists the errors.
     A destroyed nest's node stops spawning. The console's Hive kill spares
     nests.
   - Stability: hold 5 waves in a row. A wave ends when all its units are
-    gone or 150 s after launch (each spawn node's wave counts as one). It is
+    gone or 150 s after launch. The nests' waves count together: every nest's first is wave 1,
+    every nest's second wave 2. It is
     held if at most 2 structures (conveyors not counted) were destroyed and
     the munitions plants made at least as many rounds as the guns fired
     since the previous wave ended; otherwise the count starts over.
