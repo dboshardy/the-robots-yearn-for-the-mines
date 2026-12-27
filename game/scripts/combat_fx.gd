@@ -121,6 +121,8 @@ var _tracer_mm := MultiMesh.new()
 var _bit_mm := MultiMesh.new()
 ## Bits that give light (flames, embers): unshaded, full color.
 var _glow_mm := MultiMesh.new()
+## Bits that float (smoke, dust): soft sprites that fade out.
+var _soft_mm := MultiMesh.new()
 var _corpse_mm := MultiMesh.new()
 ## Burnt drones: the same pool rules, fully charred and flatter.
 var _charred: Array = []
@@ -145,7 +147,10 @@ func _ready() -> void:
 	chunk.radial_segments = 5
 	chunk.rings = 2
 	_bit_mm = _pool("Bits", chunk, FX.particle_material(false), MAX_BITS)
-	_glow_mm = _pool("GlowBits", chunk, FX.particle_material(true), MAX_BITS)
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1.6, 1.6)
+	_glow_mm = _pool("GlowBits", quad, _sprite_material(true), MAX_BITS)
+	_soft_mm = _pool("SoftBits", quad, _sprite_material(false), MAX_BITS)
 
 	var corpse_mat := ShaderMaterial.new()
 	corpse_mat.shader = load("res://shaders/toon_fx.gdshader")
@@ -170,6 +175,22 @@ func _ready() -> void:
 	shell.radial_segments = 6
 	shell.rings = 3
 	_shell_mm = _pool("Shells", shell, FX.flat_material(Color(0.15, 0.15, 0.16)), 256, false)
+
+
+## Soft camera-facing sprite for pooled bits: additive for flames, alpha
+## blended for smoke. Instance color carries tint and fade.
+static func _sprite_material(additive: bool) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.vertex_color_use_as_albedo = true
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	if additive:
+		m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	m.billboard_keep_scale = true
+	m.albedo_texture = Effects.puff_texture()
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return m
 
 
 func _pool(n: String, mesh: Mesh, mat: Material, count: int, colors := true) -> MultiMesh:
@@ -666,6 +687,7 @@ func _process(delta: float) -> void:
 	# Bits: flashes, sparks, chunks and puffs; glowing ones in their own pool.
 	live = 0
 	var glow_live := 0
+	var soft_live := 0
 	k = 0
 	while k < _bits.size():
 		var b: Array = _bits[k]
@@ -686,6 +708,14 @@ func _process(delta: float) -> void:
 			_glow_mm.set_instance_transform(glow_live, Transform3D(Basis().scaled(Vector3.ONE * s), b[0]))
 			_glow_mm.set_instance_color(glow_live, c.lerp(Color(0.6, 0.1, 0.02), f * 0.8))
 			glow_live += 1
+		elif not b[6]:
+			# Smoke and dust: spread out as they rise and thin to nothing.
+			s = float(b[4]) * (0.8 + f * 1.4)
+			var c: Color = b[5]
+			c.a = minf(1.0, f * 8.0) * (1.0 - f) * 0.8
+			_soft_mm.set_instance_transform(soft_live, Transform3D(Basis().scaled(Vector3.ONE * s), b[0]))
+			_soft_mm.set_instance_color(soft_live, c)
+			soft_live += 1
 		else:
 			_bit_mm.set_instance_transform(live, Transform3D(Basis().scaled(Vector3.ONE * s), b[0]))
 			_bit_mm.set_instance_color(live, b[5])
@@ -693,6 +723,7 @@ func _process(delta: float) -> void:
 		k += 1
 	_bit_mm.visible_instance_count = live
 	_glow_mm.visible_instance_count = glow_live
+	_soft_mm.visible_instance_count = soft_live
 
 	# Corpses: lie still, then sink into the ground. Checked a few times a
 	# second; only old ones move.

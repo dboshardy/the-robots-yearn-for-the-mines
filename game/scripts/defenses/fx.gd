@@ -42,13 +42,22 @@ static func blur_material() -> StandardMaterial3D:
 	return m
 
 
-static func _puff_mesh(radius: float, material: Material) -> SphereMesh:
-	var m := SphereMesh.new()
-	m.radius = radius
-	m.height = radius * 2.0
-	m.radial_segments = 6
-	m.rings = 3
-	m.material = material
+## A soft camera-facing puff about `radius` across: additive for fire and
+## flashes, alpha blended for smoke.
+static func _puff_mesh(radius: float, additive: bool) -> QuadMesh:
+	var m := QuadMesh.new()
+	m.size = Vector2.ONE * radius * 2.6
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.vertex_color_use_as_albedo = true
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	if additive:
+		mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	mat.billboard_keep_scale = true
+	mat.albedo_texture = Effects.puff_texture()
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.material = mat
 	return m
 
 
@@ -102,7 +111,7 @@ static func muzzle_flash() -> Node3D:
 		pivot.add_child(mi)
 		root.add_child(pivot)
 	var ball := MeshInstance3D.new()
-	ball.mesh = _puff_mesh(0.22, core)
+	ball.mesh = _puff_mesh(0.22, true)
 	root.add_child(ball)
 	root.visible = false
 	return root
@@ -145,7 +154,7 @@ static func casings() -> CPUParticles3D:
 static func smoke(amount: int, lifetime: float, size: float, color: Color) -> CPUParticles3D:
 	var p := CPUParticles3D.new()
 	p.name = "Smoke"
-	p.mesh = _puff_mesh(size, particle_material(false))
+	p.mesh = _puff_mesh(size, false)
 	p.amount = amount
 	p.lifetime = lifetime
 	p.emitting = false
@@ -162,7 +171,11 @@ static func smoke(amount: int, lifetime: float, size: float, color: Color) -> CP
 	p.scale_amount_curve = _grow_shrink()
 	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
 	p.emission_sphere_radius = 0.2
-	p.color_ramp = _ramp([color.lightened(0.15), color, color.darkened(0.2)], [0.0, 0.5, 1.0])
+	var thin := color.darkened(0.2)
+	thin.a = 0.0
+	var start := color.lightened(0.15)
+	start.a = 0.0
+	p.color_ramp = _ramp([start, color.lightened(0.15), color, thin], [0.0, 0.08, 0.5, 1.0])
 	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return p
 
@@ -193,7 +206,7 @@ static func sparks() -> CPUParticles3D:
 static func fire(amount: int, size: float) -> CPUParticles3D:
 	var p := CPUParticles3D.new()
 	p.name = "Fire"
-	p.mesh = _puff_mesh(size, particle_material(true))
+	p.mesh = _puff_mesh(size, true)
 	p.amount = amount
 	p.lifetime = 0.8
 	p.emitting = false

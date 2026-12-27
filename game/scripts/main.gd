@@ -92,6 +92,9 @@ func _ready() -> void:
 	structures.name = "Structures"
 	structures.battle = battle
 	add_child(structures)
+	var effects := Effects.new()
+	effects.name = "Effects"
+	add_child(effects)
 	fx = CombatFx.new()
 	fx.name = "CombatFx"
 	add_child(fx)
@@ -374,18 +377,30 @@ func _build_environment() -> void:
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX
 	env.tonemap_exposure = 1.1
+	# Two scales of occlusion: contact shadows under parts (SSAO) and soft
+	# bounce light between buildings and the ground (SSIL).
 	env.ssao_enabled = true
 	env.ssao_radius = 1.5
-	env.ssao_intensity = 1.6
+	env.ssao_intensity = 1.8
+	env.ssao_detail = 0.6
+	env.ssil_enabled = true
+	env.ssil_radius = 4.0
+	env.ssil_intensity = 0.6
 	env.glow_enabled = true
 	env.glow_intensity = 0.5
+	env.glow_bloom = 0.03
 	env.glow_hdr_threshold = 1.2
 	env.adjustment_enabled = true
 	env.adjustment_saturation = 0.92
+	env.adjustment_contrast = 1.06
+	# Dusty air: distance haze tinted by the sun, so far parts of the map
+	# fall back behind the fight.
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_DEPTH
-	env.fog_light_color = Color(0.20, 0.21, 0.27)
-	env.fog_depth_begin = 320.0
+	env.fog_light_color = Color(0.36, 0.34, 0.33)
+	env.fog_sun_scatter = 0.15
+	env.fog_aerial_perspective = 0.35
+	env.fog_depth_begin = 260.0
 	env.fog_depth_end = 1100.0
 	var we := WorldEnvironment.new()
 	we.environment = env
@@ -393,14 +408,26 @@ func _build_environment() -> void:
 
 	var sun := DirectionalLight3D.new()
 	sun.name = "Sun"
-	sun.rotation_degrees = Vector3(-52, -38, 0)
-	sun.light_color = Color(1.0, 0.95, 0.86)
-	sun.light_energy = 2.6
+	# Low afternoon sun: long shadows give every structure a readable
+	# footprint at far zoom.
+	sun.rotation_degrees = Vector3(-44, -38, 0)
+	sun.light_color = Color(1.0, 0.92, 0.8)
+	sun.light_energy = 2.7
 	sun.shadow_enabled = true
 	sun.shadow_blur = 1.5
 	sun.light_angular_distance = 0.8
 	sun.directional_shadow_max_distance = 320.0
 	add_child(sun)
+	# Cool fill from the far side (light bounced off the sky), no shadows,
+	# so the shadowed sides of models keep their shape.
+	var fill := DirectionalLight3D.new()
+	fill.name = "Fill"
+	fill.rotation_degrees = Vector3(-30, 142, 0)
+	fill.light_color = Color(0.62, 0.72, 0.9)
+	fill.light_energy = 0.35
+	fill.light_specular = 0.2
+	fill.shadow_enabled = false
+	add_child(fill)
 
 
 func _build_camera() -> void:

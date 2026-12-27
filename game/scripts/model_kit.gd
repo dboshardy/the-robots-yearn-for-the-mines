@@ -77,15 +77,94 @@ static func _xf(pos: Vector3, rot_deg: Vector3, scl: Vector3) -> Transform3D:
 	return Transform3D(b, pos)
 
 
+## A box with chamfered edges: the bevels catch the light, so edges read
+## as machined metal and poured concrete rather than flat polygons. The
+## chamfer is 18% of the thinnest side, at most 12 cm; boxes thinner than
+## 4 cm stay sharp.
 static func box(size: Vector3, pos: Vector3, color: Color, rot_deg := Vector3.ZERO) -> Dictionary:
-	var m := BoxMesh.new()
-	m.size = size
-	return part(m, _xf(pos, rot_deg, Vector3.ONE), color)
+	var b := minf(minf(size.x, minf(size.y, size.z)) * 0.18, 0.12)
+	if b < 0.008:
+		var m := BoxMesh.new()
+		m.size = size
+		return part(m, _xf(pos, rot_deg, Vector3.ONE), color)
+	return {"arrays": bevel_box_arrays(size, b), "xform": _xf(pos, rot_deg, Vector3.ONE), "color": color}
 
 
-## Cylinder along +Y, centered on `pos`. Few sides keep the faceted look.
+## Mesh arrays (vertex and flat normal, no index) of a box of `size` with
+## every edge chamfered by `b`: 6 faces, 12 edge strips, 8 corner triangles.
+static func bevel_box_arrays(size: Vector3, b: float) -> Array:
+	var h := size * 0.5
+	# Three points per corner, one on each face that meets there.
+	var pt := func(axis: int, sx: float, sy: float, sz: float) -> Vector3:
+		var v := Vector3(sx * (h.x - b), sy * (h.y - b), sz * (h.z - b))
+		v[axis] = [sx, sy, sz][axis] * h[axis]
+		return v
+	var quads := []
+	var tris := []
+	var signs := [-1.0, 1.0]
+	for axis in 3:
+		for s: float in signs:
+			# Face: the four corner points on this face.
+			var q := []
+			for u: float in [-1.0, 1.0, 1.0, -1.0]:
+				var w: float = -1.0 if q.size() < 2 else 1.0
+				var c := [0.0, 0.0, 0.0]
+				c[axis] = s
+				c[(axis + 1) % 3] = u
+				c[(axis + 2) % 3] = w
+				q.append(pt.call(axis, c[0], c[1], c[2]))
+			quads.append(q)
+	for axis in 3:
+		# Edges running along `axis`: between the faces of the other two axes.
+		var a1 := (axis + 1) % 3
+		var a2 := (axis + 2) % 3
+		for s1: float in signs:
+			for s2: float in signs:
+				var c0 := [0.0, 0.0, 0.0]
+				var c1 := [0.0, 0.0, 0.0]
+				c0[a1] = s1
+				c0[a2] = s2
+				c0[axis] = -1.0
+				c1[a1] = s1
+				c1[a2] = s2
+				c1[axis] = 1.0
+				quads.append([pt.call(a1, c0[0], c0[1], c0[2]), pt.call(a1, c1[0], c1[1], c1[2]),
+					pt.call(a2, c1[0], c1[1], c1[2]), pt.call(a2, c0[0], c0[1], c0[2])])
+	for sx: float in signs:
+		for sy: float in signs:
+			for sz: float in signs:
+				tris.append([pt.call(0, sx, sy, sz), pt.call(1, sx, sy, sz), pt.call(2, sx, sy, sz)])
+	for q: Array in quads:
+		tris.append([q[0], q[1], q[2]])
+		tris.append([q[0], q[2], q[3]])
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	for t: Array in tris:
+		var a: Vector3 = t[0]
+		var bb: Vector3 = t[1]
+		var c: Vector3 = t[2]
+		var n := (bb - a).cross(c - a)
+		# Convex and centered: the outward normal points away from the middle.
+		# Godot's front faces wind clockwise seen from outside.
+		if n.dot(a + bb + c) < 0.0:
+			n = -n
+			var tmp := bb
+			bb = c
+			c = tmp
+		n = n.normalized()
+		verts.append_array([a, c, bb])
+		normals.append_array([n, n, n])
+	var out := []
+	out.resize(Mesh.ARRAY_MAX)
+	out[Mesh.ARRAY_VERTEX] = verts
+	out[Mesh.ARRAY_NORMAL] = normals
+	out[Mesh.ARRAY_INDEX] = PackedInt32Array()
+	return out
+
+
+## Cylinder along +Y, centered on `pos`.
 static func cyl(radius_top: float, radius_bottom: float, height: float, pos: Vector3, color: Color,
-		sides := 12, rot_deg := Vector3.ZERO) -> Dictionary:
+		sides := 16, rot_deg := Vector3.ZERO) -> Dictionary:
 	var m := CylinderMesh.new()
 	m.top_radius = radius_top
 	m.bottom_radius = radius_bottom
@@ -95,8 +174,8 @@ static func cyl(radius_top: float, radius_bottom: float, height: float, pos: Vec
 	return part(m, _xf(pos, rot_deg, Vector3.ONE), color)
 
 
-static func ball(radius: float, pos: Vector3, color: Color, scl := Vector3.ONE, segments := 10,
-		rings := 6, rot_deg := Vector3.ZERO) -> Dictionary:
+static func ball(radius: float, pos: Vector3, color: Color, scl := Vector3.ONE, segments := 14,
+		rings := 8, rot_deg := Vector3.ZERO) -> Dictionary:
 	var m := SphereMesh.new()
 	m.radius = radius
 	m.height = radius * 2.0
@@ -113,7 +192,7 @@ static func build(parts: Array) -> ArrayMesh:
 	var custom := PackedFloat32Array()
 	for pi in parts.size():
 		var p: Dictionary = parts[pi]
-		var arrays: Array = (p["mesh"] as PrimitiveMesh).get_mesh_arrays()
+		var arrays: Array = p["arrays"] if p.has("arrays") else (p["mesh"] as PrimitiveMesh).get_mesh_arrays()
 		var v: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 		var n: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
 		var idx: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
