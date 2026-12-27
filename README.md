@@ -221,7 +221,9 @@ battle starts from a random seed and a panel at the top lists the errors.
   4 m, 1.2/s. Both need no ammunition and no conveyor. Heavy cannon (B, K;
   450 ore): 50 m (6 m minimum), 450 damage in 2.5 m, 0.3/s; 120-round
   magazine, 10 rounds a shot, fed by conveyor like the other guns. All
-  three take gun upgrades and fire orders.
+  three take gun upgrades and fire orders. Lancer and arc projector levels
+  shorten the cooldown between shots instead of adding range (x1.15,
+  x1.40, x1.65 the rate at levels 1 to 3).
 - Gatling gun (B, Y; 280 ore): 30 m, 20 damage a round, 20 rounds/s,
   sweeps like the machine gun; 2000-round magazine, 2 rounds a shot.
   Flamethrower (B, F; 240 ore): 16 m, 4 bursts/s, 6 damage to every Hive

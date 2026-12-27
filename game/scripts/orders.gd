@@ -259,8 +259,12 @@ func _upgrade_card(r: Dictionary, out: Array) -> void:
 	var level_tip := ""
 	match r.kind:
 		"machine_gun", "autocannon", "mortar", "lancer", "arc_projector", "heavy_cannon", "gatling", "flamethrower":
-			level_tip = "Level %d of 3: more damage, health and armor%s." % [int(r.level) + 1,
-				", fire rate" if r.kind in ["machine_gun", "gatling"] else ", range"]
+			var extra := ", range"
+			if r.kind in ["machine_gun", "gatling"]:
+				extra = ", fire rate"
+			elif r.kind in ["lancer", "arc_projector"]:
+				extra = ", shorter cooldown"
+			level_tip = "Level %d of 3: more damage, health and armor%s." % [int(r.level) + 1, extra]
 		"wall":
 			level_tip = "Level %d of 3: more health and armor." % (int(r.level) + 1)
 		"hub":
