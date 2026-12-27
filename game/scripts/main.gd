@@ -58,6 +58,8 @@ var report: Control
 var tuning: Control
 var hud: Hud
 var build: BuildTool
+var blueprints: BlueprintTool
+var load_overlay: LoadOverlay
 var terrain: TerrainLayer
 var selection: Selection
 var rig: CameraRig
@@ -165,6 +167,8 @@ func _after_start() -> void:
 	alerts.enabled = false
 	alerts.entries.clear()
 	build.enabled = false
+	if blueprints:
+		blueprints.stop()
 	build._update_bar()
 	hud.inspect_id = -1
 	rig.position = Vector3.ZERO
@@ -313,6 +317,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			overlay.visible = not overlay.visible
 		KEY_P:
 			hud.show_prod = not hud.show_prod
+		KEY_L:
+			load_overlay.toggle()
 		KEY_F9:
 			battle.wave(2000)
 			console.print_line("wave of 2000 drones")
@@ -512,3 +518,17 @@ func _build_ui() -> void:
 	add_child(orders)
 	hud.selection = selection
 	add_child(build)
+	# Last: while copying or stamping it takes clicks before anything else.
+	blueprints = BlueprintTool.new()
+	blueprints.name = "Blueprints"
+	blueprints.battle = battle
+	blueprints.hud = hud
+	blueprints.build = build
+	blueprints.selection = selection
+	add_child(blueprints)
+	orders.blueprints = blueprints
+	load_overlay = LoadOverlay.new()
+	load_overlay.name = "LoadOverlay"
+	load_overlay.battle = battle
+	load_overlay.structures = structures
+	add_child(load_overlay)

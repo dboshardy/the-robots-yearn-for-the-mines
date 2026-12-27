@@ -1,7 +1,9 @@
 class_name Inspector
 extends Node
 ## Click a structure (with no build tool active) to show it in the HUD
-## panel. Esc clears. Orders for the structure shown are in OrderTool.
+## panel. Double-click it to also take every built structure of its kind on
+## screen: upgrades, ammunition and fire orders then go to all of them.
+## Esc clears. Orders for the structure shown are in OrderTool.
 
 var battle: Battle
 var selection: Selection
@@ -15,13 +17,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
-		if mb.button_index != MOUSE_BUTTON_LEFT or not mb.pressed or mb.shift_pressed or mb.double_click:
+		if mb.button_index != MOUSE_BUTTON_LEFT or not mb.pressed or mb.shift_pressed:
 			return
 		var hit = selection.ground_hit(mb.position)
 		if hit == null:
 			return
 		var id := structure_at(Vector2(hit.x, hit.z))
 		hud.inspect_id = id
+		hud.inspect_group = same_kind_on_screen(id) if mb.double_click and id >= 0 else []
 		if id >= 0:
 			selection.selected.clear()
 			get_viewport().set_input_as_handled()
@@ -29,6 +32,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		var k := (event as InputEventKey).keycode
 		if k == KEY_ESCAPE and hud.inspect_id >= 0:
 			hud.inspect_id = -1
+			hud.inspect_group = []
 			get_viewport().set_input_as_handled()
 
 
@@ -64,3 +68,23 @@ func structure_at(p: Vector2) -> int:
 			best_d = d
 			best = id
 	return best
+
+
+## Every built structure of the same kind as `id` whose center is on screen,
+## `id` first.
+func same_kind_on_screen(id: int) -> Array:
+	var r: Dictionary = structures.records.get(id, {})
+	if r.is_empty():
+		return []
+	var out := [id]
+	var cam := selection.camera
+	var rect := get_viewport().get_visible_rect()
+	for other in structures.records:
+		var o: Dictionary = structures.records[other]
+		if other == id or o.kind != r.kind or not o.built:
+			continue
+		var p: Vector3 = o.pos
+		if cam.is_position_behind(p) or not rect.has_point(cam.unproject_position(p)):
+			continue
+		out.append(other)
+	return out

@@ -140,9 +140,19 @@ pub struct Prod {
     pub hist: VecDeque<[f32; PROD_STATS]>,
     /// Since landing.
     pub total: [f32; PROD_STATS],
+    /// Totals per whole minute, oldest first, the last [`PROD_MINUTES`];
+    /// and the minute being counted, with its seconds so far.
+    pub minutes: VecDeque<[f32; PROD_STATS]>,
+    pub minute: [f32; PROD_STATS],
+    pub minute_s: u32,
 }
 
+/// Whole minutes kept in [`Prod::minutes`].
+pub const PROD_MINUTES: usize = 30;
+
 pub const PROD_STATS: usize = 5;
+/// Entries in [`World::ratios`].
+pub const RATIOS: usize = 5;
 pub const P_ORE: usize = 0;
 pub const P_CRYSTAL: usize = 1;
 pub const P_AMMO_MADE: usize = 2;
@@ -160,6 +170,18 @@ impl Prod {
         self.hist.push_back(self.now);
         if self.hist.len() > 60 {
             self.hist.pop_front();
+        }
+        for k in 0..PROD_STATS {
+            self.minute[k] += self.now[k];
+        }
+        self.minute_s += 1;
+        if self.minute_s >= 60 {
+            self.minutes.push_back(self.minute);
+            if self.minutes.len() > PROD_MINUTES {
+                self.minutes.pop_front();
+            }
+            self.minute = [0.0; PROD_STATS];
+            self.minute_s = 0;
         }
         self.now = [0.0; PROD_STATS];
     }
@@ -271,11 +293,22 @@ pub struct Belt {
     /// parallel lines).
     pub speed: f32,
     pub gap: f32,
+    /// Items delivered since the last rate update, items per minute
+    /// delivered (smoothed over about 5 s), and the share of recent time
+    /// the front item waited at the end (smoothed the same way).
+    pub moved: u16,
+    pub rate: f32,
+    pub stall: f32,
 }
 
 impl Belt {
     pub fn capacity(&self) -> usize {
         (self.len / self.gap).floor() as usize + 1
+    }
+
+    /// Most items per minute the belt can carry at its speed and lines.
+    pub fn max_rate(&self) -> f32 {
+        self.speed / self.gap * 60.0
     }
 
     fn can_insert(&self) -> bool {
@@ -752,6 +785,9 @@ impl World {
             stalled: false,
             speed: BELT_SPEED,
             gap: ITEM_GAP,
+            moved: 0,
+            rate: 0.0,
+            stall: 0.0,
         };
         let mut s = Structure::new(
             id,
@@ -1240,6 +1276,43 @@ impl World {
         }
     }
 
+    /// Rated supply and demand per minute, for the production panel:
+    /// [ore drills can mine, crystals drills can mine, ore munitions plants
+    /// can turn into ammunition, rounds plants can make, rounds every gun
+    /// would use firing nonstop]. Only built structures count; drills on
+    /// spent deposits count nothing.
+    pub fn ratios(&self) -> [f32; RATIOS] {
+        let mut r = [0.0; RATIOS];
+        for s in self.structures.iter().flatten().filter(|s| s.eco.built) {
+            match s.kind {
+                StructKind::DrillLarge | StructKind::DrillSmall | StructKind::CrystalDrill => {
+                    let Some(d) = s.eco.deposit.and_then(|d| self.deposits.get(d)) else {
+                        continue;
+                    };
+                    if d.amount < 1.0 {
+                        continue;
+                    }
+                    let k = if s.kind == StructKind::CrystalDrill {
+                        1
+                    } else {
+                        0
+                    };
+                    r[k] += drill_rate(s.kind) * d.richness * 60.0;
+                }
+                StructKind::MunitionsPlant => {
+                    r[2] += PLANT_RATE * 60.0;
+                    r[3] += PLANT_RATE * AMMO_PER_CRATE * 60.0;
+                }
+                k => {
+                    if let Some(w) = k.weapon() {
+                        r[4] += w.stats().rate * s.mods.rate * s.rounds_per_shot() * 60.0;
+                    }
+                }
+            }
+        }
+        r
+    }
+
     fn produce(&mut self) {
         let mut mined = [0.0f32; ITEMS];
         let mut made = 0.0;
@@ -1295,6 +1368,8 @@ impl World {
     }
 
     fn move_belts(&mut self) {
+        // Rates update once a second.
+        let second = self.tick.is_multiple_of(crate::TICK_HZ as u64);
         for id in 0..self.structures.len() {
             let belt = match self.structures[id].as_mut() {
                 Some(s) if s.eco.built && s.eco.belt.is_some() => s.eco.belt.take(),
@@ -1315,10 +1390,17 @@ impl World {
                 if front.pos >= len - 1e-3 {
                     if self.deliver(belt.to, front.kind) {
                         belt.items.pop_front();
+                        belt.moved = belt.moved.saturating_add(1);
                     } else {
                         belt.stalled = true;
                     }
                 }
+            }
+            let stalled = if belt.stalled { 1.0 } else { 0.0 };
+            belt.stall += (stalled - belt.stall) * (TICK_DT / 5.0);
+            if second {
+                belt.rate += (belt.moved as f32 * 60.0 - belt.rate) * 0.2;
+                belt.moved = 0;
             }
             if let Some(s) = self.structures[id].as_mut() {
                 s.eco.belt = Some(belt);
@@ -1827,6 +1909,47 @@ mod tests {
             let b = s.eco.belt.as_ref()?;
             (b.from == Link::Node(from) && b.to == Link::Node(to)).then_some(s.id)
         })
+    }
+
+    #[test]
+    fn belts_measure_their_rate_and_the_base_reports_its_ratios() {
+        let mut w = landed();
+        run(&mut w, 30.0);
+        let busiest = w
+            .structures
+            .iter()
+            .flatten()
+            .filter_map(|s| s.eco.belt.as_ref())
+            .map(|b| (b.rate, b.max_rate(), b.stall))
+            .fold(
+                (0.0f32, 0.0f32, 0.0f32),
+                |m, v| if v.0 > m.0 { v } else { m },
+            );
+        assert!(busiest.0 > 10.0, "{busiest:?}");
+        assert!(busiest.0 <= busiest.1 + 1.0 && (0.0..=1.0).contains(&busiest.2));
+        let r = w.ratios();
+        // One large drill, one munitions plant, two machine guns.
+        assert!(r[0] > 0.0 && r[1] == 0.0);
+        assert_eq!(r[2], PLANT_RATE * 60.0);
+        assert_eq!(r[3], PLANT_RATE * AMMO_PER_CRATE * 60.0);
+        let mg = WeaponKind::MachineGun.stats().rate * 60.0 * 2.0;
+        assert!((r[4] - mg).abs() < 1.0, "{} vs {mg}", r[4]);
+    }
+
+    #[test]
+    fn production_keeps_whole_minutes() {
+        let mut p = Prod::default();
+        for s in 0..150 {
+            p.add(P_ORE, 1.0);
+            if s % 2 == 0 {
+                p.add(P_AMMO_MADE, 2.0);
+            }
+            p.roll();
+        }
+        assert_eq!(p.minutes.len(), 2);
+        assert_eq!(p.minutes[0][P_ORE], 60.0);
+        assert_eq!(p.minutes[1][P_AMMO_MADE], 60.0);
+        assert_eq!(p.minute_s, 30);
     }
 
     #[test]

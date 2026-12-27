@@ -39,8 +39,10 @@ const ABILITY_TIPS := {
 	"builder_bot": "heals structures within 12 m by 30% of their health",
 }
 const GROUP_KEYS := [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_0]
-const FILTERS := [7, 1, 4]  # anything, ore only, ammunition only
-const FILTER_NAMES := {7: "anything", 1: "ore only", 4: "ammunition only", 0: "nothing"}
+## Item bits: 1 ore, 2 crystals, 4 ammunition.
+const FILTERS := [7, 1, 2, 4, 3, 5]
+const FILTER_NAMES := {7: "anything", 1: "ore only", 2: "crystals only", 4: "ammunition only",
+	3: "ore and crystals", 5: "ore and ammunition", 6: "crystals and ammunition", 0: "nothing"}
 const GUNS := ["machine_gun", "autocannon", "mortar", "lancer", "arc_projector", "heavy_cannon", "gatling", "flamethrower"]
 ## What each ammunition type does, by number (Battle.ammo_name).
 const AMMO_TIPS := [
@@ -72,6 +74,7 @@ var selection: Selection
 var structures: StructureLayer
 var hud: Hud
 var build: BuildTool
+var blueprints: BlueprintTool
 var rig: CameraRig
 
 ## Pending order waiting for a click: "", "move", "patrol", "guard",
@@ -112,7 +115,7 @@ func card() -> Array:
 	var out := []
 	if build.in_menu():
 		return build.menu_buttons()
-	if build.placing():
+	if build.placing() or (blueprints and blueprints.active()):
 		return out
 	if not selection.selected.is_empty():
 		out.append(["RMB", "Move", "Right click a point (Shift: add a waypoint). M then click works too.", "move"])
@@ -127,6 +130,9 @@ func card() -> Array:
 		out.append(["B", "Defense", "Defense and logistics: walls, guns, conveyors, hubs, depots.", "menu_b"])
 		out.append(["V", "Production", "Mining and production: drills, munitions plant, robotics factories.", "menu_v"])
 		out.append(["X", "Demolish", "Click a structure to remove it; half its ore comes back.", "demolish"])
+		out.append(["Ctrl+C", "Blueprint", "Drag a rectangle over walls, guns and conveyors to copy them, then stamp the copy elsewhere.", "bp_copy"])
+		if blueprints and blueprints.count() > 0:
+			out.append(["Ctrl+V", "Stamp", "Place the last copy (%d pieces) as construction sites. R turns it." % blueprints.count(), "bp_stamp"])
 		return out
 	if not r.built:
 		return out
@@ -156,10 +162,10 @@ func card() -> Array:
 			else:
 				out.append(["Q", "Barrage", "Then click a point in range: 8 shells on it over 3 s. 60 s cooldown.", "barrage"])
 	elif r.kind == "hub":
-		out.append(["F", "Lets through", "Cycle: anything, ore only, ammunition only.", "filter"])
+		out.append(["F", "Lets through", "Cycle: anything, ore, crystals, ammunition, ore and crystals, ore and ammunition.", "filter"])
 		out.append(["O", "Outputs", "Switch between splitting evenly and filling outputs in order.", "priority"])
 	elif r.kind == "conveyor":
-		out.append(["F", "Carries", "Cycle: anything, ore only, ammunition only.", "filter"])
+		out.append(["F", "Carries", "Cycle: anything, ore, crystals, ammunition, ore and crystals, ore and ammunition.", "filter"])
 	elif r.kind == "depot":
 		out.append(["Q/W", "Ore target", "Lower or raise the ore the depot keeps by 50.", "ore"])
 		out.append(["E/R", "Crate target", "Lower or raise the ammunition crates it keeps by 4.", "crates"])
@@ -266,6 +272,10 @@ func _upgrade_card(r: Dictionary, out: Array) -> void:
 		if c.x >= 0.0:
 			var label := "Add line" if r.kind == "conveyor" else "Upgrade"
 			out.append(["U", label, "%s %s. A builder carries the kit in." % [level_tip, _price(c.x, c.y)], "up:level"])
+	if r.kind == "machine_gun":
+		var c := battle.upgrade_cost(id, "tier")
+		if c.x >= 0.0:
+			out.append(["Y", "Gatling gun", "Rebuild as a Gatling gun where it stands, keeping its level, orders and ammunition: twice the rate. %s. A builder carries the kit in; it fires until the kit is fitted." % _price(c.x, c.y), "up:tier"])
 	if r.kind == "autocannon":
 		var c := battle.upgrade_cost(id, "speed")
 		if c.x >= 0.0:
@@ -453,6 +463,8 @@ func _upgrade_key(r: Dictionary, code: int) -> String:
 		return "up:speed"
 	if code == KEY_D and r.kind == "autocannon":
 		return "up:speed"
+	if code == KEY_Y and r.kind == "machine_gun":
+		return "up:tier"
 	if r.kind == "wall":
 		for a in ADDONS:
 			if a[0] == code:
@@ -469,6 +481,12 @@ func _act(a: String, _shift: bool) -> void:
 		return
 	if a == "wait":
 		return
+	if a == "bp_copy":
+		blueprints.start_copy()
+		return
+	if a == "bp_stamp":
+		blueprints.start_stamp()
+		return
 	if a.begins_with("build:"):
 		build.choose(a.substr(6))
 		return
@@ -482,14 +500,16 @@ func _act(a: String, _shift: bool) -> void:
 		battle.queue_unit(id, a.substr(5))
 		return
 	if a.begins_with("up:"):
-		battle.upgrade(id, a.substr(3))
+		for g in _group():
+			battle.upgrade(g, a.substr(3))
 		return
 	if a.begins_with("res:"):
 		battle.research(int(a.substr(4)))
 		return
 	match a:
 		"cancelup":
-			battle.cancel_upgrade(id)
+			for g in _group():
+				battle.cancel_upgrade(g)
 		"cancelres":
 			battle.cancel_research()
 		"move", "patrol", "guard", "field", "cover", "focus", "spot", "barrage", "flare":
@@ -500,11 +520,14 @@ func _act(a: String, _shift: bool) -> void:
 		"retreat":
 			battle.order_retreat(_units())
 		"free":
-			battle.fire_free(id)
+			for g in _group():
+				battle.fire_free(g)
 		"holdfire":
-			battle.fire_hold(id)
+			for g in _group():
+				battle.fire_hold(g)
 		"ammo":
-			battle.set_ammo(id, (int(r.ammo) + 1) % AMMO_TIPS.size())
+			for g in _group():
+				battle.set_ammo(g, (int(r.ammo) + 1) % AMMO_TIPS.size())
 		"filter":
 			var k := FILTERS.find(int(r.filter))
 			var next: int = FILTERS[(k + 1) % FILTERS.size()]
@@ -524,6 +547,15 @@ func _act(a: String, _shift: bool) -> void:
 			battle.depot_target(id, int(r.target_ore), maxi(0, int(r.target_ammo) - 4))
 		"cancel":
 			battle.cancel_unit(id)
+
+
+## The structure shown and, after a double-click, the others of its kind
+## taken with it.
+func _group() -> Array:
+	var id := hud.inspect_id
+	if hud.inspect_group.size() > 1 and hud.inspect_group.has(id):
+		return hud.inspect_group.filter(func(g: int) -> bool: return structures.records.has(g))
+	return [id]
 
 
 ## Selected units of `kind` (all kinds if empty) use their abilities.

@@ -189,6 +189,17 @@ pub enum UpKind {
     Speed,
     /// Fit a wall add-on (replacing any other).
     Addon(Addon),
+    /// Replace the structure with its next tier in place (see `tier_up`).
+    Tier,
+}
+
+/// The next tier a structure becomes with `UpKind::Tier`, built in place:
+/// same footprint, keeps its level, orders and ammunition.
+pub fn tier_up(kind: StructKind) -> Option<StructKind> {
+    match kind {
+        StructKind::MachineGun => Some(StructKind::Gatling),
+        _ => None,
+    }
 }
 
 /// An upgrade in progress.
@@ -234,6 +245,7 @@ pub fn max_level(kind: StructKind, what: UpKind) -> u8 {
         (StructKind::Wall, UpKind::Level) => 3,
         (StructKind::Hub, UpKind::Level) => 2,
         (StructKind::Conveyor, UpKind::Level | UpKind::Speed) => 3,
+        (k, UpKind::Tier) if tier_up(k).is_some() => 1,
         _ => 0,
     }
 }
@@ -254,6 +266,11 @@ pub fn upgrade_cost_for(
     what: UpKind,
 ) -> Option<(f32, f32)> {
     match what {
+        UpKind::Tier => {
+            let next = tier_up(kind)?;
+            // The difference in price, and never free.
+            Some(((next.ore_cost() - kind.ore_cost()).max(60.0), 0.0))
+        }
         UpKind::Addon(a) => {
             if kind != StructKind::Wall || a == addon || a == Addon::None {
                 return None;
@@ -431,6 +448,7 @@ impl World {
             let s = self.structures[id as usize].as_mut().expect("listed");
             let mut job = u;
             job.paid += spend;
+            let mut retiered = None;
             if job.paid >= job.cost - 1e-3 {
                 s.upgrade = None;
                 match job.what {
@@ -441,6 +459,18 @@ impl World {
                         s.mines = vec![true; mine_spots(s, self.core_pos).len()];
                         self.traps_dirty = true;
                     }
+                    UpKind::Tier => {
+                        if let Some(next) = tier_up(s.kind) {
+                            let frac = s.hp / s.max_hp();
+                            s.kind = next;
+                            s.hp = frac * s.max_hp();
+                            retiered = Some((s.cells.clone(), next));
+                        }
+                    }
+                }
+                if let Some((cells, next)) = retiered.take() {
+                    self.set_cells(&cells, id + 1, next as u8, next.breach_cost());
+                    self.fields_dirty = true;
                 }
                 self.mods_dirty = true;
                 self.links_dirty = true;

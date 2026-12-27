@@ -228,6 +228,36 @@ battle starts from a random seed and a panel at the top lists the errors.
   unit within 1.4 m of the line from the nozzle to 3 m past the target, and
   sets them on fire; 600-round magazine. Both take conveyor ammunition, gun
   upgrades and fire orders.
+- Gatling in place: a machine gun's Y order (the price difference, at
+  least 60 ore) rebuilds it as a Gatling gun where it stands, keeping its
+  level, orders and ammunition; it keeps firing until the kit is fitted.
+- Blueprints: Ctrl+C (or the Blueprint button), then drag a rectangle:
+  every structure whose center is inside it, but the Core, is copied
+  relative to the grid point nearest the middle. Ctrl+V (or Stamp) shows
+  the copy at the mouse, green where a piece fits and red where it does
+  not, with the piece count and ore; R turns it a quarter turn; click
+  places every piece that fits as a construction site (Shift-click keeps
+  stamping). Walls go down first, then guns and buildings, then conveyors.
+  A stamped node that takes items and that no stamped conveyor feeds gets
+  a conveyor from the nearest node that can feed it, as in Auto placement.
+  Loaded ammunition is copied. The last copy is kept until the game closes.
+- Groups of structures: double-click a structure to take every built one
+  of its kind on screen. Upgrades (U, D, Y), ammunition (W), free fire and
+  hold fire then go to all of them; the panel shows how many.
+- Conveyor load overlay (L): each conveyor is colored by the items per
+  minute it delivers against the most it can carry (grey idle, blue to
+  green to orange at its limit) and red when items have waited at its end
+  at least 30% of the last few seconds (backed up: whatever it feeds is
+  full). The five busiest are labeled. The conveyor panel shows the same
+  figures. At its limit: add a line (U) or speed (S); backed up: look
+  downstream.
+- Production panel (P): last minute and total per statistic, a bar per
+  whole minute for the last 30 minutes, and capacity per minute of what is
+  built: ore the drills can mine against ore the munitions plants can
+  take, crystals, and rounds the plants can make against rounds every gun
+  would use firing nonstop.
+- Hub and conveyor filters (F) cycle anything, ore, crystals, ammunition,
+  ore and crystals, ore and ammunition.
 - Double autocannon: the autocannon's D order (180 ore) adds a second
   barrel, twice the rate of fire.
 - Ammunition (machine gun, Gatling gun, autocannon; W on the command card
@@ -347,6 +377,10 @@ battle starts from a random seed and a panel at the top lists the errors.
 | V | mining and production menu: S small drill, L large drill, C crystal drill, P munitions plant, F small robotics factory, M medium, H heavy (large, also 200 crystals) |
 | | Both menus show as buttons on the command card (bottom right) with key and cost; unaffordable ones are grey with the reason in the tooltip. With nothing selected the card has B, V and X buttons. B or V while placing returns to that menu. |
 | X | demolish mode (half the ore spent comes back) |
+| Ctrl+C then left drag | copy the structures in the rectangle as a blueprint, then stamp it |
+| Ctrl+V | stamp the last blueprint: R turns it, left click places it (Shift keeps stamping), Esc or right click leaves |
+| Double-click a structure | also take every built structure of its kind on screen; orders go to all |
+| L | conveyor load overlay |
 | Left drag (wall, conveyor) | draw it; snaps to 15 degrees; wall ends snap to wall ends and guns, conveyor ends to buildings (within 3 m of the footprint; the end attaches at a free port on the facing side) and conveyor ends |
 | Left drag (trench) | draw it from a 2 m grid point; snaps to 15 degrees |
 | Left drag (mine field) | drag a rectangle; mouse wheel sets the mine spacing (2.5 to 8 m) |
@@ -361,9 +395,10 @@ battle starts from a random seed and a panel at the top lists the errors.
 | C then left click (gun shown) | cover point: targets near it come first |
 | T then left click a Hive unit (gun shown) | focus target |
 | W (machine gun, Gatling gun or autocannon shown) | next ammunition type |
+| Y (machine gun shown) | Gatling gun: rebuild it as a Gatling gun in place |
 | D (autocannon shown) | Double barrel: twice the rate of fire (180 ore) |
 | S then left click (mortar shown) | fire at that spot, targets or not; Shift-click adds spots, Enter finishes |
-| F / O (hub shown) | what passes (anything, ore only, ammunition only) / split evenly or fill outputs in order |
+| F / O (hub shown) | what passes (anything, ore, crystals, ammunition, ore and crystals, ore and ammunition) / split evenly or fill outputs in order |
 | F (conveyor shown) | what it carries |
 | Q / W, E / R (depot shown) | ore target -/+ 50, crate target -/+ 4 |
 | Q / W / E (factory shown) | queue a unit: small factory builder bot, scout, anti-swarm unit; medium walker; large heavy walker |
@@ -381,7 +416,7 @@ battle starts from a random seed and a panel at the top lists the errors.
 | Esc (nothing selected, no order or build mode waiting) / F10 | pause menu: resume, restart, main menu, quit |
 | - / = | game speed down / up (1x to 3x; the HUD shows x2 and x3) |
 | Space | move the camera to the latest alert |
-| P | production statistics: last minute and since landing |
+| P | production statistics: last minute, since landing, per minute over the last 30 minutes, and capacity of what is built |
 | F8 | debug mode: endless resources, instant construction |
 | R (after defeat or victory) | restart |
 | `` ` `` | debug console |

@@ -18,6 +18,9 @@ var build_text := ""
 var sites: Array = []
 ## Structure shown in the panel, or -1 (set by Inspector).
 var inspect_id := -1
+## Structures of the shown one's kind that its orders also go to (see
+## Inspector.same_kind_on_screen); empty for the shown one alone.
+var inspect_group := []
 ## Selected units, for the selection panel.
 var selection: Selection
 ## Command card: [key, label, tooltip, action] (set by OrderTool), and the
@@ -300,6 +303,8 @@ func _draw_panel(font: Font) -> void:
 	var r: Dictionary = structures.records[inspect_id]
 	var lines: Array[String] = []
 	lines.append(NAMES.get(r.kind, r.kind))
+	if inspect_group.size() > 1:
+		lines.append("%d selected: orders go to all" % inspect_group.size())
 	if not r.built:
 		lines.append("Under construction %d%%" % roundi(float(r.progress) * 100.0))
 	lines.append("HP %d%%" % roundi(float(r.hp) * 100.0))
@@ -371,6 +376,11 @@ func _draw_panel(font: Font) -> void:
 		lines.append("Outputs: %s" % ("fill in order" if r.priority else "split evenly"))
 	if r.kind == "conveyor":
 		lines.append("Carries: %s" % OrderTool.FILTER_NAMES.get(int(r.filter), "some items"))
+		if r.built:
+			lines.append("%d items/min of %d (%d%%)" % [int(r.rate), int(r.max_rate),
+				roundi(float(r.rate) / maxf(float(r.max_rate), 1.0) * 100.0)])
+			if float(r.stall) >= LoadOverlay.BACKED_UP:
+				lines.append("Backed up: the end does not take items")
 	if r.kind == "depot":
 		lines.append("Ore %d / %d    Crates %d / %d" % [int(r.stock_ore), r.target_ore, r.stock_ammo, r.target_ammo])
 		lines.append("Supplies sites and guns within %d m" % int(Battle.supply_reach().y))
@@ -577,31 +587,72 @@ func _bar(r: Rect2, f: float, col: Color) -> void:
 func _draw_prod(font: Font, s: Dictionary) -> void:
 	var m: PackedFloat32Array = s.prod_minute
 	var t: PackedFloat32Array = s.prod_total
+	var hist: PackedFloat32Array = s.get("prod_history", PackedFloat32Array())
+	var ratios: PackedFloat32Array = s.get("ratios", PackedFloat32Array())
 	if m.size() < 5:
 		return
-	var rows := [
-		["Ore mined", m[0], t[0]],
-		["Crystals mined", m[1], t[1]],
-		["Ammunition made (rounds)", m[2], t[2]],
-		["Ammunition fired (rounds)", m[3], t[3]],
-		["Ore spent building and repairing", m[4], t[4]],
-	]
-	var w := 470.0
-	var box := Rect2(Vector2(size.x - w - 10, 70), Vector2(w, 46 + rows.size() * 22))
-	draw_rect(box, Color(0, 0, 0, 0.75))
+	var names := ["Ore mined", "Crystals mined", "Ammunition made (rounds)", "Ammunition fired (rounds)",
+		"Ore spent building and repairing"]
+	var w := 640.0
+	var row_h := 30.0
+	var box := Rect2(Vector2(size.x - w - 10, 70), Vector2(w, 50 + names.size() * row_h + 116))
+	draw_rect(box, Color(0, 0, 0, 0.78))
+	var x := box.position.x
+	var muted := Color(0.7, 0.75, 0.8)
 	draw_string(font, box.position + Vector2(10, 22), "Production (P)", HORIZONTAL_ALIGNMENT_LEFT, -1, 16)
-	draw_string(font, box.position + Vector2(290, 22), "last min", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.7, 0.75, 0.8))
-	draw_string(font, box.position + Vector2(380, 22), "total", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.7, 0.75, 0.8))
-	for i in rows.size():
-		var y := box.position.y + 46 + i * 22
-		var row: Array = rows[i]
-		draw_string(font, Vector2(box.position.x + 10, y), row[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
-		draw_string(font, Vector2(box.position.x + 290, y), "%d" % int(row[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
-		draw_string(font, Vector2(box.position.x + 380, y), "%d" % int(row[2]), HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
+	draw_string(font, Vector2(x + 260, box.position.y + 22), "last min", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, muted)
+	draw_string(font, Vector2(x + 335, box.position.y + 22), "total", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, muted)
+	var minutes := hist.size() / 5
+	draw_string(font, Vector2(x + 410, box.position.y + 22), "per minute, last %d min" % minutes if minutes > 0 else "per minute (after the first minute)",
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 13, muted)
+	for i in names.size():
+		var y := box.position.y + 50 + i * row_h
+		draw_string(font, Vector2(x + 10, y), names[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
+		draw_string(font, Vector2(x + 260, y), "%d" % int(m[i]), HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
+		draw_string(font, Vector2(x + 335, y), "%d" % int(t[i]), HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
+		_spark(Rect2(x + 410, y - 16, w - 420, 20), hist, i, minutes)
+	# Rated capacity: what the built drills, plants and guns can do.
+	if ratios.size() >= 5:
+		var y := box.position.y + 50 + names.size() * row_h + 6
+		draw_line(Vector2(x + 10, y - 14), Vector2(box.end.x - 10, y - 14), Color(1, 1, 1, 0.15))
+		draw_string(font, Vector2(x + 10, y), "Capacity per minute (built drills, plants and guns)",
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 14, muted)
+		var ore_line := "Ore: drills %d, munitions plants take up to %d" % [int(ratios[0]), int(ratios[2])]
+		var cr_line := "Crystals: drills %d" % int(ratios[1])
+		var ammo_need := ratios[4]
+		var ammo_ratio := ratios[3] / ammo_need if ammo_need > 0.0 else 0.0
+		var ammo_line := "Ammunition: plants make up to %d rounds; guns firing nonstop use %d (%.2f : 1)" % [
+			int(ratios[3]), int(ammo_need), ammo_ratio]
+		draw_string(font, Vector2(x + 10, y + 22), ore_line, HORIZONTAL_ALIGNMENT_LEFT, -1, 14,
+			Color(0.5, 1.0, 0.55) if ratios[0] >= ratios[2] else Color(1.0, 0.75, 0.3))
+		draw_string(font, Vector2(x + 10, y + 44), cr_line, HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
+		draw_string(font, Vector2(x + 10, y + 66), ammo_line, HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
 	var net := float(m[2]) - float(m[3])
-	draw_string(font, Vector2(box.position.x + 10, box.end.y - 6),
+	draw_string(font, Vector2(x + 10, box.end.y - 8),
 		"Ammunition, last minute: %s%d rounds" % ["+" if net >= 0.0 else "", int(net)], HORIZONTAL_ALIGNMENT_LEFT, -1, 13,
 		Color(0.5, 1.0, 0.55) if net >= 0.0 else Color(1.0, 0.5, 0.4))
+
+
+## One statistic over whole minutes as thin bars, scaled to its own peak,
+## with the peak labeled.
+func _spark(r: Rect2, hist: PackedFloat32Array, stat: int, minutes: int) -> void:
+	draw_line(Vector2(r.position.x, r.end.y), Vector2(r.end.x - 50, r.end.y), Color(1, 1, 1, 0.2))
+	if minutes == 0:
+		return
+	var peak := 0.0
+	for k in minutes:
+		peak = maxf(peak, hist[k * 5 + stat])
+	if peak <= 0.0:
+		return
+	var slots := 30
+	var bw := (r.size.x - 50) / slots
+	for k in minutes:
+		var v := hist[k * 5 + stat]
+		var h := maxf(v / peak * r.size.y, 1.0)
+		var bx := r.position.x + (slots - minutes + k) * bw
+		draw_rect(Rect2(bx + 1, r.end.y - h, maxf(bw - 2, 1), h), Color(0.45, 0.75, 1.0))
+	draw_string(get_theme_default_font(), Vector2(r.end.x - 46, r.end.y), "%d" % int(peak),
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.7, 0.75, 0.8))
 
 
 static func _hp_color(f: float) -> Color:

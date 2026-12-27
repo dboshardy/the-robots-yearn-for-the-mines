@@ -94,6 +94,9 @@ func upload(battle: Battle) -> void:
 			"barrage": f[i + 42] > 0.5,
 			"spacing": f[i + 43],
 			"ammo": int(f[i + 44]),
+			"rate": f[i + 45],
+			"max_rate": f[i + 46],
+			"stall": f[i + 47],
 		}
 		records[id] = r
 		seen[id] = true
@@ -209,7 +212,7 @@ func _create(id: int, r: Dictionary, battle: Battle) -> void:
 
 ## What a structure's node shows: rebuilt when any of this changes.
 static func _look(r: Dictionary) -> String:
-	return "%s|%d|%d|%d|%d" % [r.built, r.level, r.speed_level, r.addon, r.mines_armed]
+	return "%s|%s|%d|%d|%d|%d" % [r.kind, r.built, r.level, r.speed_level, r.addon, r.mines_armed]
 
 
 func _belt_run(root: Node3D, a: Vector2, b: Vector2, steps: int, mat: Material, battle: Battle,
