@@ -76,8 +76,13 @@ pub struct StructView {
     /// Factories: units queued and progress on the first.
     pub queue: u8,
     pub queue_t: f32,
-    /// Conveyors: share of the belt's capacity in use.
+    /// Conveyors: share of the belt's capacity in use; items per minute
+    /// delivered, the most it can carry, and the share of time it was
+    /// backed up (see `Belt`).
     pub load: f32,
+    pub rate: f32,
+    pub max_rate: f32,
+    pub stall: f32,
     /// Guns: fire order code (see `FireOrder::code`).
     pub fire: u8,
     /// Core and depots: the state of their area.
@@ -126,6 +131,10 @@ impl StructView {
             ),
             None => (false, false, 0.0),
         };
+        let (rate, max_rate, stall) = e
+            .belt
+            .as_ref()
+            .map_or((0.0, 0.0, 0.0), |b| (b.rate, b.max_rate(), b.stall));
         StructView {
             on_net: false,
             id: s.id,
@@ -160,6 +169,9 @@ impl StructView {
                 _ => 0.0,
             },
             load,
+            rate,
+            max_rate,
+            stall,
             fire: s.fire.code(),
             site: e.site,
             filter: !e.block & ALL_ITEMS,
@@ -189,6 +201,7 @@ impl StructView {
                 Some(UpKind::Level) => 1,
                 Some(UpKind::Speed) => 2,
                 Some(UpKind::Addon(_)) => 3,
+                Some(UpKind::Tier) => 4,
             },
             up_addon: match s.upgrade.map(|u| u.what) {
                 Some(UpKind::Addon(a)) => a,
@@ -284,6 +297,11 @@ pub struct Snapshot {
     /// `economy::Prod`).
     pub prod_minute: [f32; PROD_STATS],
     pub prod_total: [f32; PROD_STATS],
+    /// Per whole minute, oldest first, `PROD_STATS` floats each (see
+    /// `Prod::minutes`).
+    pub prod_history: Vec<f32>,
+    /// See `World::ratios`.
+    pub ratios: [f32; crate::economy::RATIOS],
     pub research: ResearchState,
     /// Fog of war per cell (see `fog`), and whether it is off.
     pub fog: Vec<u8>,
@@ -451,6 +469,8 @@ impl Snapshot {
             stable_fail: world.stability.last_fail,
             prod_minute: world.prod.last_minute(),
             prod_total: world.prod.total,
+            prod_history: world.prod.minutes.iter().flatten().copied().collect(),
+            ratios: world.ratios(),
             research: world.research.clone(),
             fog: world.fog.state.clone(),
             threats: world.threats(),

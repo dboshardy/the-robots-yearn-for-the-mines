@@ -54,7 +54,10 @@ impl Battle {
     const INSTANCE_FLOATS: i64 = INSTANCE_FLOATS as i64;
     /// Floats per structure in `structures`.
     #[constant]
-    const STRUCT_FLOATS: i64 = 45;
+    const STRUCT_FLOATS: i64 = 48;
+    /// Floats per blueprint piece (see `copy_blueprint`).
+    #[constant]
+    const PIECE_FLOATS: i64 = game_core::blueprint::PIECE_FLOATS as i64;
     #[constant]
     const REPORT_FLOATS: i64 = 9;
     /// Floats per item in `items_buffer` (transform 12 + color 4).
@@ -524,6 +527,7 @@ impl Battle {
         match what {
             "level" => Some(UpKind::Level),
             "speed" => Some(UpKind::Speed),
+            "tier" => Some(UpKind::Tier),
             other => Addon::ALL
                 .iter()
                 .find(|a| a.name() == other || Self::addon_key(**a) == other)
@@ -967,7 +971,9 @@ impl Battle {
     /// speed level, wall add-on (see `addon_name`), mines armed, mines,
     /// upgrade in progress (0 none, 1 level, 2 speed, 3 add-on), the add-on
     /// it fits, its progress, 1 if its kit is in place, seconds until its
-    /// ability is ready, 1 while a barrage fires, mine field spacing.
+    /// ability is ready, 1 while a barrage fires, mine field spacing,
+    /// loaded ammunition, conveyor items per minute, its most items per
+    /// minute, and the share of time it was backed up.
     #[func]
     fn structures(&self) -> PackedFloat32Array {
         let Some(s) = &self.snap else {
@@ -1021,6 +1027,9 @@ impl Battle {
                 if v.barrage { 1.0 } else { 0.0 },
                 v.spacing,
                 v.ammo as u8 as f32,
+                v.rate,
+                v.max_rate,
+                v.stall,
             ]);
         }
         PackedFloat32Array::from(&out[..])
@@ -1354,6 +1363,70 @@ impl Battle {
         true
     }
 
+    /// Copies the structures whose centers lie in the rectangle between two
+    /// ground points into a blueprint: `PIECE_FLOATS` floats a piece (kind,
+    /// start x, z, end x, z relative to the anchor, facing or mine spacing,
+    /// ammunition). The anchor is the grid point nearest the middle.
+    #[func]
+    fn copy_blueprint(&self, x0: f32, z0: f32, x1: f32, z1: f32) -> PackedFloat32Array {
+        let Some(s) = &self.snap else {
+            return PackedFloat32Array::new();
+        };
+        let pieces = game_core::blueprint::copy(&s.structures, V2::new(x0, z0), V2::new(x1, z1));
+        let flat: Vec<f32> = pieces.iter().flat_map(|p| p.to_floats()).collect();
+        PackedFloat32Array::from(&flat[..])
+    }
+
+    /// One blueprint piece turned `turns` quarter turns and anchored at (x,
+    /// z) (snapped to the grid): kind name, start, end, facing (mine
+    /// spacing for fields). Empty for a bad piece. For drawing the stamp.
+    #[func]
+    fn blueprint_piece(
+        pieces: PackedFloat32Array,
+        index: i64,
+        x: f32,
+        z: f32,
+        turns: i64,
+    ) -> VarDictionary {
+        let n = game_core::blueprint::PIECE_FLOATS;
+        let i = index.max(0) as usize * n;
+        let f = pieces.as_slice();
+        let Some(p) = f
+            .get(i..i + n)
+            .and_then(game_core::blueprint::Piece::from_floats)
+        else {
+            return VarDictionary::new();
+        };
+        let at = game_core::blueprint::snap(V2::new(x, z));
+        let p = p.placed(at, turns.rem_euclid(4) as u8);
+        vdict! {
+            "kind" => p.kind.name(),
+            "a" => Vector2::new(p.a.x, p.a.y),
+            "b" => Vector2::new(p.b.x, p.b.y),
+            "yaw" => p.yaw,
+        }
+    }
+
+    /// Places a blueprint (see `copy_blueprint`) turned `turns` quarter
+    /// turns, anchored at (x, z). Pieces that do not fit are left out.
+    #[func]
+    fn stamp(&self, pieces: PackedFloat32Array, x: f32, z: f32, turns: i64) -> bool {
+        let Some(r) = &self.runner else {
+            return false;
+        };
+        let pieces: Vec<game_core::blueprint::Piece> = pieces
+            .as_slice()
+            .chunks(game_core::blueprint::PIECE_FLOATS)
+            .filter_map(game_core::blueprint::Piece::from_floats)
+            .collect();
+        r.command(Command::Stamp {
+            pieces,
+            at: V2::new(x, z),
+            turns: turns.rem_euclid(4) as u8,
+        });
+        true
+    }
+
     /// A gun's (minimum, maximum) range in meters; zero for other kinds.
     #[func]
     fn weapon_range(kind: GString) -> Vector2 {
@@ -1614,6 +1687,8 @@ impl Battle {
             "stable_fail" => s.stable_fail as i64,
             "prod_minute" => &PackedFloat32Array::from(&s.prod_minute[..]).to_variant(),
             "prod_total" => &PackedFloat32Array::from(&s.prod_total[..]).to_variant(),
+            "prod_history" => &PackedFloat32Array::from(&s.prod_history[..]).to_variant(),
+            "ratios" => &PackedFloat32Array::from(&s.ratios[..]).to_variant(),
         }
     }
 

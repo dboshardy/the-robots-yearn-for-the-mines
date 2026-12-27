@@ -93,6 +93,13 @@ pub enum Command {
         b: V2,
         yaw: f32,
     },
+    /// Place a blueprint's pieces turned `turns` quarter turns, anchored at
+    /// `at` (see `blueprint`).
+    Stamp {
+        pieces: Vec<crate::blueprint::Piece>,
+        at: V2,
+        turns: u8,
+    },
     /// Remove a structure by id.
     Demolish(u32),
     /// The milestone 2 test base around the Core: a wall ring with guns.

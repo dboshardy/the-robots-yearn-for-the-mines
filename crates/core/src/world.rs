@@ -486,6 +486,9 @@ impl World {
             Command::Place { kind, a, b, yaw } => {
                 let _ = self.place(*kind, *a, *b, *yaw);
             }
+            Command::Stamp { pieces, at, turns } => {
+                self.stamp(pieces, *at, *turns);
+            }
             Command::Demolish(id) => {
                 if Some(*id) != self.core_id {
                     self.remove_structure(*id, false);
@@ -818,7 +821,7 @@ impl World {
         Some(id)
     }
 
-    fn set_cells(&mut self, cells: &[usize], occ: u32, kind: u8, breach: f32) {
+    pub(crate) fn set_cells(&mut self, cells: &[usize], occ: u32, kind: u8, breach: f32) {
         let ck = Arc::make_mut(&mut self.cell_kind);
         let cc = Arc::make_mut(&mut self.colony_cost);
         for &c in cells {
