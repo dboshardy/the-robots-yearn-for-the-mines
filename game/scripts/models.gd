@@ -16,7 +16,7 @@ static var _cache := {}
 
 static func get_mesh(name: String) -> ArrayMesh:
 	if not _cache.has(name):
-		_cache[name] = K.build(parts_of(name))
+		_cache[name] = K.build(parts_of(name) + detail_of(name))
 	return _cache[name]
 
 
@@ -83,6 +83,197 @@ static func parts_of(name: String) -> Array:
 	return []
 
 
+# --- Detail ----------------------------------------------------------------
+# Small parts for close zoom, added on top of each model's main shapes. They
+# stay inside the silhouette: none changes how a model reads at far zoom.
+
+static func detail_of(name: String) -> Array:
+	var d := []
+	match name:
+		"machine_gun":
+			d = _mount(0.9, 0.8)
+		"gatling":
+			d = _mount(1.0, 0.8)
+			d.append(K.cyl(0.2, 0.2, 0.5, Vector3(0, 1.25, -0.15), P.GUNMETAL_DARK, 12, Vector3(90, 0, 0)))
+			d.append(_pipe(Vector3(0.6, 1.3, 0.2), Vector3(0.25, 1.4, -0.3), 0.08, P.AMMO))
+			d.append(K.box(Vector3(0.08, 0.2, 0.25), Vector3(0, 1.72, 0.0), P.GUNMETAL_DARK))
+			d.append_array(_grille(Vector3(-0.56, 1.2, 0.3), 0.7, 0.4, 90.0))
+		"autocannon", "autocannon_double":
+			d = _mount(1.3, 1.0)
+			var w := 1.0 if name == "autocannon" else 1.2
+			d.append(K.cyl(0.32, 0.36, 0.12, Vector3(0.3, 2.06, 0.0), P.GUNMETAL_DARK, 12))
+			d.append(K.box(Vector3(0.15, 0.25, 0.3), Vector3(-0.4, 2.12, -0.4), P.GUNMETAL_DARK))
+			d.append_array(_grille(Vector3(-w * 0.8, 1.5, 0.2), 0.9, 0.45, 90.0))
+			d.append_array(_grille(Vector3(0, 1.45, 1.01), 1.0, 0.4, 0.0))
+		"flamethrower":
+			d = _mount(1.0, 0.7)
+			for side in [-1.0, 1.0]:
+				d.append(_pipe(Vector3(side * 0.42, 1.0, 0.25), Vector3(side * 0.15, 0.95, -0.6), 0.06, P.GUNMETAL_DARK))
+				d.append(K.box(Vector3(0.06, 0.66, 0.06), Vector3(side * 0.42, 1.25, 1.0), P.GUNMETAL_DARK))
+			d.append(K.ball(0.07, Vector3(0, 0.95, -2.25), P.LAMP))
+			d.append(K.box(Vector3(0.6, 0.06, 0.9), Vector3(0, 1.32, -0.2), P.GUNMETAL_DARK))
+		"lancer":
+			d = _mount(1.0, 0.8)
+			for k in 4:
+				d.append(K.box(Vector3(1.26, 0.05, 0.08), Vector3(0, 1.0 + k * 0.15, 0.85), P.GUNMETAL, Vector3.ZERO))
+			for side in [-1.0, 1.0]:
+				d.append(_pipe(Vector3(side * 0.2, 1.75, 0.1), Vector3(side * 0.22, 1.45, -0.9), 0.05, P.ACCENT))
+		"arc_projector":
+			d = _mount(1.0, 0.6)
+			for k in 3:
+				var a := TAU * k / 3.0
+				var at := Vector3(cos(a) * 0.45, 1.25, sin(a) * 0.45)
+				d.append(K.cyl(0.08, 0.1, 0.5, at, P.CONCRETE, 8))
+				d.append(K.cyl(0.12, 0.12, 0.04, at + Vector3(0, 0.1, 0), P.CONCRETE, 8))
+				d.append(_pipe(at + Vector3(0, 0.25, 0), Vector3(0, 1.6, 0), 0.03, P.ORE))
+		"heavy_cannon":
+			d = _mount(1.9, 0.9)
+			for side in [-1.0, 1.0]:
+				d.append(K.cyl(0.12, 0.12, 1.6, Vector3(side * 0.5, 1.45, -1.4), P.GUNMETAL, 10, Vector3(90, 0, 0)))
+				d.append(K.box(Vector3(0.3, 0.2, 0.15), Vector3(side * 0.6, 2.25, -0.98), P.GLASS))
+			d.append(K.cyl(0.4, 0.45, 0.15, Vector3(-0.5, 2.37, 0.6), P.GUNMETAL_DARK, 12))
+			d.append_array(_grille(Vector3(0, 1.5, 1.61), 1.6, 0.6, 0.0))
+			for k in 3:
+				d.append(K.box(Vector3(0.08, 0.08, 0.5), Vector3(-0.2 + k * 0.2, 1.8, -4.7), P.GUNMETAL, Vector3.ZERO))
+		"mortar":
+			d = _mount(1.2, 0.7)
+			for k in 3:
+				d.append(K.cyl(0.14, 0.14, 0.55, Vector3(0.75 - k * 0.32, 0.98, 0.85), P.AMMO, 10))
+				d.append(K.ball(0.14, Vector3(0.75 - k * 0.32, 1.25, 0.85), P.HAZARD, Vector3(1, 1.4, 1), 10, 5))
+			d.append(K.box(Vector3(1.2, 0.08, 0.35), Vector3(0, 0.74, 0.85), P.GUNMETAL_DARK))
+		"core":
+			pass
+		"drill_large":
+			d.append_array(_grille(Vector3(-3.01, 0.5, 0), 3.0, 0.5, 90.0))
+			d.append_array(_grille(Vector3(0, 0.5, -3.01), 3.0, 0.5, 0.0))
+			d.append_array(_ladder(Vector3(1.6, 0.9, -1.75), 7.4, 0.0))
+			d.append(K.ball(0.15, Vector3(0, 9.65, -0.9), P.LAMP))
+			d.append(_pipe(Vector3(1.6, 1.4, 1.6), Vector3(0.4, 1.4, 0.4), 0.15, P.GUNMETAL_DARK))
+		"drill_small":
+			d.append_array(_grille(Vector3(-1.81, 0.4, 0), 1.8, 0.4, 90.0))
+			d.append(K.ball(0.1, Vector3(0, 5.62, -0.4), P.LAMP))
+			d.append(_pipe(Vector3(0.9, 1.0, 0.9), Vector3(0.25, 1.0, 0.25), 0.1, P.GUNMETAL_DARK))
+		"crystal_drill":
+			for k in 3:
+				var a := k * TAU / 3.0 + PI / 3.0
+				d.append_array(_grille(Vector3(cos(a), 0, sin(a)) * 1.72 + Vector3(0, 2.0, 0), 1.2, 0.6,
+					rad_to_deg(PI / 2.0 - a)))
+			d.append(K.ball(0.12, Vector3(0, 3.75, -1.7), P.LAMP))
+		"munitions_plant":
+			d.append_array(_grille(Vector3(-4.01, 2.6, 0), 3.0, 1.0, 90.0))
+			d.append_array(_grille(Vector3(4.01, 2.6, 1.2), 2.0, 0.8, 90.0))
+			d.append(K.box(Vector3(2.4, 2.8, 0.15), Vector3(-1.5, 1.4, -2.8), P.GUNMETAL_DARK))
+			for k in 6:
+				d.append(K.box(Vector3(2.3, 0.05, 0.05), Vector3(-1.5, 0.3 + k * 0.45, -2.89), P.GUNMETAL))
+			d.append(K.ball(0.15, Vector3(-1.5, 3.0, -2.95), P.LAMP))
+			d.append(_pipe(Vector3(-2.5, 4.3, 1.0), Vector3(-2.5, 4.3, -1.8), 0.18, P.GUNMETAL_DARK))
+			d.append(K.box(Vector3(1.6, 0.6, 1.2), Vector3(2.4, 4.6, 1.4), P.GUNMETAL_DARK))
+		"factory_small", "factory_medium", "factory_large":
+			var half: float = {"factory_small": 3.5, "factory_medium": 5.0, "factory_large": 6.0}[name]
+			var roof: float = {"factory_small": 3.9, "factory_medium": 4.92, "factory_large": 6.4}[name]
+			var door_w: float = {"factory_small": 3.2, "factory_medium": 5.0, "factory_large": 6.5}[name]
+			var door_h: float = {"factory_small": 2.8, "factory_medium": 3.8, "factory_large": 5.0}[name]
+			# Ribs on the bay door, lamps either side, vents on the walls and roof.
+			for k in int(door_h / 0.45):
+				d.append(K.box(Vector3(door_w - 0.1, 0.05, 0.05), Vector3(0, 0.3 + k * 0.45, -half - 0.22),
+					P.GUNMETAL))
+			for side in [-1.0, 1.0]:
+				d.append(K.ball(0.14, Vector3(side * (door_w * 0.5 + 0.4), door_h, -half - 0.1), P.LAMP))
+				d.append_array(_grille(Vector3(side * (half + 0.01), roof * 0.6, half * 0.4), half * 0.6, 0.6,
+					90.0))
+				d.append(K.box(Vector3(0.9, 0.5, 0.9), Vector3(side * half * 0.5, roof + 0.25, half * 0.55),
+					P.GUNMETAL_DARK))
+			d.append(_pipe(Vector3(half - 0.3, 0.2, half + 0.15), Vector3(half - 0.3, roof, half + 0.15), 0.15,
+				P.GUNMETAL_DARK))
+		"hub":
+			d = _bolts(Vector3(0, 0.8, 0), 1.65, 12)
+			d.append(K.ball(0.12, Vector3(0, 2.5, 0), P.LAMP))
+		"depot":
+			for k in 2:
+				d.append(K.box(Vector3(2.24, 0.08, 2.04), Vector3(-1.4, 1.0 + k * 0.9, -1.3), P.GUNMETAL_DARK))
+			d.append(K.ball(0.14, Vector3(2.1, 5.6, 0.4), P.LAMP))
+			d.append(K.box(Vector3(0.05, 1.4, 0.05), Vector3(2.1, 4.5, -1.2), P.GUNMETAL_DARK))
+		"seismic_sensor":
+			d.append_array(_grille(Vector3(1.01, 1.15, 0), 1.2, 0.5, 90.0))
+		"wall":
+			# Pour seams on both faces and rebar ends on top.
+			for side in [-1.0, 1.0]:
+				for k in 3:
+					d.append(K.box(Vector3(0.05, 3.2, 0.03), Vector3(-2.0 + k * 2.0, 1.9, side * 0.91), P.ROCK))
+				for k in 8:
+					d.append(K.cyl(0.04, 0.04, 0.2, Vector3(-3.5 + k * 1.0, 3.7, side * 0.5), P.ORE, 6))
+		"walker":
+			d.append_array(_grille(Vector3(0, 2.3, 1.21), 1.4, 0.5, 0.0))
+			d.append(K.cyl(0.03, 0.03, 0.9, Vector3(-0.6, 3.2, 0.9), P.GUNMETAL_DARK, 4))
+			d.append(K.ball(0.08, Vector3(0.5, 2.86, -1.0), P.LAMP))
+		"heavy_walker":
+			d.append_array(_grille(Vector3(0, 2.8, 1.71), 2.4, 0.7, 0.0))
+			d.append(K.cyl(0.04, 0.04, 1.4, Vector3(1.2, 4.1, 1.2), P.GUNMETAL_DARK, 4))
+			for side in [-1.0, 1.0]:
+				d.append(K.ball(0.1, Vector3(side * 0.6, 3.4, -1.75), P.LAMP))
+		"anti_swarm":
+			for side in [-1.0, 1.0]:
+				for k in 4:
+					d.append(K.cyl(0.18, 0.18, 0.06, Vector3(side * 0.94, 0.28, -0.7 + k * 0.47), P.GUNMETAL, 10,
+						Vector3(0, 0, 90)))
+			d.append(K.ball(0.07, Vector3(0.3, 1.6, -0.35), P.LAMP))
+		"scout":
+			d.append(K.box(Vector3(0.4, 0.3, 0.25), Vector3(0, 1.2, 0.62), P.GUNMETAL_DARK))
+			d.append(K.ball(0.05, Vector3(0.2, 2.45, 0.3), P.LAMP))
+	return d
+
+
+## Turntable ring and bolt circle where a weapon sits on its base of
+## radius `r`, whose top is at height `y`.
+static func _mount(r: float, y: float) -> Array:
+	var d := [K.cyl(r * 0.78, r * 0.82, 0.12, Vector3(0, y + 0.06, 0), P.GUNMETAL_DARK, 20)]
+	d.append_array(_bolts(Vector3(0, y, 0), r * 0.9, 10))
+	return d
+
+
+## `n` bolt heads in a circle of radius `r` on a flat top at `at`.
+static func _bolts(at: Vector3, r: float, n: int) -> Array:
+	var d := []
+	for k in n:
+		var a := TAU * k / n
+		d.append(K.cyl(0.06, 0.06, 0.08, at + Vector3(cos(a) * r, 0.04, sin(a) * r), P.GUNMETAL_DARK, 6))
+	return d
+
+
+## A louvred vent `w` wide and `h` tall, its face at `at`, turned `yaw`
+## degrees about Y (0: facing +Z).
+static func _grille(at: Vector3, w: float, h: float, yaw: float) -> Array:
+	var b := Basis(Vector3.UP, deg_to_rad(yaw))
+	var d := [K.box(Vector3(w, h, 0.1), at, P.GUNMETAL_DARK, Vector3(0, yaw, 0))]
+	var n := maxi(2, int(h / 0.14))
+	for k in n:
+		var y := -h * 0.5 + (k + 0.5) * h / n
+		d.append(K.box(Vector3(w * 0.9, 0.04, 0.08), at + b * Vector3(0, y, 0.06), P.GUNMETAL,
+			Vector3(-30, yaw, 0)))
+	return d
+
+
+## A ladder `height` tall from `at`, rungs along X, turned `yaw` about Y.
+static func _ladder(at: Vector3, height: float, yaw: float) -> Array:
+	var b := Basis(Vector3.UP, deg_to_rad(yaw))
+	var d := []
+	for side in [-1.0, 1.0]:
+		d.append(K.box(Vector3(0.06, height, 0.06), at + b * Vector3(side * 0.25, height * 0.5, 0),
+			P.GUNMETAL_DARK, Vector3(0, yaw, 0)))
+	for k in int(height / 0.4):
+		d.append(K.box(Vector3(0.5, 0.04, 0.04), at + b * Vector3(0, 0.3 + k * 0.4, 0), P.GUNMETAL,
+			Vector3(0, yaw, 0)))
+	return d
+
+
+## A round pipe of radius `r` from `a` to `b`.
+static func _pipe(a: Vector3, b: Vector3, r: float, color: Color) -> Dictionary:
+	var dir := (b - a)
+	var length := dir.length()
+	var rot := Basis(Quaternion(Vector3.UP, dir / length)).get_euler() * (180.0 / PI)
+	return K.cyl(r, r, length, (a + b) * 0.5, color, 10, rot)
+
+
 # --- Units ---------------------------------------------------------------
 
 static func drone() -> Array:
@@ -105,9 +296,9 @@ static func drone() -> Array:
 ## Swollen drone carrying a glowing blast sac on its back.
 static func breacher() -> Array:
 	var parts := [
-		K.ball(0.55, Vector3(0, 0.45, 0.1), P.HIVE_CHITIN, Vector3(1.0, 0.7, 1.2), 7, 4),
-		K.ball(0.65, Vector3(0, 0.95, 0.25), P.HIVE_GLOW, Vector3(1.0, 0.85, 1.1), 8, 5),
-		K.ball(0.28, Vector3(0, 0.45, -0.55), P.HIVE_DARK, Vector3(1.1, 0.9, 1.0), 6, 3),
+		K.ball(0.55, Vector3(0, 0.45, 0.1), P.HIVE_CHITIN, Vector3(1.0, 0.7, 1.2), 11, 6),
+		K.ball(0.65, Vector3(0, 0.95, 0.25), P.HIVE_GLOW, Vector3(1.0, 0.85, 1.1), 13, 7),
+		K.ball(0.28, Vector3(0, 0.45, -0.55), P.HIVE_DARK, Vector3(1.1, 0.9, 1.0), 10, 5),
 		K.box(Vector3(0.07, 0.07, 0.3), Vector3(0.12, 0.35, -0.82), P.HIVE_GLOW, Vector3(0, -20, 0)),
 		K.box(Vector3(0.07, 0.07, 0.3), Vector3(-0.12, 0.35, -0.82), P.HIVE_GLOW, Vector3(0, 20, 0)),
 	]
@@ -126,9 +317,9 @@ static func breacher() -> Array:
 ## scythe arms.
 static func warrior() -> Array:
 	var parts := [
-		K.ball(0.95, Vector3(0, 1.1, 0.35), P.HIVE_CHITIN, Vector3(1.0, 0.75, 1.3), 8, 5),
-		K.ball(0.7, Vector3(0, 1.6, -0.45), P.HIVE_DARK, Vector3(1.0, 1.1, 1.0), 8, 5),
-		K.ball(0.42, Vector3(0, 1.95, -1.05), P.HIVE_CHITIN, Vector3(1.0, 0.9, 1.2), 7, 4),
+		K.ball(0.95, Vector3(0, 1.1, 0.35), P.HIVE_CHITIN, Vector3(1.0, 0.75, 1.3), 13, 7),
+		K.ball(0.7, Vector3(0, 1.6, -0.45), P.HIVE_DARK, Vector3(1.0, 1.1, 1.0), 13, 7),
+		K.ball(0.42, Vector3(0, 1.95, -1.05), P.HIVE_CHITIN, Vector3(1.0, 0.9, 1.2), 11, 6),
 		K.box(Vector3(0.12, 0.1, 0.35), Vector3(0.18, 1.8, -1.45), P.HIVE_GLOW, Vector3(0, -20, 0)),
 		K.box(Vector3(0.12, 0.1, 0.35), Vector3(-0.18, 1.8, -1.45), P.HIVE_GLOW, Vector3(0, 20, 0)),
 	]
@@ -191,9 +382,9 @@ static func colossus() -> Array:
 ## Wide flat beetle with a drill horn and digging claws.
 static func tunneler() -> Array:
 	var parts := [
-		K.ball(1.0, Vector3(0, 0.6, 0.25), P.HIVE_CHITIN, Vector3(1.0, 0.5, 1.25), 8, 5),
+		K.ball(1.0, Vector3(0, 0.6, 0.25), P.HIVE_CHITIN, Vector3(1.0, 0.5, 1.25), 13, 7),
 		K.box(Vector3(0.06, 0.08, 2.2), Vector3(0, 1.08, 0.25), P.HIVE_DARK),
-		K.ball(0.5, Vector3(0, 0.55, -0.9), P.HIVE_DARK, Vector3(1.2, 0.8, 1.0), 7, 4),
+		K.ball(0.5, Vector3(0, 0.55, -0.9), P.HIVE_DARK, Vector3(1.2, 0.8, 1.0), 11, 6),
 		K.cyl(0.04, 0.3, 1.0, Vector3(0, 0.7, -1.55), P.HIVE_GLOW, 6, Vector3(-80, 0, 0)),
 	]
 	for side in [-1.0, 1.0]:
@@ -805,9 +996,9 @@ static func mortar() -> Array:
 
 static func ore_deposit() -> Array:
 	return [
-		K.ball(1.6, Vector3(0, 0.4, 0), P.ORE, Vector3(1.2, 0.6, 1.0), 6, 3),
-		K.ball(1.1, Vector3(2.2, 0.3, 1.0), P.ORE, Vector3(1.0, 0.7, 1.2), 5, 3),
-		K.ball(0.9, Vector3(-1.8, 0.2, 1.6), P.ORE, Vector3(1.0, 0.8, 1.0), 5, 3),
+		K.ball(1.6, Vector3(0, 0.4, 0), P.ORE, Vector3(1.2, 0.6, 1.0), 10, 5),
+		K.ball(1.1, Vector3(2.2, 0.3, 1.0), P.ORE, Vector3(1.0, 0.7, 1.2), 10, 5),
+		K.ball(0.9, Vector3(-1.8, 0.2, 1.6), P.ORE, Vector3(1.0, 0.8, 1.0), 10, 5),
 	]
 
 
@@ -821,7 +1012,7 @@ static func crystal_deposit() -> Array:
 
 
 static func rock() -> Array:
-	return [K.ball(2.0, Vector3(0, 0.6, 0), P.ROCK, Vector3(1.3, 0.7, 1.0), 6, 3)]
+	return [K.ball(2.0, Vector3(0, 0.6, 0), P.ROCK, Vector3(1.3, 0.7, 1.0), 10, 5)]
 
 
 ## Hive spawn node: a ring of chitin mounds around a glowing pit.
