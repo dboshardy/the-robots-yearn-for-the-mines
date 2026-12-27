@@ -70,9 +70,9 @@ const TIPS := {
 	"drill_large": "Mines ore faster from a deposit.",
 	"crystal_drill": "Mines crystals from a crystal deposit.",
 	"munitions_plant": "Turns ore into shells for the guns.",
-	"factory_small": "Builds builder bots, scouts and anti-swarm units.",
-	"factory_medium": "Builds walkers.",
-	"factory_large": "Builds heavy walkers.",
+	"factory_small": "Builds builder bots. Scouts and anti-swarm units need robotics level 1 (research at the Core).",
+	"factory_medium": "Builds walkers. Needs robotics level 2 (research at the Core).",
+	"factory_large": "Builds heavy walkers. Needs robotics level 3 (research at the Core).",
 }
 ## Button names where the full name does not fit.
 const SHORT := {

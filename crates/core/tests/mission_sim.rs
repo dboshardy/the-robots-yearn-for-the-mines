@@ -116,3 +116,102 @@ fn first_mission_with_a_gun_line_holds_longer() {
     // More guns hold longer.
     assert!(w.won || w.tick > idle.tick, "{} vs {}", w.tick, idle.tick);
 }
+
+/// When combat robotics levels 1 and 2 came in, in minutes (NaN: never).
+type RoboticsTimes = [f32; 2];
+
+/// Lands at `site`, places `guns` machine guns, then `drills` crystal drills
+/// on the nearest crystals with a hub line back to the Core, and researches
+/// combat robotics whenever it can be paid.
+fn robotics_run(label: &str, site: usize, drills: usize, guns: usize) -> RoboticsTimes {
+    use game_core::command::Command;
+    use game_core::map::Resource;
+    use game_core::math::V2;
+    use game_core::structures::StructKind;
+    use game_core::upgrades::Research;
+    let m = mission::parse(include_str!(
+        "../../../game/data/missions/first_mission.toml"
+    ))
+    .unwrap();
+    let mut w = World::from_mission(&m);
+    w.land(site);
+    let st = w.map.sites[site].clone();
+    let c = st.pos;
+    let fwd = (w.map.hive_center - c).norm();
+    let side = (w.deposits[st.deposit].pos - c).norm();
+    // Places a structure near `p` with a conveyor to `to`; its position.
+    let joined = |w: &mut World, kind, p: V2, to: V2| -> Option<V2> {
+        (0..300).find_map(|k| {
+            let q = p + V2::from_angle(k as f32 * 2.4) * (k as f32 * 0.04);
+            let id = w.place(kind, q, q, fwd.angle()).ok()?;
+            let q = w.structure(id)?.pos;
+            if w.place(StructKind::Conveyor, q, to, 0.0).is_ok() {
+                return Some(q);
+            }
+            w.apply(&Command::Demolish(id));
+            None
+        })
+    };
+    let mut prev = [-7.0, 7.0].map(|s| c + fwd * 16.0 + side * s);
+    for g in 0..guns {
+        let s = [-1.0, 1.0][g % 2] * (14.0 + 7.0 * (g / 2) as f32);
+        let p = c + fwd * 16.0 + side * s;
+        prev[g % 2] = joined(&mut w, StructKind::MachineGun, p, prev[g % 2]).expect("gun");
+    }
+    let near = |p: &V2| p.dist(c);
+    let crystals = w
+        .deposits
+        .iter()
+        .filter(|d| d.kind == Resource::Crystal)
+        .map(|d| d.pos)
+        .min_by(|a, b| near(a).total_cmp(&near(b)))
+        .expect("crystals");
+    let hops = (near(&crystals) / 36.0).ceil() as usize;
+    let mut end = c;
+    for h in 1..hops {
+        let p = c.lerp(crystals, h as f32 / hops as f32);
+        end = joined(&mut w, StructKind::Hub, p, end).expect("hub");
+    }
+    for _ in 0..drills {
+        joined(&mut w, StructKind::CrystalDrill, crystals, end).expect("crystal drill");
+    }
+    let mut times = [f32::NAN; 2];
+    while !w.won && !w.defeated && times[1].is_nan() {
+        step(&mut w);
+        w.start_research(Research::Robotics);
+        for (l, t) in times.iter_mut().enumerate() {
+            if t.is_nan() && w.research.level[Research::Robotics as usize] as usize > l {
+                *t = w.tick as f32 / 1200.0;
+            }
+        }
+    }
+    eprintln!(
+        "{label}: robotics levels at {times:.1?} min; stopped at {:.1} min, victory {:?}, defeated {}",
+        w.tick as f32 / 1200.0,
+        w.victory,
+        w.defeated
+    );
+    times
+}
+
+/// Combat units are a midgame step: about 10 minutes in with one crystal
+/// drill behind a gun line, and not before the first waves even when
+/// everything goes into them.
+#[test]
+#[ignore]
+fn combat_robotics_waits_for_the_midgame() {
+    std::thread::scope(|s| {
+        // The canyon (site 4) needs a hand-laid line through its passes.
+        for site in 0..3 {
+            s.spawn(move || {
+                let n = site + 1;
+                let steady = robotics_run(&format!("site {n}, 8 guns, 1 drill"), site, 1, 8);
+                assert!(steady[0] > 9.0, "site {n}: {steady:?}");
+                robotics_run(&format!("site {n}, 4 guns, 2 drills"), site, 2, 4);
+                let rush = robotics_run(&format!("site {n}, rush, 2 drills"), site, 2, 0);
+                assert!(rush[0] > 6.0, "site {n}: {rush:?}");
+                assert!(rush[1] > 9.0, "site {n}: {rush:?}");
+            });
+        }
+    });
+}

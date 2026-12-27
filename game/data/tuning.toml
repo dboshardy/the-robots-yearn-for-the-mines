@@ -22,6 +22,24 @@ mine_ore = 10
 laser_mine_ore = 30
 arc_mine_ore = 20
 
+# Combat robotics research at the Core. Level 1 unlocks scouts and
+# anti-swarm units, level 2 walkers, level 3 heavy walkers.
+
+[research.robotics_1]
+ore = 600
+crystals = 250
+seconds = 120
+
+[research.robotics_2]
+ore = 900
+crystals = 250
+seconds = 120
+
+[research.robotics_3]
+ore = 1200
+crystals = 400
+seconds = 150
+
 # Units. speed m/s, radius m (at most 2.2), turn_rate rad/s, hp.
 # Built units: ore, crystals, build_s (seconds), magazine (rounds; 0 never runs dry).
 # Any unit may have armor (taken off each hit to the hull), shield (points that
@@ -38,9 +56,9 @@ speed = 3.5
 radius = 1.6
 turn_rate = 3
 hp = 600
-ore = 200
-crystals = 0
-build_s = 20
+ore = 400
+crystals = 50
+build_s = 30
 magazine = 120
 
 [unit.crew]
@@ -64,9 +82,9 @@ speed = 9
 radius = 0.7
 turn_rate = 8
 hp = 120
-ore = 50
-crystals = 0
-build_s = 8
+ore = 80
+crystals = 10
+build_s = 10
 magazine = 0
 
 [unit.anti_swarm]
@@ -74,9 +92,9 @@ speed = 3
 radius = 1.1
 turn_rate = 4
 hp = 350
-ore = 90
-crystals = 0
-build_s = 12
+ore = 180
+crystals = 15
+build_s = 18
 magazine = 240
 
 [unit.heavy_walker]
@@ -84,9 +102,9 @@ speed = 2.5
 radius = 2.2
 turn_rate = 2
 hp = 1500
-ore = 400
-crystals = 80
-build_s = 30
+ore = 800
+crystals = 150
+build_s = 45
 magazine = 60
 
 [unit.breacher]
@@ -487,12 +505,12 @@ crystals = 0
 
 [structure.factory_medium]
 hp = 2200
-ore = 600
+ore = 900
 crystals = 0
 
 [structure.factory_large]
 hp = 3200
-ore = 1200
+ore = 1600
 crystals = 200
 
 [structure.seismic_sensor]

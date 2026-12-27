@@ -1833,8 +1833,12 @@ impl World {
         }
     }
 
-    /// Queue a unit at a factory.
+    /// Queue a unit at a factory. Combat units need their combat robotics
+    /// level first (except in debug mode).
     pub fn queue_unit(&mut self, factory: u32, kind: UnitKind) {
+        if !self.debug && !self.research.unlocks(kind) {
+            return;
+        }
         if let Some(Some(s)) = self.structures.get_mut(factory as usize) {
             if s.kind.builds().contains(&kind) && s.eco.queue.len() < QUEUE_MAX {
                 s.eco.queue.push(kind);
