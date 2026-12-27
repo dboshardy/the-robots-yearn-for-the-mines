@@ -78,6 +78,8 @@ rebuild (`crates/core/src/tuning.rs`):
   built units also ore, crystals, build time and magazine.
 - `[weapon.<kind>]`: range, minimum range, rate, damage, splash, projectile
   speed or flight time, turn rate, sweep.
+- `[research.robotics_N]`: ore, crystals and seconds of combat robotics
+  level N (1 to 3).
 - `[structure.<kind>]`: hit points; ore and crystals for those not built by
   length.
 
@@ -109,7 +111,9 @@ that ask for a structure end when it is built.
 `make mission-sim` plays the first mission headless at full speed
 (`crates/core/tests/mission_sim.rs`, about 30 s) and prints the course of
 each battle: with only the landing base the Core falls at about 17.7
-minutes; with eight more machine guns on the front line, at about 20.8.
+minutes; with eight more machine guns on the front line, at about 20.8. It also
+checks when combat robotics can come in: level 1 at 10.6 to 11.8 minutes with
+eight guns and one crystal drill, at 6.7 to 7.9 when no guns are built.
 
 ## Mission map file
 
@@ -347,6 +351,15 @@ battle starts from a random seed and a panel at the top lists the errors.
 - Research at the Core, one topic at a time, levels 1 to 3 at 150, 300 and
   500 crystals (30, 60 and 90 s). Research bonuses add to every structure's
   upgrade bonus.
+- Combat robotics (Core, C) unlocks combat units; builder bots need none.
+  Level 1: scouts and anti-swarm units (600 ore, 250 crystals, 120 s).
+  Level 2: walkers (900 ore, 250 crystals, 120 s). Level 3: heavy walkers
+  (1,200 ore, 400 crystals, 150 s). It uses the Core's one research slot.
+  Factories can be built before their level is in; locked units show grey.
+  Debug mode skips the locks.
+- Unit costs: scout 80 ore, 10 crystals; anti-swarm unit 180 and 15; walker
+  400 and 50; heavy walker 800 and 150. Medium factory 900 ore; large
+  1,600 ore and 200 crystals. The walkers that land with the Core are free.
 - Wall add-ons (one per wall): concertina wire slows the Hive by half and
   cuts it; obstacles slow it most and it paths around them; claymores fire
   outward once and bouncing betties burst once, and crew rearm them for 5
@@ -409,13 +422,14 @@ battle starts from a random seed and a panel at the top lists the errors.
 | F / O (hub shown) | what passes (anything, ore, crystals, ammunition, ore and crystals, ore and ammunition) / split evenly or fill outputs in order |
 | F (conveyor shown) | what it carries |
 | Q / W, E / R (depot shown) | ore target -/+ 50, crate target -/+ 4 |
-| Q / W / E (factory shown) | queue a unit: small factory builder bot, scout, anti-swarm unit; medium walker; large heavy walker |
+| Q / W / E (factory shown) | queue a unit: small factory builder bot, scout, anti-swarm unit; medium walker; large heavy walker. All but the builder bot need combat robotics research |
 | C (factory shown) | cancel the last queued unit (its cost comes back) |
 | U (gun, wall or hub shown) | upgrade one level |
 | U / S (conveyor shown) | add a parallel line / raise its speed |
 | W / O / C / E / Z (wall shown) | add-on: concertina wire, obstacles, claymores, bouncing betties, electrified |
 | Backspace (structure shown) | cancel the upgrade in progress (its cost comes back) |
 | R / D / A / W / S / E (Core shown) | research turret range, turret damage, turret health and armor, wall durability, conveyor speed, conveyor durability |
+| C (Core shown) | research combat robotics: unlocks scouts and anti-swarm units, then walkers, then heavy walkers |
 | Backspace (Core shown) | cancel the research in progress |
 | E (units selected) | use abilities: walker Overdrive (double fire rate 6 s, 40 s cooldown), scout Sprint (double speed 5 s, 25 s), builder bot Emergency repair (structures within 12 m regain 30% health, 45 s) |
 | F then left click (scouts selected) | Flare: lights up 20 m around a point within 80 m of the nearest ready scout for 15 s; 30 s cooldown |

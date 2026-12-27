@@ -25,7 +25,7 @@ extends Node3D
 ## O obstacles, C claymores, E bouncing betties, Z electrified. Backspace
 ## cancels an upgrade in progress (its cost comes back).
 ## Core: research R range, D damage, A health and armor, W wall durability,
-## S conveyor speed, E conveyor durability; Backspace cancels it.
+## S conveyor speed, E conveyor durability, C combat robotics; Backspace cancels it.
 ## Abilities: E makes every selected unit that has one use it (walker
 ## Overdrive, scout Sprint, builder bot Emergency repair). Mortars: Q then
 ## click: Barrage, 8 shells on that point over 3 s. Scouts: F then click:
@@ -67,7 +67,11 @@ const ADDONS := [
 const RESEARCH_KEYS := [
 	[KEY_R, "R", "Range"], [KEY_D, "D", "Damage"], [KEY_A, "A", "Gun armor"],
 	[KEY_W, "W", "Wall armor"], [KEY_S, "S", "Belt speed"], [KEY_E, "E", "Belt armor"],
+	[KEY_C, "C", "Robotics"],
 ]
+## Index of combat robotics in RESEARCH_KEYS, and what each level unlocks.
+const ROBOTICS := 6
+const ROBOTICS_UNLOCKS := ["scouts and anti-swarm units (small factory)", "walkers (medium factory)", "heavy walkers (large factory)"]
 
 var battle: Battle
 var selection: Selection
@@ -175,9 +179,20 @@ func card() -> Array:
 			var c := Battle.unit_cost(kinds[i])
 			var name: String = Hud.UNIT_NAMES.get(kinds[i], kinds[i])
 			out.append([FACTORY_KEY_TEXT[i], name, "Queue a %s; it is built in %d s." % [name.to_lower(), int(c.z)],
-				"unit:%s" % kinds[i], "", _price(c.x, c.y)])
+				"unit:%s" % kinds[i], _unit_locked(kinds[i]), _price(c.x, c.y)])
 		out.append(["C", "Cancel", "Remove the last unit from the queue (its cost comes back).", "cancel"])
 	return out
+
+
+## Why a factory cannot build `kind` yet, or "".
+func _unit_locked(kind: String) -> String:
+	var need := Battle.unit_robotics_level(kind)
+	var s: Dictionary = battle.research_state()
+	if need == 0 or s.is_empty() or bool(battle.stats().get("debug", false)):
+		return ""
+	if int(s.levels[ROBOTICS]) >= need:
+		return ""
+	return "Needs robotics %d (at the Core)" % need
 
 
 static func _price(ore: float, crystals: float) -> String:
@@ -304,14 +319,17 @@ func _research_card(out: Array) -> void:
 		out.append(["Bksp", "Cancel", "Stop %s research; its crystals come back." % Battle.research_name(int(s.active)), "cancelres"])
 		return
 	var levels: PackedInt32Array = s.levels
+	var ore: PackedFloat32Array = s.ore
 	var crystals: PackedFloat32Array = s.crystals
 	var seconds: PackedFloat32Array = s.seconds
 	for i in RESEARCH_KEYS.size():
 		if levels[i] >= 3:
 			continue
 		var name := Battle.research_name(i)
-		out.append([RESEARCH_KEYS[i][1], RESEARCH_KEYS[i][2], "Research %s level %d of 3: %d crystals, %d s." % [name, levels[i] + 1,
-			int(crystals[i]), int(seconds[i])], "res:%d" % i])
+		var tip := "Research %s level %d of 3: %s, %d s." % [name, levels[i] + 1, _price(ore[i], crystals[i]), int(seconds[i])]
+		if i == ROBOTICS:
+			tip += " Unlocks %s." % ROBOTICS_UNLOCKS[levels[i]]
+		out.append([RESEARCH_KEYS[i][1], RESEARCH_KEYS[i][2], tip, "res:%d" % i])
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -438,7 +456,7 @@ func _key(k: InputEventKey) -> void:
 		elif r.kind.begins_with("factory"):
 			var i := FACTORY_KEYS.find(code)
 			var kinds := Battle.factory_units(r.kind)
-			if i >= 0 and i < kinds.size():
+			if i >= 0 and i < kinds.size() and _unit_locked(kinds[i]) == "":
 				action = "unit:%s" % kinds[i]
 			elif code == KEY_C:
 				action = "cancel"

@@ -136,10 +136,10 @@ impl UnitKind {
     pub(crate) fn default_build_cost(self) -> (f32, f32, f32) {
         match self {
             UnitKind::Bot => (60.0, 0.0, 10.0),
-            UnitKind::Scout => (50.0, 0.0, 8.0),
-            UnitKind::AntiSwarm => (90.0, 0.0, 12.0),
-            UnitKind::Walker => (200.0, 0.0, 20.0),
-            UnitKind::HeavyWalker => (400.0, 80.0, 30.0),
+            UnitKind::Scout => (80.0, 10.0, 10.0),
+            UnitKind::AntiSwarm => (180.0, 15.0, 18.0),
+            UnitKind::Walker => (400.0, 50.0, 30.0),
+            UnitKind::HeavyWalker => (800.0, 150.0, 45.0),
             _ => (0.0, 0.0, 0.0),
         }
     }

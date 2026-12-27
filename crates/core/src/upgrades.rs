@@ -9,10 +9,11 @@
 //! An upgrade is ordered on a built structure: its crystals are paid at
 //! once, a worker carries the kit to it, and it draws its ore from the same
 //! source as construction while it keeps working. Research runs at the
-//! Core, one topic at a time, paid in crystals up front.
+//! Core, one topic at a time, paid up front: crystals, and for combat
+//! robotics also ore.
 
 use crate::economy::{Source, Status, ITEM_GAP};
-use crate::kinds::Team;
+use crate::kinds::{Team, UnitKind};
 use crate::math::V2;
 use crate::structures::{StructKind, Structure};
 use crate::units::UnitId;
@@ -43,10 +44,32 @@ pub enum Research {
     BeltSpeed = 4,
     /// Health of every conveyor.
     BeltDurability = 5,
+    /// Unlocks combat units at the factories, one tier per level (see
+    /// [`robotics_level`]). Workers never need it.
+    Robotics = 6,
 }
 
+/// Combat robotics level a factory needs before it builds `kind`; 0 for
+/// units that need no research (builder bots).
+pub fn robotics_level(kind: UnitKind) -> u8 {
+    match kind {
+        UnitKind::Scout | UnitKind::AntiSwarm => 1,
+        UnitKind::Walker => 2,
+        UnitKind::HeavyWalker => 3,
+        _ => 0,
+    }
+}
+
+/// Ore, crystals and seconds for combat robotics levels 1 to 3. The tuning
+/// file overrides these (`[research.robotics_N]`).
+pub const ROBOTICS_COST: [(f32, f32, f32); 3] = [
+    (600.0, 250.0, 120.0),
+    (900.0, 250.0, 120.0),
+    (1200.0, 400.0, 150.0),
+];
+
 impl Research {
-    pub const COUNT: usize = 6;
+    pub const COUNT: usize = 7;
     pub const ALL: [Research; Research::COUNT] = [
         Research::Range,
         Research::Damage,
@@ -54,6 +77,7 @@ impl Research {
         Research::WallDurability,
         Research::BeltSpeed,
         Research::BeltDurability,
+        Research::Robotics,
     ];
 
     pub fn from_u8(v: u8) -> Option<Research> {
@@ -68,15 +92,19 @@ impl Research {
             Research::WallDurability => "wall durability",
             Research::BeltSpeed => "conveyor speed",
             Research::BeltDurability => "conveyor durability",
+            Research::Robotics => "combat robotics",
         }
     }
 
-    /// Crystals and seconds for the next level (1 to 3).
-    pub fn cost(level: u8) -> (f32, f32) {
+    /// Ore, crystals and seconds for a level (1 to 3).
+    pub fn cost(self, level: u8) -> (f32, f32, f32) {
+        if self == Research::Robotics {
+            return crate::tuning::get().robotics_cost[(level.clamp(1, 3) - 1) as usize];
+        }
         match level {
-            1 => (150.0, 30.0),
-            2 => (300.0, 60.0),
-            _ => (500.0, 90.0),
+            1 => (0.0, 150.0, 30.0),
+            2 => (0.0, 300.0, 60.0),
+            _ => (0.0, 500.0, 90.0),
         }
     }
 }
@@ -91,6 +119,11 @@ pub struct ResearchState {
 impl ResearchState {
     pub fn bonus(&self, r: Research) -> f32 {
         bonus(self.level[r as usize])
+    }
+
+    /// Whether combat robotics has reached the level `kind` needs.
+    pub fn unlocks(&self, kind: UnitKind) -> bool {
+        self.level[Research::Robotics as usize] >= robotics_level(kind)
     }
 }
 
@@ -344,11 +377,12 @@ impl World {
         if level >= 3 {
             return;
         }
-        let (cr, secs) = Research::cost(level + 1);
-        if self.bank.crystals < cr && !self.debug {
+        let (ore, cr, secs) = r.cost(level + 1);
+        if (self.bank.crystals < cr || self.bank.ore < ore) && !self.debug {
             return;
         }
         if !self.debug {
+            self.bank.ore -= ore;
             self.bank.crystals -= cr;
         }
         let secs = if self.debug { 0.0 } else { secs };
@@ -359,7 +393,9 @@ impl World {
     pub fn cancel_research(&mut self) {
         if let Some((r, _)) = self.research.active.take() {
             let level = self.research.level[r as usize];
-            self.bank.crystals += Research::cost(level + 1).0;
+            let (ore, cr, _) = r.cost(level + 1);
+            self.bank.ore += ore;
+            self.bank.crystals += cr;
         }
     }
 
@@ -829,7 +865,6 @@ pub const UNIT_REFILL_REACH: f32 = 10.0;
 mod tests {
     use super::*;
     use crate::command::Command;
-    use crate::kinds::UnitKind;
     use crate::tick::step;
 
     #[test]
@@ -1076,6 +1111,7 @@ mod tests {
             .unwrap();
         run(&mut w, 0.1);
         w.apply(&Command::Debug(false));
+        w.research.level[Research::Robotics as usize] = 3;
         let count = |w: &World, k: UnitKind| w.units.kind.iter().filter(|x| **x == k).count();
         // The small factory cannot build walkers.
         let small = first(&w, StructKind::Factory);
@@ -1098,11 +1134,43 @@ mod tests {
         });
         let walkers = count(&w, UnitKind::Walker);
         let crystals = w.bank.crystals;
-        run(&mut w, 31.0);
+        run(&mut w, 46.0);
         assert_eq!(count(&w, UnitKind::Walker), walkers + 1);
         assert_eq!(count(&w, UnitKind::HeavyWalker), 1);
         assert_eq!(count(&w, UnitKind::AntiSwarm), 1);
-        assert_eq!(w.bank.crystals, crystals - 80.0);
+        assert_eq!(w.bank.crystals, crystals - 215.0);
+    }
+
+    #[test]
+    fn combat_units_wait_for_robotics_and_workers_do_not() {
+        let mut w = landed();
+        let f = first(&w, StructKind::Factory);
+        let queued = |w: &World| w.structure(f).unwrap().eco.queue.clone();
+        for kind in [UnitKind::Scout, UnitKind::AntiSwarm, UnitKind::Bot] {
+            w.apply(&Command::QueueUnit { factory: f, kind });
+        }
+        assert_eq!(queued(&w), vec![UnitKind::Bot]);
+
+        // Research takes ore as well as crystals; short of either, nothing.
+        let (ore, cr, secs) = Research::Robotics.cost(1);
+        (w.bank.ore, w.bank.crystals) = (ore - 1.0, cr);
+        w.apply(&Command::Research(Research::Robotics));
+        assert!(w.research.active.is_none());
+        (w.bank.ore, w.bank.crystals) = (ore, cr);
+        w.apply(&Command::Research(Research::Robotics));
+        assert_eq!((w.bank.ore, w.bank.crystals), (0.0, 0.0));
+        w.apply(&Command::CancelResearch);
+        assert_eq!((w.bank.ore, w.bank.crystals), (ore, cr));
+        w.apply(&Command::Research(Research::Robotics));
+        run(&mut w, secs + 1.0);
+
+        w.apply(&Command::QueueUnit {
+            factory: f,
+            kind: UnitKind::AntiSwarm,
+        });
+        assert_eq!(queued(&w).last(), Some(&UnitKind::AntiSwarm));
+        assert!(!w.research.unlocks(UnitKind::Walker));
+        assert!(!w.research.unlocks(UnitKind::HeavyWalker));
     }
 
     #[test]

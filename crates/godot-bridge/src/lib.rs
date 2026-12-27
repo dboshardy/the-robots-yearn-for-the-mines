@@ -469,6 +469,14 @@ impl Battle {
         })
     }
 
+    /// Combat robotics level a unit kind needs before a factory builds it
+    /// (0: none).
+    #[func]
+    fn unit_robotics_level(kind: GString) -> i64 {
+        UnitKind::from_name(&kind.to_string())
+            .map_or(0, |k| game_core::upgrades::robotics_level(k) as i64)
+    }
+
     /// Crystals to build a structure kind, on top of ore.
     #[func]
     fn crystal_cost(kind: GString) -> f32 {
@@ -503,7 +511,7 @@ impl Battle {
     }
 
     /// Research: `levels` per topic, `active` topic or -1, `left` seconds,
-    /// `crystals` and `seconds` for each topic's next level.
+    /// `ore`, `crystals` and `seconds` for each topic's next level.
     #[func]
     fn research_state(&self) -> VarDictionary {
         let Some(s) = &self.snap else {
@@ -511,13 +519,15 @@ impl Battle {
         };
         let r = &s.research;
         let levels: PackedInt32Array = r.level.iter().map(|l| *l as i32).collect();
-        let next = |i: usize| Research::cost(r.level[i] + 1);
-        let crystals: PackedFloat32Array = (0..Research::COUNT).map(|i| next(i).0).collect();
-        let seconds: PackedFloat32Array = (0..Research::COUNT).map(|i| next(i).1).collect();
+        let next = |i: usize| Research::ALL[i].cost(r.level[i] + 1);
+        let ore: PackedFloat32Array = (0..Research::COUNT).map(|i| next(i).0).collect();
+        let crystals: PackedFloat32Array = (0..Research::COUNT).map(|i| next(i).1).collect();
+        let seconds: PackedFloat32Array = (0..Research::COUNT).map(|i| next(i).2).collect();
         vdict! {
             "levels" => &levels.to_variant(),
             "active" => r.active.map_or(-1, |(t, _)| t as i64),
             "left" => r.active.map_or(0.0, |(_, l)| l),
+            "ore" => &ore.to_variant(),
             "crystals" => &crystals.to_variant(),
             "seconds" => &seconds.to_variant(),
         }

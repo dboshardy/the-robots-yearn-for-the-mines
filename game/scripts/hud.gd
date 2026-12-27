@@ -355,7 +355,8 @@ func _draw_panel(font: Font) -> void:
 				parts.append("%s %d" % [String(OrderTool.RESEARCH_KEYS[i][2]).to_lower(), lv[i]])
 			lines.append("Research levels (of 3):")
 			lines.append("  " + ", ".join(parts.slice(0, 3)))
-			lines.append("  " + ", ".join(parts.slice(3)))
+			lines.append("  " + ", ".join(parts.slice(3, 5)))
+			lines.append("  " + ", ".join(parts.slice(5)))
 			if int(rs.active) >= 0:
 				lines.append("Researching %s: %d s left" % [Battle.research_name(int(rs.active)), ceili(float(rs.left))])
 	if r.kind == "autocannon" and int(r.speed_level) > 0:

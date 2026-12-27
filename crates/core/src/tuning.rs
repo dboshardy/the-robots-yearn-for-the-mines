@@ -32,6 +32,8 @@ pub struct Tuning {
     pub units: [KindStats; UnitKind::COUNT],
     /// Ore, crystals and seconds to build one at a factory.
     pub unit_cost: [(f32, f32, f32); UnitKind::COUNT],
+    /// Ore, crystals and seconds for combat robotics levels 1 to 3.
+    pub robotics_cost: [(f32, f32, f32); 3],
     /// Rounds carried; 0 for units that never draw ammunition.
     pub magazine: [f32; UnitKind::COUNT],
     pub weapons: [WeaponStats; WeaponKind::COUNT],
@@ -58,6 +60,7 @@ impl Tuning {
         Tuning {
             units: crate::kinds::DEFAULT_STATS.clone(),
             unit_cost: UnitKind::ALL.map(UnitKind::default_build_cost),
+            robotics_cost: crate::upgrades::ROBOTICS_COST,
             magazine: UnitKind::ALL.map(|k| k.default_magazine().unwrap_or(0.0)),
             weapons: crate::weapons::DEFAULT_STATS.clone(),
             struct_hp: StructKind::ALL.map(StructKind::default_max_hp),
@@ -100,6 +103,14 @@ impl Tuning {
         s += &format!("mine_ore = {}\n", self.mine_ore);
         s += &format!("laser_mine_ore = {}\n", self.laser_mine_ore);
         s += &format!("arc_mine_ore = {}\n", self.arc_mine_ore);
+        s += "\n# Combat robotics research at the Core. Level 1 unlocks scouts and\n";
+        s += "# anti-swarm units, level 2 walkers, level 3 heavy walkers.\n";
+        for (i, (o, c, t)) in self.robotics_cost.iter().enumerate() {
+            s += &format!(
+                "\n[research.robotics_{}]\nore = {o}\ncrystals = {c}\nseconds = {t}\n",
+                i + 1
+            );
+        }
         s += "\n# Units. speed m/s, radius m (at most 2.2), turn_rate rad/s, hp.\n";
         s += "# Built units: ore, crystals, build_s (seconds), magazine (rounds; 0 never runs dry).\n";
         s += "# Any unit may have armor (taken off each hit to the hull), shield (points that\n";
@@ -212,6 +223,8 @@ enum Section {
     Unit(UnitKind),
     Weapon(WeaponKind),
     Structure(StructKind),
+    /// Combat robotics level, from 0.
+    Robotics(usize),
 }
 
 impl Section {
@@ -224,6 +237,12 @@ impl Section {
                 .into_iter()
                 .find(|w| w.key() == n)
                 .map_or(Section::Bad, Section::Weapon),
+            Some(("research", n)) => match n {
+                "robotics_1" => Section::Robotics(0),
+                "robotics_2" => Section::Robotics(1),
+                "robotics_3" => Section::Robotics(2),
+                _ => Section::Bad,
+            },
             Some(("structure", n)) => {
                 StructKind::from_name(n).map_or(Section::Bad, Section::Structure)
             }
@@ -278,6 +297,12 @@ fn set(t: &mut Tuning, section: Section, key: &str, v: f32) -> Result<(), String
                 _ => return Err(unknown()),
             }
         }
+        Section::Robotics(i) => match key {
+            "ore" => t.robotics_cost[i].0 = v,
+            "crystals" => t.robotics_cost[i].1 = v,
+            "seconds" => t.robotics_cost[i].2 = v,
+            _ => return Err(unknown()),
+        },
         Section::Weapon(w) => {
             let st = &mut t.weapons[w as usize];
             match key {
