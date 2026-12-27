@@ -17,6 +17,8 @@ const HELP := """Commands:
   fortress                     milestone 2 test base: wall ring, guns never run dry
   wave <count>                 a wave of drones now, split over the spawn nodes
   ascendant <n> [c]            Ascendant wave now: n striders and c colossi, split over the spawn nodes
+  testgun <kind> [ammo]        milestone 7 test: one built gun toward the nearest nest, guns never run dry;
+                               ammo: standard, chain, exploding, incendiary
   testline mg|energy           milestone 6 test: 5 machine guns toward the nearest nest; energy adds 2 lancers,
                                2 arc projectors and a heavy cannon (all built, guns never run dry)
   nextwave <seconds>           move the next scheduled wave to that many seconds from now
@@ -119,6 +121,13 @@ func run(text: String) -> String:
 				return "usage: wave <count>"
 			battle.wave(int(a[1]))
 			return "wave of %d drones" % int(a[1])
+		"testgun":
+			if a.size() < 2:
+				return "usage: testgun <kind> [standard|chain|exploding|incendiary]"
+			var ammo := ["standard", "chain", "exploding", "incendiary"].find(a[2] if a.size() > 2 else "standard")
+			if ammo < 0 or not battle.test_gun(a[1], ammo):
+				return "no gun kind %s or ammunition %s" % [a[1], a[2] if a.size() > 2 else ""]
+			return "test gun: %s, %s" % [a[1], ["standard", "chain shot", "exploding shot", "incendiary"][ammo]]
 		"testline":
 			var energy := a.size() > 1 and a[1] == "energy"
 			battle.test_line(energy)

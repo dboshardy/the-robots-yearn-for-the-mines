@@ -86,6 +86,11 @@ pub struct Units {
     pub shield_wait: Vec<f32>,
     /// Set by `hurt` this tick: 1 the shield took a hit, 2 it went down.
     pub shield_flash: Vec<u8>,
+    /// Fire (see `fire`): seconds left burning while above 0; below 0,
+    /// seconds of scorched immunity left (counts up to 0).
+    pub burn: Vec<f32>,
+    /// Hops the fire took to reach this unit from where it was set.
+    pub burn_hops: Vec<u8>,
     pub order: Vec<Order>,
     /// Queued Move targets after the current order (Shift-click). Empty for
     /// almost every unit, so it costs no allocation.
@@ -96,6 +101,9 @@ pub struct Units {
     pub target: Vec<u64>,
     /// Weapon that last damaged the unit, for its death effect.
     pub last_hit: Vec<crate::weapons::WeaponKind>,
+    /// Hits taken per wound size, packed three bits each (small, medium,
+    /// large; each capped at 7). See `WeaponKind::wound_size`.
+    pub wounds: Vec<u16>,
     /// Workers: structure id + 1 of the current job, 0 for none; and the
     /// spot to work from.
     pub job: Vec<u32>,
@@ -158,11 +166,14 @@ impl Units {
         self.shield.push(stats.shield);
         self.shield_wait.push(0.0);
         self.shield_flash.push(0);
+        self.burn.push(0.0);
+        self.burn_hops.push(0);
         self.order.push(Order::Idle);
         self.waypoints.push(Vec::new());
         self.cooldown.push(0.0);
         self.target.push(0);
         self.last_hit.push(crate::weapons::WeaponKind::Claws);
+        self.wounds.push(0);
         self.job.push(0);
         self.job_at.push(pos);
         self.ammo.push(kind.magazine().unwrap_or(0.0));
@@ -209,6 +220,14 @@ impl Units {
                 dmg = (dmg - st.armor).max(dmg * ARMOR_FLOOR);
             }
             self.hp[i] -= dmg;
+            // A hit the shield soaked leaves no wound.
+            let size = weapon.wound_size();
+            if size > 0 {
+                let shift = (size - 1) * 3;
+                if (self.wounds[i] >> shift) & 7 < 7 {
+                    self.wounds[i] += 1 << shift;
+                }
+            }
         }
         self.last_hit[i] = weapon;
     }
@@ -242,11 +261,14 @@ impl Units {
         self.shield.swap_remove(i);
         self.shield_wait.swap_remove(i);
         self.shield_flash.swap_remove(i);
+        self.burn.swap_remove(i);
+        self.burn_hops.swap_remove(i);
         self.order.swap_remove(i);
         self.waypoints.swap_remove(i);
         self.cooldown.swap_remove(i);
         self.target.swap_remove(i);
         self.last_hit.swap_remove(i);
+        self.wounds.swap_remove(i);
         self.job.swap_remove(i);
         self.job_at.swap_remove(i);
         self.ammo.swap_remove(i);
@@ -299,5 +321,25 @@ mod tests {
         assert_ne!(d.generation, a.generation);
         assert_eq!(u.index_of(a), None);
         assert_eq!(UnitId::from_bits(d.to_bits()), d);
+    }
+
+    #[test]
+    fn wounds_count_hits_by_caliber_and_skip_shielded_hits() {
+        use crate::weapons::WeaponKind;
+        let mut u = Units::default();
+        let w = u.spawn(UnitKind::Walker, V2::ZERO, 0.0);
+        let i = u.index_of(w).unwrap();
+        for _ in 0..10 {
+            u.hurt(i, 1.0, WeaponKind::MachineGun);
+        }
+        u.hurt(i, 1.0, WeaponKind::Autocannon);
+        u.hurt(i, 1.0, WeaponKind::Mortar);
+        u.hurt(i, 1.0, WeaponKind::Fire);
+        assert_eq!(u.wounds[i], 7 + (1 << 3) + (1 << 6));
+        let c = u.spawn(UnitKind::Colossus, V2::ZERO, 0.0);
+        let j = u.index_of(c).unwrap();
+        assert!(u.shield[j] > 0.0);
+        u.hurt(j, 1.0, WeaponKind::MachineGun);
+        assert_eq!(u.wounds[j], 0);
     }
 }

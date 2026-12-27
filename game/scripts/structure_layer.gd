@@ -93,6 +93,7 @@ func upload(battle: Battle) -> void:
 			"ability_cd": f[i + 41],
 			"barrage": f[i + 42] > 0.5,
 			"spacing": f[i + 43],
+			"ammo": int(f[i + 44]),
 		}
 		records[id] = r
 		seen[id] = true
@@ -189,7 +190,10 @@ func _create(id: int, r: Dictionary, battle: Battle) -> void:
 			if r.on_wall:
 				pos.y += WALL_HEIGHT
 			root.position = pos
-			var mi := _mesh(r.kind, mat)
+			var model: String = r.kind
+			if r.kind == "autocannon" and int(r.speed_level) > 0:
+				model = "autocannon_double"
+			var mi := _mesh(model, mat)
 			root.add_child(mi)
 			# One pip per upgrade level on guns and hubs.
 			for k in int(r.level):

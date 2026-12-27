@@ -22,8 +22,9 @@ pub struct RenderBatch {
     pub kind: Option<UnitKind>,
     pub count: usize,
     /// `count * INSTANCE_FLOATS` floats. Custom data is
-    /// (previous x - x, previous z - z, HP fraction, previous heading - heading)
-    /// so a shader can interpolate between ticks.
+    /// (previous x - x, previous z - z, wounds, previous heading - heading)
+    /// so a shader can interpolate between ticks and draw wounds (`Units::wounds`
+    /// as a float, exact in half precision).
     pub buffer: Vec<f32>,
 }
 
@@ -100,6 +101,8 @@ pub struct StructView {
     /// k of word k / 64).
     pub spacing: f32,
     pub mine_mask: [u64; 3],
+    /// Loaded ammunition.
+    pub ammo: crate::weapons::Ammo,
     /// Upgrade in progress: 0 none, 1 level, 2 speed, 3 add-on; the add-on
     /// it fits; progress 0 to 1 (0 until the kit arrives); kit in place.
     pub upgrading: u8,
@@ -171,6 +174,7 @@ impl StructView {
             mines_armed: s.mines.iter().filter(|m| **m).count() as u8,
             mines: s.mines.len() as u8,
             spacing: s.spacing,
+            ammo: s.ammo,
             mine_mask: {
                 let mut m = [0u64; 3];
                 for (k, &on) in s.mines.iter().enumerate().take(192) {
@@ -314,7 +318,6 @@ impl Snapshot {
             .iter()
             .map(|&kind| {
                 let idx = &per_kind[kind as usize];
-                let max_hp = kind.stats().max_hp;
                 let mut buffer = vec![0.0f32; idx.len() * INSTANCE_FLOATS];
                 buffer
                     .par_chunks_mut(INSTANCE_FLOATS)
@@ -341,7 +344,7 @@ impl Snapshot {
                             p.y,
                             pp.x - p.x,
                             pp.y - p.y,
-                            (u.hp[i] / max_hp).clamp(0.0, 1.0),
+                            u.wounds[i] as f32,
                             crate::math::angle_diff(u.prev_heading[i], u.heading[i]),
                         ]);
                     });

@@ -30,6 +30,7 @@ const STRUCT_NAMES := {
 	"trench": "Trench", "mine_field": "Mine field",
 	"laser_field": "Laser mine field", "arc_field": "Electric mine field",
 	"lancer": "Lancer", "arc_projector": "Arc projector", "heavy_cannon": "Heavy cannon",
+	"gatling": "Gatling gun", "flamethrower": "Flamethrower",
 }
 const C_TUNNEL := Color(1.0, 0.3, 0.2)
 

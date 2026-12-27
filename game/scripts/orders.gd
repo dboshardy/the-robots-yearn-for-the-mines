@@ -41,7 +41,14 @@ const ABILITY_TIPS := {
 const GROUP_KEYS := [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_0]
 const FILTERS := [7, 1, 4]  # anything, ore only, ammunition only
 const FILTER_NAMES := {7: "anything", 1: "ore only", 4: "ammunition only", 0: "nothing"}
-const GUNS := ["machine_gun", "autocannon", "mortar", "lancer", "arc_projector", "heavy_cannon"]
+const GUNS := ["machine_gun", "autocannon", "mortar", "lancer", "arc_projector", "heavy_cannon", "gatling", "flamethrower"]
+## What each ammunition type does, by number (Battle.ammo_name).
+const AMMO_TIPS := [
+	"Standard rounds.",
+	"Chain shot: 90% on the target and 60% on up to 2 units just behind it. 1.5x rounds per shot.",
+	"Exploding shot: 80% on the target, 50% to the rest within 1.8 m. 1.5x rounds per shot.",
+	"Incendiary: 70% on the target; sets it and those within 1.2 m alight. 1.5x rounds per shot.",
+]
 const DOUBLE_TAP := 0.4
 const FACTORY_KEYS := [KEY_Q, KEY_W, KEY_E]
 const FACTORY_KEY_TEXT := ["Q", "W", "E"]
@@ -133,6 +140,10 @@ func card() -> Array:
 		out.append(["A", "Field of fire", "Then drag around the gun from one edge of the arc to the other. Fires only inside it.", "field"])
 		out.append(["C", "Cover point", "Then click: targets near that point come first.", "cover"])
 		out.append(["T", "Focus target", "Then click a Hive unit: shoot it first.", "focus"])
+		if Battle.takes_ammo_types(r.kind):
+			var next := (int(r.ammo) + 1) % AMMO_TIPS.size()
+			out.append(["W", Battle.ammo_name(int(r.ammo)).capitalize(), "Loaded: %s Press to load %s: %s" % [
+				AMMO_TIPS[int(r.ammo)], Battle.ammo_name(next), AMMO_TIPS[next]], "ammo"])
 		if r.kind == "mortar":
 			out.append(["S", "Fire at spot", "Then click: shell that point, targets or not. Shift-click adds spots.", "spot"])
 			var cd := float(r.ability_cd)
@@ -241,9 +252,9 @@ func _upgrade_card(r: Dictionary, out: Array) -> void:
 		return
 	var level_tip := ""
 	match r.kind:
-		"machine_gun", "autocannon", "mortar", "lancer", "arc_projector", "heavy_cannon":
+		"machine_gun", "autocannon", "mortar", "lancer", "arc_projector", "heavy_cannon", "gatling", "flamethrower":
 			level_tip = "Level %d of 3: more damage, health and armor%s." % [int(r.level) + 1,
-				", fire rate" if r.kind == "machine_gun" else ", range"]
+				", fire rate" if r.kind in ["machine_gun", "gatling"] else ", range"]
 		"wall":
 			level_tip = "Level %d of 3: more health and armor." % (int(r.level) + 1)
 		"hub":
@@ -255,6 +266,10 @@ func _upgrade_card(r: Dictionary, out: Array) -> void:
 		if c.x >= 0.0:
 			var label := "Add line" if r.kind == "conveyor" else "Upgrade"
 			out.append(["U", label, "%s %s. A builder carries the kit in." % [level_tip, _price(c.x, c.y)], "up:level"])
+	if r.kind == "autocannon":
+		var c := battle.upgrade_cost(id, "speed")
+		if c.x >= 0.0:
+			out.append(["D", "Double barrel", "Fit a second barrel: twice the rate of fire (and ammunition use). %s. A builder carries the kit in." % _price(c.x, c.y), "up:speed"])
 	if r.kind == "conveyor":
 		var c := battle.upgrade_cost(id, "speed")
 		if c.x >= 0.0:
@@ -390,6 +405,7 @@ func _key(k: InputEventKey) -> void:
 				KEY_A: action = "field"
 				KEY_C: action = "cover"
 				KEY_T: action = "focus"
+				KEY_W: action = "ammo" if Battle.takes_ammo_types(r.kind) else ""
 				KEY_S: action = "spot" if r.kind == "mortar" else ""
 				KEY_Q: action = "barrage" if r.kind == "mortar" and float(r.ability_cd) <= 0.0 and not r.barrage and float(r.mag) > 0.0 else ""
 		elif r.kind == "hub":
@@ -434,6 +450,8 @@ func _upgrade_key(r: Dictionary, code: int) -> String:
 	if code == KEY_U and r.kind in GUNS + ["wall", "hub", "conveyor"]:
 		return "up:level"
 	if code == KEY_S and r.kind == "conveyor":
+		return "up:speed"
+	if code == KEY_D and r.kind == "autocannon":
 		return "up:speed"
 	if r.kind == "wall":
 		for a in ADDONS:
@@ -485,6 +503,8 @@ func _act(a: String, _shift: bool) -> void:
 			battle.fire_free(id)
 		"holdfire":
 			battle.fire_hold(id)
+		"ammo":
+			battle.set_ammo(id, (int(r.ammo) + 1) % AMMO_TIPS.size())
 		"filter":
 			var k := FILTERS.find(int(r.filter))
 			var next: int = FILTERS[(k + 1) % FILTERS.size()]

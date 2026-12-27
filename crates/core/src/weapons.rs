@@ -49,7 +49,89 @@ pub enum WeaponKind {
     LaserMine = 20,
     /// Electric mine field: an arc through everything close.
     ArcMine = 21,
+    /// Colony Gatling gun: a rotary cluster, very high rate, sweeps.
+    Gatling = 22,
+    /// Colony flamethrower: a burning stream that hits everything along it
+    /// and sets it alight (see `fire`).
+    Flame = 23,
+    /// Burning (see `fire`). No projectile; names the cause of death.
+    Fire = 24,
+    /// An exploding round going off (exploding ammunition). No projectile;
+    /// names the cause of death.
+    Blast = 25,
 }
+
+/// Ammunition a kinetic gun can load (see [`Ammo::fits`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[repr(u8)]
+pub enum Ammo {
+    #[default]
+    Standard = 0,
+    /// Two rounds on a chain: also cuts through the next units behind the
+    /// one struck.
+    Chain = 1,
+    /// Bursts on impact: less on the target, a small blast around it.
+    Exploding = 2,
+    /// Less on the target, but sets it and those beside it alight.
+    Incendiary = 3,
+}
+
+impl Ammo {
+    pub const ALL: [Ammo; 4] = [
+        Ammo::Standard,
+        Ammo::Chain,
+        Ammo::Exploding,
+        Ammo::Incendiary,
+    ];
+
+    pub fn from_u8(v: u8) -> Option<Ammo> {
+        Self::ALL.get(v as usize).copied()
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Ammo::Standard => "standard",
+            Ammo::Chain => "chain shot",
+            Ammo::Exploding => "exploding shot",
+            Ammo::Incendiary => "incendiary",
+        }
+    }
+
+    /// Guns that can load other ammunition than standard.
+    pub fn fits(weapon: WeaponKind) -> bool {
+        matches!(
+            weapon,
+            WeaponKind::MachineGun | WeaponKind::Gatling | WeaponKind::Autocannon
+        )
+    }
+
+    /// Rounds used per shot, relative to standard.
+    pub fn cost(self) -> f32 {
+        match self {
+            Ammo::Standard => 1.0,
+            _ => 1.5,
+        }
+    }
+}
+
+/// Chain shot: damage share to the target, and to each unit behind it,
+/// up to `CHAIN_EXTRA` units within `CHAIN_REACH` meters past the target.
+pub const CHAIN_HIT: f32 = 0.9;
+pub const CHAIN_BEHIND: f32 = 0.6;
+pub const CHAIN_EXTRA: usize = 2;
+pub const CHAIN_REACH: f32 = 2.5;
+/// Exploding shot: damage share to the target, and to the rest within
+/// the splash of [`WeaponKind::Blast`].
+pub const BLAST_HIT: f32 = 0.8;
+pub const BLAST_AROUND: f32 = 0.5;
+/// Incendiary: damage share to the target; Hive units within
+/// `INCENDIARY_RADIUS` meters of the impact catch fire.
+pub const INCENDIARY_HIT: f32 = 0.7;
+pub const INCENDIARY_RADIUS: f32 = 1.2;
+/// Flamethrower: the stream reaches this far past its aim point and burns
+/// everything within `FLAME_WIDTH` meters of its line.
+pub const FLAME_PAST: f32 = 3.0;
+pub const FLAME_WIDTH: f32 = 1.4;
 
 /// How a weapon's damage meets shields and armor (see `World::hurt`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,7 +169,7 @@ pub struct WeaponStats {
 }
 
 impl WeaponKind {
-    pub const COUNT: usize = 22;
+    pub const COUNT: usize = 26;
 
     pub const ALL: [WeaponKind; WeaponKind::COUNT] = [
         WeaponKind::MachineGun,
@@ -112,6 +194,10 @@ impl WeaponKind {
         WeaponKind::HeavyCannon,
         WeaponKind::LaserMine,
         WeaponKind::ArcMine,
+        WeaponKind::Gatling,
+        WeaponKind::Flame,
+        WeaponKind::Fire,
+        WeaponKind::Blast,
     ];
 
     /// Name in the tuning file: [`Self::name`] with underscores.
@@ -144,6 +230,10 @@ impl WeaponKind {
             HeavyCannon,
             LaserMine,
             ArcMine,
+            Gatling,
+            Flame,
+            Fire,
+            Blast,
         ]
         .get(v as usize)
         .copied()
@@ -175,19 +265,36 @@ impl WeaponKind {
             HeavyCannon => "heavy cannon",
             LaserMine => "laser mine",
             ArcMine => "electric mine",
+            Gatling => "Gatling gun",
+            Flame => "flamethrower",
+            Fire => "fire",
+            Blast => "exploding shot",
         }
     }
 
     pub fn class(self) -> DamageClass {
         use WeaponKind::*;
         match self {
-            MachineGun | WalkerGun | Rifle | Claws | Scatter | Wire | Claymore | Betty | Spit => {
-                DamageClass::Light
-            }
+            MachineGun | WalkerGun | Rifle | Claws | Scatter | Wire | Claymore | Betty | Spit
+            | Gatling | Flame | Fire | Blast => DamageClass::Light,
             Autocannon | Mortar | Lance | Burst | Mine | HeavyCannon => DamageClass::Heavy,
             Shock | Laser | EnergyCannon | Lancer | ArcProjector | LaserMine | ArcMine => {
                 DamageClass::Energy
             }
+        }
+    }
+
+    /// The size of hole a hit leaves on a unit: 0 none (fire, wire), 1 small
+    /// (rifle and machine-gun calibers), 2 medium (autocannon class), 3 large
+    /// (shells and charges).
+    pub fn wound_size(self) -> u16 {
+        use WeaponKind::*;
+        match self {
+            Fire | Flame | Wire => 0,
+            MachineGun | Gatling | Rifle | Claws | Scatter | Claymore | Betty | Spit | Shock
+            | Laser | ArcProjector | LaserMine | ArcMine => 1,
+            Autocannon | WalkerGun | Blast | Lancer | EnergyCannon => 2,
+            Mortar | Lance | Burst | Mine | HeavyCannon => 3,
         }
     }
 
@@ -472,6 +579,56 @@ pub(crate) const DEFAULT_STATS: [WeaponStats; WeaponKind::COUNT] = [
         turn_rate: 0.0,
         sweep: 0.0,
     },
+    // Gatling gun: sweeps like the machine gun, a round every tick, each
+    // enough for a drone; a little shorter range.
+    WeaponStats {
+        range: 30.0,
+        min_range: 0.0,
+        rate: 20.0,
+        damage: 20.0,
+        splash: 0.0,
+        speed: 260.0,
+        flight: 0.0,
+        turn_rate: 3.5,
+        sweep: 0.45,
+    },
+    // Flamethrower: a short burning stream (see FLAME_PAST, FLAME_WIDTH).
+    WeaponStats {
+        range: 16.0,
+        min_range: 0.0,
+        rate: 4.0,
+        damage: 6.0,
+        splash: 0.0,
+        speed: 32.0,
+        flight: 0.0,
+        turn_rate: 2.5,
+        sweep: 0.0,
+    },
+    // Fire: damage per second while burning (see `fire`).
+    WeaponStats {
+        range: 0.0,
+        min_range: 0.0,
+        rate: 0.0,
+        damage: 10.0,
+        splash: 0.0,
+        speed: 0.0,
+        flight: 0.0,
+        turn_rate: 0.0,
+        sweep: 0.0,
+    },
+    // Exploding shot: blast radius (damage comes from the gun; see
+    // BLAST_HIT, BLAST_AROUND).
+    WeaponStats {
+        range: 0.0,
+        min_range: 0.0,
+        rate: 0.0,
+        damage: 0.0,
+        splash: 1.8,
+        speed: 0.0,
+        flight: 0.0,
+        turn_rate: 0.0,
+        sweep: 0.0,
+    },
 ];
 
 /// A round in flight. Damage lands on arrival.
@@ -492,6 +649,8 @@ pub struct Projectile {
     pub flight: f32,
     /// Damage it deals (the weapon's, with upgrades and research).
     pub damage: f32,
+    /// Loaded ammunition (standard for all but guns that take others).
+    pub ammo: Ammo,
 }
 
 impl Projectile {

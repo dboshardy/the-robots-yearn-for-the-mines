@@ -12,7 +12,8 @@ const MODELS := [
 	"core", "wall", "machine_gun", "autocannon", "mortar", "conveyor", "hub", "depot",
 	"drill_small", "drill_large", "crystal_drill", "munitions_plant",
 	"factory_small", "factory_medium", "factory_large", "seismic_sensor", "trench", "mine_field",
-	"laser_field", "arc_field", "lancer", "arc_projector", "heavy_cannon",
+	"laser_field", "arc_field", "lancer", "arc_projector", "heavy_cannon", "gatling", "flamethrower",
+	"autocannon_double",
 	"walker", "crew", "builder_bot", "scout", "anti_swarm", "heavy_walker", "drone",
 	"breacher", "warrior", "tunneler", "strider", "colossus",
 ]

@@ -21,7 +21,7 @@ use game_core::structures::{
 };
 use game_core::units::{Order, UnitId};
 use game_core::upgrades::{upgrade_cost_for, Addon, Research, UpKind};
-use game_core::weapons::WeaponKind;
+use game_core::weapons::{Ammo, WeaponKind};
 use game_core::world::{check_place, Event};
 use game_core::TICK_HZ;
 use godot::prelude::*;
@@ -54,7 +54,7 @@ impl Battle {
     const INSTANCE_FLOATS: i64 = INSTANCE_FLOATS as i64;
     /// Floats per structure in `structures`.
     #[constant]
-    const STRUCT_FLOATS: i64 = 44;
+    const STRUCT_FLOATS: i64 = 45;
     #[constant]
     const REPORT_FLOATS: i64 = 9;
     /// Floats per item in `items_buffer` (transform 12 + color 4).
@@ -406,6 +406,19 @@ impl Battle {
         }
     }
 
+    /// The milestone 7 test gun: one built gun of `kind` toward the nearest
+    /// nest, loaded with ammunition `ammo` (see `set_ammo`).
+    #[func]
+    fn test_gun(&self, kind: GString, ammo: i64) -> bool {
+        let kind = StructKind::from_name(&kind.to_string()).filter(|k| k.weapon().is_some());
+        let ammo = u8::try_from(ammo).ok().and_then(Ammo::from_u8);
+        if let (Some(r), Some(kind), Some(ammo)) = (&self.runner, kind, ammo) {
+            r.command(Command::TestGun(kind, ammo));
+            return true;
+        }
+        false
+    }
+
     /// Lands the colony at a site (index into `sites()`).
     #[func]
     fn land(&self, site: i64) {
@@ -539,6 +552,37 @@ impl Battle {
                 what,
             });
         }
+    }
+
+    /// Loads a gun with an ammunition type by number (0 standard, 1 chain
+    /// shot, 2 exploding, 3 incendiary); guns that take only standard ignore it.
+    #[func]
+    fn set_ammo(&self, id: i64, ammo: i64) {
+        let ammo = u8::try_from(ammo).ok().and_then(Ammo::from_u8);
+        if let (Some(r), Some(ammo)) = (&self.runner, ammo) {
+            r.command(Command::SetAmmo {
+                id: id as u32,
+                ammo,
+            });
+        }
+    }
+
+    /// Ammunition type name by number (see `set_ammo`).
+    #[func]
+    fn ammo_name(ammo: i64) -> GString {
+        u8::try_from(ammo)
+            .ok()
+            .and_then(Ammo::from_u8)
+            .map_or("", |a| a.name())
+            .into()
+    }
+
+    /// True if a structure kind's gun takes other ammunition than standard.
+    #[func]
+    fn takes_ammo_types(kind: GString) -> bool {
+        StructKind::from_name(&kind.to_string())
+            .and_then(|k| k.weapon())
+            .is_some_and(Ammo::fits)
     }
 
     #[func]
@@ -976,6 +1020,7 @@ impl Battle {
                 v.ability_cd,
                 if v.barrage { 1.0 } else { 0.0 },
                 v.spacing,
+                v.ammo as u8 as f32,
             ]);
         }
         PackedFloat32Array::from(&out[..])
@@ -995,11 +1040,12 @@ impl Battle {
     }
 
     /// Events since the last call, `EVENT_FLOATS` floats each: type, sub,
-    /// x0, y0, z0, x1, y1, z1, a, b. Types: 0 shot (sub weapon, from, to),
+    /// x0, y0, z0, x1, y1, z1, a, b. Types: 0 shot (sub weapon, from, to, a ammunition),
     /// 1 impact (sub weapon, at), 2 unit died (sub unit kind, at, a heading,
     /// b weapon), 3 structure died (sub kind, at, b id), 4 melee strike (at),
     /// 5 ability used (sub: 0 overdrive, 1 sprint, 2 emergency repair, at),
-    /// 6 flare lit (at).
+    /// 6 flare lit (at), ... 14 shield (sub 1 down, at, a radius, b
+    /// fraction left), 15 a Hive unit burning (at, a its radius).
     #[func]
     fn take_events(&self) -> PackedFloat32Array {
         let Some(r) = &self.runner else {
@@ -1009,7 +1055,12 @@ impl Battle {
         let mut out = Vec::with_capacity(ev.len() * Self::EVENT_FLOATS as usize);
         for e in ev {
             let rec: [f32; 10] = match e {
-                Event::Shot { weapon, from, to } => [
+                Event::Shot {
+                    weapon,
+                    from,
+                    to,
+                    ammo,
+                } => [
                     0.0,
                     weapon as u8 as f32,
                     from[0],
@@ -1018,7 +1069,7 @@ impl Battle {
                     to[0],
                     to[1],
                     to[2],
-                    0.0,
+                    ammo as u8 as f32,
                     0.0,
                 ],
                 Event::Impact { weapon, at } => [
@@ -1123,6 +1174,9 @@ impl Battle {
                     radius,
                     frac,
                 ],
+                Event::Burning { at, size } => {
+                    [15.0, 0.0, at[0], at[1], at[2], 0.0, 0.0, 0.0, size, 0.0]
+                }
                 Event::NestDestroyed { at, left } => [
                     13.0,
                     0.0,

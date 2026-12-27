@@ -31,6 +31,11 @@ pub enum Command {
     /// Research a topic at the Core.
     Research(crate::upgrades::Research),
     CancelResearch,
+    /// Load a gun with another ammunition type (guns that take them).
+    SetAmmo {
+        id: u32,
+        ammo: crate::weapons::Ammo,
+    },
     /// Upgrade a structure, or fit a wall add-on.
     Upgrade {
         id: u32,
@@ -96,6 +101,9 @@ pub enum Command {
     /// with `true` also lancers, arc projectors and a heavy cannon. All
     /// built; guns never run dry.
     TestLine(bool),
+    /// Milestone 7 test: one built gun of a kind 20 m from the Core toward
+    /// the nearest nest, loaded with `ammo`; guns never run dry.
+    TestGun(crate::structures::StructKind, crate::weapons::Ammo),
     /// Land the colony at a site (index into the map's sites).
     Land(usize),
     /// Debug mode: endless resources and instant construction.

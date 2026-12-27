@@ -178,6 +178,8 @@ pub const MINE_TRIGGER: f32 = 2.0;
 const CLAYMORE_HALF: f32 = 0.7;
 /// Rearming a mine costs this much ore, standing in for its ammunition.
 pub const REARM_ORE: f32 = 5.0;
+/// Ore to fit an autocannon's second barrel.
+pub const DOUBLE_ORE: f32 = 180.0;
 /// What an ordered upgrade does.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum UpKind {
@@ -227,6 +229,8 @@ impl Default for Mods {
 pub fn max_level(kind: StructKind, what: UpKind) -> u8 {
     match (kind, what) {
         (k, UpKind::Level) if k.weapon().is_some() => 3,
+        // Speed on an autocannon fits the second barrel (double autocannon).
+        (StructKind::Autocannon, UpKind::Speed) => 1,
         (StructKind::Wall, UpKind::Level) => 3,
         (StructKind::Hub, UpKind::Level) => 2,
         (StructKind::Conveyor, UpKind::Level | UpKind::Speed) => 3,
@@ -268,6 +272,7 @@ pub fn upgrade_cost_for(
             }
             let n = (cur + 1) as f32;
             Some(match (kind, what) {
+                (StructKind::Autocannon, UpKind::Speed) => (DOUBLE_ORE, 0.0),
                 (k, _) if k.weapon().is_some() => (k.ore_cost() * 0.5 * n, 30.0 * n),
                 (StructKind::Wall, _) => ((len * 2.0 * n).ceil(), 0.0),
                 (StructKind::Hub, _) => (100.0 * n, if n >= 2.0 { 40.0 } else { 0.0 }),
@@ -466,10 +471,14 @@ impl World {
                     m.hp = 1.0 + up + res.bonus(Research::Armor);
                     m.armor = 1.0 + 0.5 * (up + res.bonus(Research::Armor));
                     m.range = 1.0 + res.bonus(Research::Range);
-                    if k == StructKind::MachineGun {
+                    if matches!(k, StructKind::MachineGun | StructKind::Gatling) {
                         m.rate = 1.0 + up;
                     } else {
                         m.range += up;
+                    }
+                    // The second barrel doubles an autocannon's rate.
+                    if k == StructKind::Autocannon && s.speed_level >= 1 {
+                        m.rate *= 2.0;
                     }
                 }
                 StructKind::Wall => {
