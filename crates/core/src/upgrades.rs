@@ -501,7 +501,15 @@ impl World {
                     m.hp = 1.0 + up + res.bonus(Research::Armor);
                     m.armor = 1.0 + 0.5 * (up + res.bonus(Research::Armor));
                     m.range = 1.0 + res.bonus(Research::Range);
-                    if matches!(k, StructKind::MachineGun | StructKind::Gatling) {
+                    // Machine guns fire faster; the energy weapons, which use
+                    // no ammunition, recharge faster (a shorter cooldown).
+                    if matches!(
+                        k,
+                        StructKind::MachineGun
+                            | StructKind::Gatling
+                            | StructKind::Lancer
+                            | StructKind::ArcProjector
+                    ) {
                         m.rate = 1.0 + up;
                     } else {
                         m.range += up;
@@ -823,6 +831,25 @@ mod tests {
     use crate::command::Command;
     use crate::kinds::UnitKind;
     use crate::tick::step;
+
+    #[test]
+    fn energy_weapon_levels_shorten_the_cooldown_not_the_range() {
+        let mut w = World::flat(5);
+        let c = V2::new(0.0, 0.0);
+        w.place_built(StructKind::Core, c, c, 0.0);
+        for (k, kind) in [StructKind::Lancer, StructKind::ArcProjector]
+            .into_iter()
+            .enumerate()
+        {
+            let p = V2::new(12.0, 8.0 * k as f32);
+            let id = w.place_built(kind, p, p, 0.0).unwrap();
+            w.structures[id as usize].as_mut().unwrap().level = 3;
+            w.refresh_mods();
+            let m = w.structures[id as usize].as_ref().unwrap().mods;
+            assert!((m.rate - (1.0 + bonus(3))).abs() < 1e-6, "{kind:?} {m:?}");
+            assert_eq!(m.range, 1.0, "{kind:?}");
+        }
+    }
 
     fn run(w: &mut World, secs: f32) {
         for _ in 0..(secs * crate::TICK_HZ as f32) as usize {
