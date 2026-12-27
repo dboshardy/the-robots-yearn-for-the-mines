@@ -3,11 +3,14 @@
 // paint mottling and grime toward the ground in object space; standard
 // physically based lighting. Define UNIT_INTERP before including to interpolate MultiMesh
 // instances between game ticks using INSTANCE_CUSTOM. Define FX for per-object
-// damage charring (`char_amount`) and barrel heat glow (`heat`).
+// damage charring (`char_amount`) and barrel heat glow (`heat`). Units
+// (UNIT_INTERP) also draw wounds: holes sized to the caliber that made them.
 
 global uniform float tick_alpha;
 #ifdef UNIT_INTERP
 #include "res://shaders/walk.gdshaderinc"
+// Hits taken per wound size (small, medium, large), 0 to 7 each.
+varying flat vec3 v_wounds;
 #endif
 varying vec3 v_albedo;
 varying vec3 v_local;
@@ -40,12 +43,16 @@ void vertex() {
 	v_metal = CUSTOM1.a;
 	v_rough = CUSTOM0.w;
 	v_local = VERTEX;
+#ifdef UNIT_INTERP
+	float w = floor(INSTANCE_CUSTOM.z + 0.5);
+	v_wounds = vec3(mod(w, 8.0), mod(floor(w / 8.0), 8.0), floor(w / 64.0));
+#endif
 #ifdef FX
 	v_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 #endif
 #ifdef UNIT_INTERP
 	VERTEX = walk(VERTEX, INSTANCE_CUSTOM, TIME, INSTANCE_ID);
-	// Custom data: (prev x - x, prev z - z, HP fraction, prev heading - heading).
+	// Custom data: (prev x - x, prev z - z, wounds, prev heading - heading).
 	float back = 1.0 - tick_alpha;
 	float r = -INSTANCE_CUSTOM.w * back;
 	float c = cos(r);
@@ -56,6 +63,26 @@ void vertex() {
 	VERTEX += transpose(mat3(MODEL_MATRIX)) * vec3(INSTANCE_CUSTOM.x, 0.0, INSTANCE_CUSTOM.y) * back;
 #endif
 }
+
+#ifdef UNIT_INTERP
+// One wound size: a grid of cells over the body (object space, so the holes
+// stay put as the unit moves); `hits` of 7 opens about half the cells. Returns
+// 1 in the hole, 0.5 on its torn rim, 0 elsewhere.
+float wound(vec3 p, float cell, float radius, float hits, float seed) {
+	if (hits < 0.5) {
+		return 0.0;
+	}
+	vec3 c = floor(p / cell);
+	float h = cell_hash(c + seed);
+	if (h > hits / 7.0 * 0.5) {
+		return 0.0;
+	}
+	vec3 centre = (c + 0.5 + (vec3(cell_hash(c + seed + 1.0), cell_hash(c + seed + 2.0), cell_hash(c + seed + 3.0)) - 0.5) * 0.4) * cell;
+	// Torn edges: the radius wobbles with noise.
+	float d = length(p - centre) / radius + (value_noise(p * 40.0) - 0.5) * 0.6;
+	return d < 1.0 ? 1.0 : (d < 1.6 ? 0.5 : 0.0);
+}
+#endif
 
 void fragment() {
 	ALBEDO = v_albedo;
@@ -76,8 +103,31 @@ void fragment() {
 	float low = 1.0 - smoothstep(0.0, 0.9, v_local.y);
 	ALBEDO = mix(ALBEDO, vec3(0.30, 0.25, 0.20), low * 0.35 * (0.5 + m));
 	METALLIC = v_metal;
+	float rough = v_rough;
+#ifdef UNIT_INTERP
+	// Wounds: small arms pock the plating, autocannon rounds punch fist-sized
+	// holes, shells tear the body open. Holes are near black; rims are bare,
+	// bright metal.
+	float hole = max(max(
+		wound(v_local, 0.28, 0.05, v_wounds.x, 11.0),
+		wound(v_local, 0.6, 0.14, v_wounds.y, 23.0)),
+		wound(v_local, 1.2, 0.32, v_wounds.z, 37.0));
+	if (hole > 0.75) {
+		ALBEDO = vec3(0.03, 0.025, 0.02);
+		METALLIC = 0.0;
+		rough = 1.0;
+	} else if (hole > 0.25) {
+		ALBEDO = vec3(0.62, 0.6, 0.56);
+		METALLIC = 1.0;
+	}
+#endif
 	// Roughness above 1 marks a glowing part (see ModelKit.surface_of).
-	EMISSION += v_albedo * max(v_rough - 1.0, 0.0);
-	ROUGHNESS = v_rough > 1.0 ? 0.4 : clamp(v_rough + (m - 0.5) * 0.2, 0.05, 1.0);
+	float glow_part = max(rough - 1.0, 0.0);
+#ifdef FX
+	// Charred things lose their glow.
+	glow_part *= 1.0 - char_amount;
+#endif
+	EMISSION += v_albedo * glow_part;
+	ROUGHNESS = rough > 1.0 ? 0.4 : clamp(rough + (m - 0.5) * 0.2, 0.05, 1.0);
 	SPECULAR = 0.5;
 }

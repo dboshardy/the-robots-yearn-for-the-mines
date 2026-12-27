@@ -13,11 +13,13 @@ const P := preload("res://scripts/palette.gd")
 
 ## Receives alert events (see alerts.gd), when set.
 var alerts: Node
+var sound := SoundFx.new()
 
 const MAX_TRACERS := 800
 const MAX_BITS := 4000
 const MAX_CORPSES := 3000
 const CORPSE_LIFE := 40.0
+const MAX_CHARRED := 1500
 
 # Weapon numbers match game_core::weapons::WeaponKind.
 const MG := 0
@@ -41,14 +43,49 @@ const ARC := 18
 const HEAVY_CANNON := 19
 const LASER_MINE := 20
 const ARC_MINE := 21
+const GATLING := 22
+const FLAME := 23
+const FIRE := 24
+const BLAST := 25
+## Ammunition numbers match game_core::weapons::Ammo.
+const AMMO_CHAIN := 1
+const AMMO_EXPLODING := 2
+const AMMO_INCENDIARY := 3
+## Flame colors, hottest first.
+const FLAME_COLORS := [Color(1.0, 0.92, 0.55), Color(1.0, 0.62, 0.18), Color(0.95, 0.32, 0.08)]
+const SMOKE := Color(0.22, 0.21, 0.2)
+## Deaths that blow a drone apart.
+const BLOWN_APART := [MORTAR, CLAYMORE, BETTY, LANCE, MINE, BLAST, HEAVY_CANNON, BURST, ENERGY_CANNON]
 ## Beams: drawn the whole way at once for a moment.
 const BEAMS := [LASER, LANCER, ARC]
 const ASCENDANT := ["strider", "colossus"]
+## The sound each weapon makes when it fires (see SoundFx).
+const SHOT_SOUND := {
+	MG: "machine_gun", WALKER_GUN: "machine_gun", RIFLE: "rifle", SCATTER: "rifle",
+	GATLING: "gatling", AUTOCANNON: "autocannon", MORTAR: "mortar",
+	HEAVY_CANNON: "cannon", LANCE: "cannon", FLAME: "flame",
+	LASER: "laser", LANCER: "laser", ENERGY_CANNON: "energy", ARC: "arc",
+}
+## The sound each blast makes where it lands.
+const IMPACT_SOUND := {
+	MORTAR: "explosion_small", BLAST: "explosion_small", CLAYMORE: "explosion_small",
+	BETTY: "explosion_small", LANCE: "explosion_small", MINE: "explosion_small",
+	HEAVY_CANNON: "explosion_large", BURST: "explosion_large", ENERGY_CANNON: "explosion_large",
+	ARC_MINE: "arc", LASER_MINE: "laser",
+}
+## Blasts that leave a scorch on the ground, and its radius.
+const SCORCH := {
+	MORTAR: 1.6, HEAVY_CANNON: 2.2, BURST: 2.0, MINE: 1.8, ENERGY_CANNON: 2.0,
+	CLAYMORE: 1.2, BETTY: 1.0, BLAST: 0.6, LANCE: 1.2,
+}
+const MAX_SCORCH := 800
+const SCORCH_LIFE := 30.0
 ## Hive unit kinds (game_core::kinds::UnitKind) and how big their deaths are.
 const HIVE_SIZE := {"drone": 1.0, "breacher": 1.2, "warrior": 2.2, "tunneler": 2.0, "nest": 4.0,
 	"strider": 3.0, "colossus": 5.0}
 # Speeds for tracer travel, m/s (rounds in the core use the same).
-const SPEED := {0: 260.0, 1: 140.0, 3: 120.0, 4: 200.0, 6: 150.0, 7: 180.0, 12: 35.0, 16: 45.0, 19: 110.0}
+const SPEED := {0: 260.0, 1: 140.0, 3: 120.0, 4: 200.0, 6: 150.0, 7: 180.0, 12: 35.0, 16: 45.0, 19: 110.0,
+	22: 260.0}
 const TRACER_COLOR := {
 	0: Color(1.0, 0.85, 0.35),
 	1: Color(1.0, 0.55, 0.2),
@@ -62,7 +99,10 @@ const TRACER_COLOR := {
 	17: Color(0.55, 0.75, 1.0),
 	18: Color(0.75, 0.65, 1.0),
 	19: Color(1.0, 0.6, 0.25),
+	22: Color(1.0, 0.8, 0.3),
 }
+## Tracer color by ammunition (standard keeps the weapon's).
+const AMMO_COLOR := {1: Color(0.85, 0.9, 1.0), 2: Color(1.0, 0.35, 0.2), 3: Color(1.0, 0.5, 0.1)}
 
 ## Fog of war bytes from the core (empty: fog off) and cells per side.
 ## Hive deaths in fog leave no effect, so they do not give positions away.
@@ -71,7 +111,7 @@ var fog_n := 0
 const FOG_CELL := 4.0
 
 var _tracers: Array = []  # [from, to, age, life, color, beam]
-var _bits: Array = []  # [pos, vel, age, life, size, color, gravity]
+var _bits: Array = []  # [pos, vel, age, life, size, color, gravity, glow]
 var _corpses: Array = []  # [transform, birth time]
 var _corpse_head := 0
 var _clock := 0.0
@@ -79,11 +119,22 @@ var _sink_timer := 0.0
 
 var _tracer_mm := MultiMesh.new()
 var _bit_mm := MultiMesh.new()
+## Bits that give light (flames, embers): unshaded, full color.
+var _glow_mm := MultiMesh.new()
 var _corpse_mm := MultiMesh.new()
+## Burnt drones: the same pool rules, fully charred and flatter.
+var _charred: Array = []
+var _charred_head := 0
+var _charred_mm := MultiMesh.new()
+## Scorch marks: [transform, time made].
+var _scorches: Array = []
+var _scorch_head := 0
+var _scorch_mm := MultiMesh.new()
 var _shell_mm := MultiMesh.new()
 
 
 func _ready() -> void:
+	add_child(sound)
 	var box := BoxMesh.new()
 	box.size = Vector3(0.09, 0.09, 1.0)
 	_tracer_mm = _pool("Tracers", box, _glow_material(), MAX_TRACERS)
@@ -94,11 +145,24 @@ func _ready() -> void:
 	chunk.radial_segments = 5
 	chunk.rings = 2
 	_bit_mm = _pool("Bits", chunk, FX.particle_material(false), MAX_BITS)
+	_glow_mm = _pool("GlowBits", chunk, FX.particle_material(true), MAX_BITS)
 
 	var corpse_mat := ShaderMaterial.new()
 	corpse_mat.shader = load("res://shaders/toon_fx.gdshader")
 	corpse_mat.set_shader_parameter("char_amount", 0.55)
 	_corpse_mm = _pool("Corpses", M.get_mesh("drone"), corpse_mat, MAX_CORPSES, false)
+	var charred_mat := ShaderMaterial.new()
+	charred_mat.shader = corpse_mat.shader
+	charred_mat.set_shader_parameter("char_amount", 1.0)
+	_charred_mm = _pool("Charred", M.get_mesh("drone"), charred_mat, MAX_CHARRED, false)
+
+	var disc := CylinderMesh.new()
+	disc.top_radius = 1.0
+	disc.bottom_radius = 1.0
+	disc.height = 0.02
+	disc.radial_segments = 12
+	disc.rings = 1
+	_scorch_mm = _pool("Scorch", disc, FX.particle_material(false), MAX_SCORCH)
 
 	var shell := SphereMesh.new()
 	shell.radius = 0.28
@@ -138,6 +202,12 @@ func reset() -> void:
 	_corpses.clear()
 	_corpse_head = 0
 	_corpse_mm.visible_instance_count = 0
+	_charred.clear()
+	_charred_head = 0
+	_charred_mm.visible_instance_count = 0
+	_scorches.clear()
+	_scorch_head = 0
+	_scorch_mm.visible_instance_count = 0
 	_clock = 0.0
 
 
@@ -157,7 +227,10 @@ func consume(battle: Battle) -> void:
 				if _seen(a):
 					_shield(a, e[i + 8], sub == 1)
 			0:
-				_shot(sub, a, b)
+				_shot(sub, a, b, int(e[i + 8]))
+			15:
+				if _seen(a):
+					_burning(a, e[i + 8])
 			1:
 				_impact(sub, a)
 			2:
@@ -187,7 +260,13 @@ func consume(battle: Battle) -> void:
 		_shell_mm.set_instance_transform(k, Transform3D(Basis(), shells[k]))
 
 
-func _shot(weapon: int, from: Vector3, to: Vector3) -> void:
+func _shot(weapon: int, from: Vector3, to: Vector3, ammo := 0) -> void:
+	if SHOT_SOUND.has(weapon) and _seen(from):
+		sound.play(SHOT_SOUND[weapon], from)
+	if weapon == FLAME:
+		if _seen(from) or _seen(to):
+			_flame_stream(from, to)
+		return
 	# Muzzle flash: a short bright blob.
 	if weapon == SPIT:
 		if _seen(from) and _tracers.size() < MAX_TRACERS:
@@ -221,10 +300,51 @@ func _shot(weapon: int, from: Vector3, to: Vector3) -> void:
 	var life := maxf(from.distance_to(to) / float(SPEED.get(weapon, 200.0)), 0.04)
 	if weapon == HEAVY_CANNON:
 		_add_bit(from, Vector3.ZERO, 0.12, 1.4, Color(1.0, 0.8, 0.45), false)
-	_tracers.append([from, to, 0.0, life, TRACER_COLOR.get(weapon, Color.WHITE), false])
+	var color: Color = AMMO_COLOR.get(ammo, TRACER_COLOR.get(weapon, Color.WHITE))
+	_tracers.append([from, to, 0.0, life, color, false])
+	if ammo == AMMO_CHAIN and _tracers.size() < MAX_TRACERS:
+		# The second round on the chain, beside the first.
+		var side := (to - from).cross(Vector3.UP).normalized() * 0.35
+		_tracers.append([from + side, to + side, 0.0, life, color, false])
+	elif ammo == AMMO_INCENDIARY:
+		# A few embers fall off the round's path.
+		_add_flame(from.lerp(to, 0.5), Vector3(0, -1.0, 0), 0.4, 0.2, FLAME_COLORS[1])
+
+
+## The flamethrower's stream: blobs thrown from the nozzle that swell and
+## cool as they fly, reaching a little past the aim point.
+func _flame_stream(from: Vector3, to: Vector3) -> void:
+	var dir := to - from
+	var dist := dir.length()
+	if dist < 0.1:
+		return
+	var reach := dist + 3.0
+	var v := dir / dist * 32.0
+	var life := reach / 32.0
+	for k in 7:
+		var jitter := Vector3(randf_range(-1, 1), randf_range(-0.3, 0.8), randf_range(-1, 1)) * 1.4
+		var c: Color = FLAME_COLORS[k % 3]
+		_add_flame(from, v + jitter, life * randf_range(0.8, 1.0), randf_range(0.35, 0.7), c)
+	_add_flame(from, Vector3.ZERO, 0.08, 0.6, FLAME_COLORS[0])
+
+
+## A Hive unit on fire: tongues of flame over it, some smoke.
+func _burning(at: Vector3, size: float) -> void:
+	sound.play("burn", at)
+	var r := size + 0.2
+	var p := at + Vector3(randf_range(-r, r) * 0.6, size * 0.8 + 0.2, randf_range(-r, r) * 0.6)
+	_add_flame(p, Vector3(0, 2.5, 0), 0.45, 0.3 + size * 0.5, FLAME_COLORS[randi() % 3])
+	if randf() < 0.3:
+		_add_bit(p + Vector3(0, 0.5, 0), Vector3(randf_range(-0.3, 0.3), 1.6, randf_range(-0.3, 0.3)), 1.2,
+			0.4 + size * 0.4, SMOKE, false)
 
 
 func _impact(weapon: int, at: Vector3) -> void:
+	if _seen(at):
+		if IMPACT_SOUND.has(weapon):
+			sound.play(IMPACT_SOUND[weapon], at)
+		if SCORCH.has(weapon):
+			_add_scorch(at, SCORCH[weapon])
 	match weapon:
 		MORTAR:
 			Explosion.spawn(self, at + Vector3(0, 0.4, 0), 0.55,
@@ -255,6 +375,14 @@ func _impact(weapon: int, at: Vector3) -> void:
 			_sparks(at, 5, TRACER_COLOR[weapon], 4.0)
 		ARC:
 			_sparks(at, 14, TRACER_COLOR[ARC], 7.0)
+		BLAST:
+			# An exploding round: a small fireball.
+			_add_flame(at, Vector3.ZERO, 0.12, 1.2, FLAME_COLORS[0])
+			_add_flame(at, Vector3(0, 1.2, 0), 0.3, 0.9, FLAME_COLORS[1])
+			_sparks(at, 6, Color(1.0, 0.6, 0.25), 6.0)
+			_add_bit(at, Vector3(0, 1.0, 0), 0.9, 0.8, SMOKE, false)
+		GATLING:
+			_sparks(at, 1, Color(1.0, 0.8, 0.4), 3.0)
 		ENERGY_CANNON:
 			Explosion.spawn(self, at + Vector3(0, 0.6, 0), 0.9, [P.ASC_GLOW, Color(0.32, 0.29, 0.26)], at.y)
 			_sparks(at, 10, P.ASC_GLOW, 8.0)
@@ -332,15 +460,47 @@ func _unit_died(kind: int, at: Vector3, heading: float, weapon: int) -> void:
 		_sparks(at + Vector3(0, size, 0), int(5 * size), P.ASC_GLOW, 6.0)
 		return
 	if name != "drone":
-		# Specialists: a burst of chunks sized to the body; breachers go off.
 		var size: float = HIVE_SIZE[name]
+		if weapon == FIRE or weapon == FLAME:
+			# Burnt out: blackened plates collapse in a cloud of smoke.
+			for k in int(5 * size):
+				var v := Vector3(randf_range(-1, 1), randf_range(0.2, 0.8), randf_range(-1, 1)) * 2.0 * size
+				_add_bit(at + Vector3(0, 0.5 * size, 0), v, 1.6, 0.28 * size, Color(0.08, 0.07, 0.07), true)
+			_smoke(at, int(4 * size), size)
+			return
+		if weapon == GATLING:
+			# Shredded: many small pieces.
+			for k in int(16 * size):
+				var v := Vector3(randf_range(-1, 1), randf_range(0.3, 1.0), randf_range(-1, 1)) * 3.5 * size
+				_add_bit(at + Vector3(0, 0.6 * size, 0), v, 1.0, 0.1 * size, chit if k % 3 else glow, true)
+			return
+		# Specialists: a burst of chunks sized to the body; breachers go off.
 		for k in int(6 * size):
 			var v := Vector3(randf_range(-1, 1), randf_range(0.8, 1.6), randf_range(-1, 1)) * 4.0 * size
 			_add_bit(at + Vector3(0, 0.6 * size, 0), v, 1.2, 0.25 * size, chit if k % 2 else P.HIVE_DARK, true)
 		_sparks(at, int(4 * size), glow, 5.0)
 		return
+	if weapon in BLOWN_APART:
+		weapon = MORTAR
 	match weapon:
-		MORTAR, CLAYMORE, BETTY, LANCE, MINE:
+		FIRE, FLAME:
+			# Burnt: a charred body that slumps flat, smoke rising off it.
+			_smoke(at, 3, 1.0)
+			for k in 3:
+				_add_flame(at + Vector3(0, 0.4, 0), Vector3(randf_range(-0.5, 0.5), 1.0, randf_range(-0.5, 0.5)),
+					0.5, 0.25, FLAME_COLORS[k])
+			_add_charred(at, heading)
+			return
+		GATLING:
+			# Mulched: a spray of shreds and nothing left whole.
+			for k in 14:
+				var v := Vector3(randf_range(-1, 1), randf_range(0.2, 0.9), randf_range(-1, 1)) * 4.0
+				_add_bit(at + Vector3(0, 0.35, 0), v, 0.8, randf_range(0.08, 0.14), chit if k % 3 else P.HIVE_DARK, true)
+			for k in 4:
+				_add_bit(at + Vector3(0, 0.3, 0), Vector3(randf_range(-1, 1), 0.4, randf_range(-1, 1)) * 2.0,
+					0.5, 0.12, glow, true)
+			return
+		MORTAR:
 			# Blown apart.
 			for k in 6:
 				var v := Vector3(randf_range(-1, 1), randf_range(0.8, 1.6), randf_range(-1, 1)) * 6.0
@@ -386,6 +546,8 @@ func _structure_died(kind: String, at: Vector3) -> void:
 		"factory_medium", "factory_large":
 			power = 4.0
 	Explosion.spawn(self, at + Vector3(0, 1.5, 0), power, [], at.y)
+	sound.play("explosion_large", at, minf(power - 2.0, 4.0))
+	_add_scorch(at, 1.5 + power)
 
 
 ## Clods of dirt thrown up from the ground.
@@ -401,10 +563,61 @@ func _sparks(at: Vector3, count: int, color: Color, speed: float) -> void:
 		_add_bit(at, v, 0.25, 0.09, color, true)
 
 
-func _add_bit(pos: Vector3, vel: Vector3, life: float, size: float, color: Color, gravity: bool) -> void:
+func _add_bit(pos: Vector3, vel: Vector3, life: float, size: float, color: Color, gravity: bool, glow := false) -> void:
 	if _bits.size() >= MAX_BITS:
 		return
-	_bits.append([pos, vel, 0.0, life, size, color, gravity])
+	_bits.append([pos, vel, 0.0, life, size, color, gravity, glow])
+
+
+## A bit that gives light: flames, embers, hot sparks.
+func _add_flame(pos: Vector3, vel: Vector3, life: float, size: float, color: Color) -> void:
+	_add_bit(pos, vel, life, size, color, false, true)
+
+
+## Smoke puffs rising from a spot.
+func _smoke(at: Vector3, n: int, size: float) -> void:
+	for k in n:
+		var v := Vector3(randf_range(-0.4, 0.4), randf_range(1.2, 2.0), randf_range(-0.4, 0.4))
+		_add_bit(at + Vector3(0, 0.5 * size, 0), v, randf_range(1.4, 2.2), 0.5 * size + 0.2, SMOKE, false)
+
+
+## A scorch mark on the ground where a blast went off: a faint outer ring
+## of soot and a darker, off-center core. It fades away.
+func _add_scorch(at: Vector3, radius: float) -> void:
+	var r := radius * randf_range(0.85, 1.15)
+	_scorch_disc(at + Vector3(0, 0.03, 0), r, Color(0.2, 0.17, 0.14))
+	var off := Vector3(randf_range(-0.2, 0.2), 0.0, randf_range(-0.2, 0.2)) * r
+	_scorch_disc(at + off + Vector3(0, 0.05, 0), r * randf_range(0.45, 0.6), Color(0.08, 0.07, 0.06))
+
+
+func _scorch_disc(at: Vector3, r: float, color: Color) -> void:
+	var t := Transform3D(Basis(Vector3.UP, randf() * TAU).scaled(Vector3(r, 1.0, r * randf_range(0.7, 1.0))), at)
+	var slot := _scorches.size()
+	if slot < MAX_SCORCH:
+		_scorches.append([t, _clock, color])
+	else:
+		slot = _scorch_head
+		_scorches[slot] = [t, _clock, color]
+		_scorch_head = (_scorch_head + 1) % MAX_SCORCH
+	_scorch_mm.visible_instance_count = _scorches.size()
+	_scorch_mm.set_instance_transform(slot, t)
+	_scorch_mm.set_instance_color(slot, color)
+
+
+## A burnt drone: fully charred, slumped flatter than other corpses.
+func _add_charred(at: Vector3, heading: float) -> void:
+	var b := Basis(Vector3.UP, -heading - PI / 2.0).scaled(Vector3(1.1, 0.22, 0.9))
+	var t := Transform3D(b, at + Vector3(0, -0.05, 0))
+	var cap := _charred_mm.instance_count
+	var slot := _charred.size()
+	if slot < cap:
+		_charred.append([t, _clock])
+	else:
+		slot = _charred_head
+		_charred[slot] = [t, _clock]
+		_charred_head = (_charred_head + 1) % cap
+	_charred_mm.visible_instance_count = _charred.size()
+	_charred_mm.set_instance_transform(slot, t)
 
 
 func _add_corpse(at: Vector3, heading: float) -> void:
@@ -450,8 +663,9 @@ func _process(delta: float) -> void:
 		k += 1
 	_tracer_mm.visible_instance_count = live
 
-	# Bits: flashes, sparks, chunks and puffs.
+	# Bits: flashes, sparks, chunks and puffs; glowing ones in their own pool.
 	live = 0
+	var glow_live := 0
 	k = 0
 	while k < _bits.size():
 		var b: Array = _bits[k]
@@ -465,11 +679,20 @@ func _process(delta: float) -> void:
 		b[0] += b[1] * delta
 		var f: float = b[2] / b[3]
 		var s: float = float(b[4]) * (1.0 - f * 0.7)
-		_bit_mm.set_instance_transform(live, Transform3D(Basis().scaled(Vector3.ONE * s), b[0]))
-		_bit_mm.set_instance_color(live, b[5])
-		live += 1
+		if b[7]:
+			# Flames swell, then cool toward red as they fade.
+			s = float(b[4]) * (0.6 + f * 0.8) * (1.0 - f * f)
+			var c: Color = b[5]
+			_glow_mm.set_instance_transform(glow_live, Transform3D(Basis().scaled(Vector3.ONE * s), b[0]))
+			_glow_mm.set_instance_color(glow_live, c.lerp(Color(0.6, 0.1, 0.02), f * 0.8))
+			glow_live += 1
+		else:
+			_bit_mm.set_instance_transform(live, Transform3D(Basis().scaled(Vector3.ONE * s), b[0]))
+			_bit_mm.set_instance_color(live, b[5])
+			live += 1
 		k += 1
 	_bit_mm.visible_instance_count = live
+	_glow_mm.visible_instance_count = glow_live
 
 	# Corpses: lie still, then sink into the ground. Checked a few times a
 	# second; only old ones move.
@@ -477,11 +700,35 @@ func _process(delta: float) -> void:
 	_sink_timer -= delta
 	if _sink_timer <= 0.0:
 		_sink_timer = 0.25
-		for c in _corpses.size():
-			var e: Array = _corpses[c]
-			var age: float = _clock - e[1]
-			if age < CORPSE_LIFE - 5.0:
-				continue
+		_sink(_corpses, _corpse_mm)
+		_sink(_charred, _charred_mm)
+		_fade_scorches()
+
+
+## Old corpses in a pool sink into the ground.
+func _sink(list: Array, mm: MultiMesh) -> void:
+	for c in list.size():
+		var e: Array = list[c]
+		var age: float = _clock - e[1]
+		if age < CORPSE_LIFE - 5.0:
+			continue
+		var t: Transform3D = e[0]
+		t.origin.y -= 10.0 if age > CORPSE_LIFE else (age - CORPSE_LIFE + 5.0) / 5.0 * 0.6
+		mm.set_instance_transform(c, t)
+
+
+## Scorch marks lighten toward the ground color, then go.
+func _fade_scorches() -> void:
+	for c in _scorches.size():
+		var e: Array = _scorches[c]
+		var age: float = _clock - e[1]
+		if age < SCORCH_LIFE * 0.5:
+			continue
+		if age > SCORCH_LIFE:
 			var t: Transform3D = e[0]
-			t.origin.y -= 10.0 if age > CORPSE_LIFE else (age - CORPSE_LIFE + 5.0) / 5.0 * 0.6
-			_corpse_mm.set_instance_transform(c, t)
+			t.origin.y -= 10.0
+			_scorch_mm.set_instance_transform(c, t)
+			continue
+		var f := (age - SCORCH_LIFE * 0.5) / (SCORCH_LIFE * 0.5)
+		var color: Color = e[2]
+		_scorch_mm.set_instance_color(c, color.lerp(Color(0.42, 0.36, 0.3), f))

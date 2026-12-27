@@ -40,6 +40,8 @@ pub enum Event {
         weapon: WeaponKind,
         from: [f32; 3],
         to: [f32; 3],
+        /// Loaded ammunition (standard for all but guns that take others).
+        ammo: crate::weapons::Ammo,
     },
     /// A round landed.
     Impact { weapon: WeaponKind, at: [f32; 3] },
@@ -77,6 +79,9 @@ pub enum Event {
         frac: f32,
         down: bool,
     },
+    /// Hive units on fire this tick (sent every few ticks, at most
+    /// `fire::MAX_FLAME_EVENTS`); `size` is the unit's radius.
+    Burning { at: [f32; 3], size: f32 },
     /// A Tunneler went underground.
     Burrowed { at: [f32; 3] },
     /// A seismic sensor picked up a dig; `at` is the predicted exit.
@@ -458,6 +463,13 @@ impl World {
             Command::CancelResearch => self.cancel_research(),
             Command::Upgrade { id, what } => self.order_upgrade(*id, *what),
             Command::CancelUpgrade(id) => self.cancel_upgrade(*id),
+            Command::SetAmmo { id, ammo } => {
+                if let Some(Some(s)) = self.structures.get_mut(*id as usize) {
+                    if s.kind.weapon().is_some_and(crate::weapons::Ammo::fits) {
+                        s.ammo = *ammo;
+                    }
+                }
+            }
             Command::Ability(units) => self.use_ability(units),
             Command::Barrage { id, at } => self.order_barrage(*id, *at),
             Command::Flare { unit, at } => self.flare(*unit, *at),
@@ -481,6 +493,9 @@ impl World {
             }
             Command::Fortress => self.build_fortress(),
             Command::TestLine(energy) => self.build_test_line(*energy),
+            Command::TestGun(kind, ammo) => {
+                self.build_test_gun(*kind, *ammo);
+            }
             Command::Land(site) => self.land(*site),
             Command::Debug(on) => {
                 self.debug = *on;
@@ -976,6 +991,38 @@ impl World {
         self.recompute_links();
     }
 
+    /// Direction from the Core to the nearest nest (+x without one).
+    fn toward_nest(&self) -> V2 {
+        let c = self.core_pos;
+        let u = &self.units;
+        (0..u.len())
+            .filter(|&i| u.kind[i] == UnitKind::Nest)
+            .map(|i| u.pos[i])
+            .min_by(|a, b| a.dist(c).total_cmp(&b.dist(c)))
+            .map_or(V2::new(1.0, 0.0), |p| (p - c).norm())
+    }
+
+    /// The milestone 7 test gun (see [`Command::TestGun`]). Returns its id.
+    pub fn build_test_gun(&mut self, kind: StructKind, ammo: crate::weapons::Ammo) -> Option<u32> {
+        kind.weapon()?;
+        self.infinite_ammo = true;
+        let f = self.toward_nest();
+        let c = self.core_pos;
+        for k in 0..10 {
+            let p = c + f * (20.0 + 2.0 * k as f32);
+            if let Some(id) = self.place_built(kind, p, p, f.angle()) {
+                if let Some(Some(s)) = self.structures.get_mut(id as usize) {
+                    if kind.weapon().is_some_and(crate::weapons::Ammo::fits) {
+                        s.ammo = ammo;
+                    }
+                }
+                self.recompute_links();
+                return Some(id);
+            }
+        }
+        None
+    }
+
     /// The milestone 6 test line (see [`Command::TestLine`]): five machine
     /// guns about 24 m out from the Core toward the nearest nest; with
     /// `energy`, two lancers, a heavy cannon and two arc projectors in the
@@ -984,13 +1031,7 @@ impl World {
     pub fn build_test_line(&mut self, energy: bool) {
         self.infinite_ammo = true;
         let c = self.core_pos;
-        let u = &self.units;
-        let toward = (0..u.len())
-            .filter(|&i| u.kind[i] == UnitKind::Nest)
-            .map(|i| u.pos[i])
-            .min_by(|a, b| a.dist(c).total_cmp(&b.dist(c)))
-            .map_or(V2::new(1.0, 0.0), |p| (p - c).norm());
-        let f = toward.angle();
+        let f = self.toward_nest().angle();
         let mut plan = Vec::new();
         if energy {
             plan.extend([

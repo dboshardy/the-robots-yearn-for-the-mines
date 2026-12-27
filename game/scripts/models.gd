@@ -65,6 +65,9 @@ static func parts_of(name: String) -> Array:
 		"machine_gun": return machine_gun()
 		"mortar": return mortar()
 		"lancer": return lancer()
+		"gatling": return gatling()
+		"flamethrower": return flamethrower()
+		"autocannon_double": return autocannon_double()
 		"arc_projector": return arc_projector()
 		"heavy_cannon": return heavy_cannon()
 		"field_mine_laser": return field_mine_laser()
@@ -659,6 +662,20 @@ static func autocannon() -> Array:
 	]
 
 
+## Autocannon with its second barrel fitted.
+static func autocannon_double() -> Array:
+	var parts := [
+		K.cyl(1.3, 1.5, 1.0, Vector3(0, 0.5, 0), P.GUNMETAL, 8),
+		K.box(Vector3(2.0, 1.0, 1.8), Vector3(0, 1.5, 0.1), P.OLIVE),
+		K.box(Vector3(2.05, 0.2, 0.5), Vector3(0, 2.05, 0.6), P.ACCENT),
+	]
+	for side in [-1.0, 1.0]:
+		parts.append(K.cyl(0.22, 0.22, 2.4, Vector3(side * 0.45, 1.5, -1.8), P.GUNMETAL_DARK, 6, Vector3(90, 0, 0)))
+		parts.append(K.cyl(0.3, 0.3, 0.4, Vector3(side * 0.45, 1.5, -3.0), P.GUNMETAL_DARK, 6, Vector3(90, 0, 0)))
+		parts.append(K.box(Vector3(0.45, 0.6, 0.7), Vector3(side * 1.2, 1.5, 0.3), P.AMMO))
+	return parts
+
+
 static func machine_gun() -> Array:
 	var parts := [
 		K.cyl(0.9, 1.1, 0.8, Vector3(0, 0.4, 0), P.GUNMETAL, 8),
@@ -671,6 +688,38 @@ static func machine_gun() -> Array:
 	for k in 3:
 		parts.append(K.cyl(0.24, 0.24, 0.08, Vector3(0, 1.2, -0.7 - k * 0.4), P.GUNMETAL_DARK, 8,
 			Vector3(90, 0, 0)))
+	return parts
+
+
+## Gatling gun: a cluster of six barrels round a spindle, a drum magazine.
+static func gatling() -> Array:
+	var parts := [
+		K.cyl(1.0, 1.2, 0.8, Vector3(0, 0.4, 0), P.GUNMETAL, 8),
+		K.box(Vector3(1.1, 0.8, 1.2), Vector3(0, 1.2, 0.2), P.OLIVE),
+		K.cyl(0.42, 0.42, 0.3, Vector3(0, 1.25, -0.5), P.GUNMETAL_DARK, 10, Vector3(90, 0, 0)),
+		K.cyl(0.42, 0.42, 0.12, Vector3(0, 1.25, -2.0), P.GUNMETAL_DARK, 10, Vector3(90, 0, 0)),
+		K.cyl(0.5, 0.5, 0.5, Vector3(0.75, 1.15, 0.3), P.AMMO, 10, Vector3(0, 0, 90)),
+	]
+	for k in 6:
+		var a := TAU * k / 6.0
+		parts.append(K.cyl(0.07, 0.07, 1.9, Vector3(cos(a) * 0.26, 1.25 + sin(a) * 0.26, -1.4), P.GUNMETAL, 6,
+			Vector3(90, 0, 0)))
+	return parts
+
+
+## Flamethrower: a nozzle on a short arm, two fuel tanks behind.
+static func flamethrower() -> Array:
+	var parts := [
+		K.cyl(1.0, 1.2, 0.7, Vector3(0, 0.35, 0), P.GUNMETAL, 8),
+		K.box(Vector3(0.9, 0.6, 1.0), Vector3(0, 1.0, -0.2), P.OLIVE),
+		K.cyl(0.16, 0.2, 1.4, Vector3(0, 1.1, -1.3), P.GUNMETAL_DARK, 8, Vector3(90, 0, 0)),
+		K.cyl(0.26, 0.18, 0.35, Vector3(0, 1.1, -2.1), P.GUNMETAL_DARK, 8, Vector3(90, 0, 0)),
+		K.box(Vector3(0.12, 0.12, 0.2), Vector3(0, 0.92, -2.0), P.HAZARD),
+	]
+	for side in [-1.0, 1.0]:
+		parts.append(K.cyl(0.32, 0.32, 1.3, Vector3(side * 0.42, 1.25, 0.75), Color(0.62, 0.16, 0.12), 10,
+			Vector3(90, 0, 0)))
+		parts.append(K.cyl(0.33, 0.33, 0.08, Vector3(side * 0.42, 1.25, 0.4), P.HAZARD, 10, Vector3(90, 0, 0)))
 	return parts
 
 

@@ -193,6 +193,8 @@ pub fn magazine(weapon: WeaponKind) -> f32 {
         WeaponKind::Autocannon => 400.0,
         WeaponKind::Mortar => 150.0,
         WeaponKind::HeavyCannon => 120.0,
+        WeaponKind::Gatling => 2000.0,
+        WeaponKind::Flame => 600.0,
         _ => 0.0,
     }
 }
@@ -204,6 +206,8 @@ pub fn ammo_per_shot(weapon: WeaponKind) -> f32 {
         WeaponKind::Autocannon => 4.0,
         WeaponKind::Mortar => 12.0,
         WeaponKind::HeavyCannon => 10.0,
+        WeaponKind::Gatling => 2.0,
+        WeaponKind::Flame => 1.0,
         _ => 0.0,
     }
 }

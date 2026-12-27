@@ -236,6 +236,7 @@ impl World {
                 weapon: WeaponKind::Mortar,
                 from: [from.x, from_y, from.y],
                 to: [to.x, to_y, to.y],
+                ammo: crate::weapons::Ammo::Standard,
             });
             self.projectiles.push(Projectile {
                 weapon: WeaponKind::Mortar,
@@ -247,6 +248,7 @@ impl World {
                 t: 0.0,
                 flight: ws.flight,
                 damage: ws.damage * dmg,
+                ammo: crate::weapons::Ammo::Standard,
             });
         }
     }

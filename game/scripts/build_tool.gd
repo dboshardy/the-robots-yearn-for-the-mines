@@ -4,7 +4,7 @@ extends Node3D
 ##
 ## Two build menus, StarCraft style, also shown as buttons on the command
 ## card. B, defense and logistics: W wall, G machine gun, A autocannon,
-## M mortar, L lancer, P arc projector, K heavy cannon, C conveyor, H hub,
+## M mortar, Y Gatling gun, F flamethrower, L lancer, P arc projector, K heavy cannon, C conveyor, H hub,
 ## D depot, E seismic sensor, T trench, N mine field, Z laser mine field,
 ## Q electric mine field. V, mining and production: S small
 ## drill, L large drill, C crystal drill, P munitions plant, F small
@@ -35,7 +35,7 @@ const M := preload("res://scripts/models.gd")
 ## Menu key -> structure kind, in button order.
 const MENU_B := {
 	KEY_W: "wall", KEY_G: "machine_gun", KEY_A: "autocannon", KEY_M: "mortar",
-	KEY_L: "lancer", KEY_P: "arc_projector", KEY_K: "heavy_cannon",
+	KEY_Y: "gatling", KEY_F: "flamethrower", KEY_L: "lancer", KEY_P: "arc_projector", KEY_K: "heavy_cannon",
 	KEY_C: "conveyor", KEY_H: "hub", KEY_D: "depot", KEY_E: "seismic_sensor",
 	KEY_T: "trench", KEY_N: "mine_field", KEY_Z: "laser_field", KEY_Q: "arc_field",
 }
@@ -53,6 +53,8 @@ const TIPS := {
 	"machine_gun": "Fast fire, short range. Good against swarms.",
 	"autocannon": "Slower, harder hits, longer range.",
 	"mortar": "Shells an area at long range; has a minimum range.",
+	"gatling": "Rotary barrels: twice the machine gun's rate, a little shorter range. Sweeps across a swarm. Takes chain, exploding or incendiary rounds.",
+	"flamethrower": "A burning stream out to 16 m that hits everything along it and sets the swarm alight. Fuel comes as ammunition by conveyor.",
 	"lancer": "Energy beam at long range. Breaks Ascendant shields. Needs no ammunition or conveyor; costs crystals.",
 	"arc_projector": "Energy arcs over a group at 32 m. Breaks Ascendant shields. Needs no ammunition or conveyor; costs crystals.",
 	"heavy_cannon": "Very heavy shells at 50 m; slow to fire and turn, 6 m minimum range. Breaks Ascendant shields. Fed by conveyor.",
@@ -102,6 +104,8 @@ const LABELS := {
 	"laser_field": "Laser mine field",
 	"arc_field": "Electric mine field",
 	"lancer": "Lancer",
+	"gatling": "Gatling gun",
+	"flamethrower": "Flamethrower",
 	"arc_projector": "Arc projector",
 	"heavy_cannon": "Heavy cannon",
 	"menu_b": "Defense and logistics",

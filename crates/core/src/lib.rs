@@ -13,6 +13,7 @@ pub mod ascendant;
 pub mod command;
 pub mod crossings;
 pub mod economy;
+pub mod fire;
 pub mod flow;
 pub mod fog;
 pub mod grid;

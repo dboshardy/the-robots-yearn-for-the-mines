@@ -147,6 +147,7 @@ impl World {
                 weapon: WeaponKind::Spit,
                 from: [from.x, from_y, from.y],
                 to: [to.x, to_y, to.y],
+                ammo: crate::weapons::Ammo::Standard,
             });
             self.projectiles.push(Projectile {
                 weapon: WeaponKind::Spit,
@@ -158,6 +159,7 @@ impl World {
                 t: 0.0,
                 flight: (from.dist(to) / ws.speed).max(TICK_DT * 0.5),
                 damage: ws.damage,
+                ammo: crate::weapons::Ammo::Standard,
             });
         }
     }

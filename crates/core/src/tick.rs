@@ -7,7 +7,7 @@
 
 use std::time::Instant;
 
-use crate::economy::{ammo_per_shot, is_worker};
+use crate::economy::is_worker;
 use crate::flow::{FlowField, UNREACHABLE};
 use crate::kinds::Team;
 use crate::math::{angle_diff, hash_unit, turn_toward, V2};
@@ -15,7 +15,7 @@ use crate::structures::{FireOrder, COVER_RADIUS};
 use crate::terrain::Terrain;
 use crate::units::{Order, UnitId, GUARD_RANGE};
 use crate::upgrades::{Addon, Mods, OBSTACLE_SLOW, WIRE_SLOW};
-use crate::weapons::{Projectile, WeaponKind, WeaponStats};
+use crate::weapons::{Ammo, Projectile, WeaponKind, WeaponStats};
 use crate::world::{Event, World, CORE_STANDOFF};
 use crate::TICK_DT;
 use rayon::prelude::*;
@@ -803,7 +803,7 @@ fn combat(world: &mut World, steered: &[Steer]) {
                 Shooter::Structure(id) => {
                     let s = w.structure(id).expect("listed structure exists");
                     let weapon = s.kind.weapon().expect("listed structure is armed");
-                    let armed = w.infinite_ammo || s.eco.mag >= ammo_per_shot(weapon);
+                    let armed = w.infinite_ammo || s.eco.mag >= s.rounds_per_shot();
                     decide_fire(
                         w,
                         weapon,
@@ -831,7 +831,7 @@ fn combat(world: &mut World, steered: &[Steer]) {
                 if f.shot.is_some() && u.kind[i].magazine().is_some() && !world.infinite_ammo {
                     u.ammo[i] = (u.ammo[i] - unit_ammo_per_shot(w)).max(0.0);
                 }
-                (w, 1.0)
+                (w, 1.0, crate::weapons::Ammo::Standard)
             }
             Shooter::Structure(id) => {
                 let s = world.structures[id as usize]
@@ -842,11 +842,10 @@ fn combat(world: &mut World, steered: &[Steer]) {
                 s.cooldown = f.cooldown;
                 s.target = f.target;
                 let w = s.kind.weapon().expect("listed structure is armed");
+                let rounds = s.rounds_per_shot();
                 if f.shot.is_some() && !world.infinite_ammo {
-                    s.eco.mag = (s.eco.mag - ammo_per_shot(w)).max(0.0);
-                    world
-                        .prod
-                        .add(crate::economy::P_AMMO_USED, ammo_per_shot(w));
+                    s.eco.mag = (s.eco.mag - rounds).max(0.0);
+                    world.prod.add(crate::economy::P_AMMO_USED, rounds);
                 }
                 match &mut s.fire {
                     FireOrder::Spot { points, next } if f.advance => {
@@ -860,10 +859,10 @@ fn combat(world: &mut World, steered: &[Steer]) {
                     }
                     _ => {}
                 }
-                (w, s.mods.damage)
+                (w, s.mods.damage, s.ammo)
             }
         };
-        let (weapon, dmg) = weapon;
+        let (weapon, dmg, ammo) = weapon;
         if let Some((from, from_y, to, target)) = f.shot {
             let ws = weapon.stats();
             let flight = if ws.speed > 0.0 {
@@ -872,10 +871,16 @@ fn combat(world: &mut World, steered: &[Steer]) {
                 ws.flight
             };
             let to_y = world.terrain.height_at(to) + 0.5;
+            let ammo = if Ammo::fits(weapon) {
+                ammo
+            } else {
+                Ammo::Standard
+            };
             world.events.push(Event::Shot {
                 weapon,
                 from: [from.x, from_y, from.y],
                 to: [to.x, to_y, to.y],
+                ammo,
             });
             world.projectiles.push(Projectile {
                 weapon,
@@ -887,6 +892,11 @@ fn combat(world: &mut World, steered: &[Steer]) {
                 t: 0.0,
                 flight,
                 damage: ws.damage * dmg,
+                ammo: if Ammo::fits(weapon) {
+                    ammo
+                } else {
+                    Ammo::Standard
+                },
             });
         }
     }
@@ -945,11 +955,16 @@ fn combat(world: &mut World, steered: &[Steer]) {
             if let Some(Some(st)) = world.structures.get_mut(p.structure as usize - 1) {
                 st.hp -= p.damage / st.mods.armor;
             }
+        } else if p.weapon == WeaponKind::Flame {
+            world.flame_lands(&p);
         } else if let Some(j) = u.index_of(UnitId::from_bits(p.target)) {
             let pos = u.pos[j];
-            let colony = u.team[j] == Team::Colony;
-            let cover = if colony { world.cover_at(pos) } else { 1.0 };
-            world.units.hurt(j, p.damage * cover, p.weapon);
+            if u.team[j] == Team::Colony {
+                let cover = world.cover_at(pos);
+                world.units.hurt(j, p.damage * cover, p.weapon);
+            } else {
+                world.round_lands(j, &p);
+            }
         }
         world.shell_tunnels(p.weapon, p.to, p.damage);
         let y = world.terrain.height_at(p.to) + if ws.splash > 0.0 { 0.0 } else { 0.5 };
@@ -958,6 +973,8 @@ fn combat(world: &mut World, steered: &[Steer]) {
             at: [p.to.x, y, p.to.y],
         });
     }
+
+    world.fire_step();
 
     // Wall add-ons: wire cuts, mines go off.
     world.traps_step();

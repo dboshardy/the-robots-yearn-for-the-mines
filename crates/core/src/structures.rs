@@ -47,10 +47,15 @@ pub enum StructKind {
     LaserField = 21,
     /// A mine field of charges that discharge over a wide circle.
     ArcField = 22,
+    /// Rotary-barrel gun: a faster machine gun, fed by conveyor.
+    Gatling = 23,
+    /// Short-range burning stream that sets the swarm alight; fuel comes as
+    /// ammunition.
+    Flamethrower = 24,
 }
 
 impl StructKind {
-    pub const ALL: [StructKind; 23] = [
+    pub const ALL: [StructKind; 25] = [
         StructKind::Core,
         StructKind::Wall,
         StructKind::MachineGun,
@@ -74,6 +79,8 @@ impl StructKind {
         StructKind::HeavyCannon,
         StructKind::LaserField,
         StructKind::ArcField,
+        StructKind::Gatling,
+        StructKind::Flamethrower,
     ];
 
     pub fn from_u8(v: u8) -> Option<StructKind> {
@@ -109,6 +116,8 @@ impl StructKind {
             StructKind::HeavyCannon => "heavy_cannon",
             StructKind::LaserField => "laser_field",
             StructKind::ArcField => "arc_field",
+            StructKind::Gatling => "gatling",
+            StructKind::Flamethrower => "flamethrower",
         }
     }
 
@@ -182,6 +191,8 @@ impl StructKind {
             StructKind::Lancer => 800.0,
             StructKind::ArcProjector => 700.0,
             StructKind::HeavyCannon => 1400.0,
+            StructKind::Gatling => 800.0,
+            StructKind::Flamethrower => 900.0,
         }
     }
 
@@ -227,6 +238,8 @@ impl StructKind {
             StructKind::Lancer => 260.0,
             StructKind::ArcProjector => 220.0,
             StructKind::HeavyCannon => 450.0,
+            StructKind::Gatling => 280.0,
+            StructKind::Flamethrower => 240.0,
         }
     }
 
@@ -238,6 +251,8 @@ impl StructKind {
             StructKind::Lancer => Some(WeaponKind::Lancer),
             StructKind::ArcProjector => Some(WeaponKind::ArcProjector),
             StructKind::HeavyCannon => Some(WeaponKind::HeavyCannon),
+            StructKind::Gatling => Some(WeaponKind::Gatling),
+            StructKind::Flamethrower => Some(WeaponKind::Flame),
             _ => None,
         }
     }
@@ -256,7 +271,9 @@ impl StructKind {
             | StructKind::Autocannon
             | StructKind::Mortar
             | StructKind::Lancer
-            | StructKind::ArcProjector => 2,
+            | StructKind::ArcProjector
+            | StructKind::Gatling
+            | StructKind::Flamethrower => 2,
             StructKind::HeavyCannon => 3,
             StructKind::DrillLarge
             | StructKind::MunitionsPlant
@@ -277,7 +294,9 @@ impl StructKind {
             StructKind::MachineGun
             | StructKind::Autocannon
             | StructKind::Mortar
-            | StructKind::HeavyCannon => (2, 2),
+            | StructKind::HeavyCannon
+            | StructKind::Gatling
+            | StructKind::Flamethrower => (2, 2),
             StructKind::Hub => (3, 3),
             StructKind::MunitionsPlant => (2, 2),
             StructKind::Depot => (2, 2),
@@ -473,9 +492,18 @@ pub struct Structure {
     /// progress (see `abilities`).
     pub ability_cd: f32,
     pub barrage: Option<crate::abilities::Barrage>,
+    /// Loaded ammunition (guns that take other types; see `Ammo::fits`).
+    pub ammo: crate::weapons::Ammo,
 }
 
 impl Structure {
+    /// Rounds one shot uses with the loaded ammunition.
+    pub fn rounds_per_shot(&self) -> f32 {
+        self.kind
+            .weapon()
+            .map_or(0.0, |w| crate::economy::ammo_per_shot(w) * self.ammo.cost())
+    }
+
     /// An unbuilt site.
     pub fn new(
         id: u32,
@@ -520,6 +548,7 @@ impl Structure {
             mods: crate::upgrades::Mods::default(),
             ability_cd: 0.0,
             barrage: None,
+            ammo: crate::weapons::Ammo::Standard,
         }
     }
 

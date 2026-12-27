@@ -68,6 +68,7 @@ const NAMES := {
 	"trench": "Trench", "mine_field": "Mine field",
 	"laser_field": "Laser mine field", "arc_field": "Electric mine field",
 	"lancer": "Lancer", "arc_projector": "Arc projector", "heavy_cannon": "Heavy cannon",
+	"gatling": "Gatling gun", "flamethrower": "Flamethrower",
 }
 
 var _defeat: PanelContainer
@@ -318,7 +319,7 @@ func _draw_panel(font: Font) -> void:
 	if r.kind.begins_with("factory"):
 		lines.append("Queue %d/5   %d%%" % [r.queue, roundi(float(r.queue_t) * 100.0)])
 	match r.kind:
-		"machine_gun", "autocannon", "mortar", "lancer", "arc_projector", "heavy_cannon", "wall":
+		"machine_gun", "autocannon", "mortar", "lancer", "arc_projector", "heavy_cannon", "gatling", "flamethrower", "wall":
 			if int(r.level) > 0:
 				lines.append("Upgrade level %d/3" % int(r.level))
 		"hub":
@@ -352,6 +353,10 @@ func _draw_panel(font: Font) -> void:
 			lines.append("  " + ", ".join(parts.slice(3)))
 			if int(rs.active) >= 0:
 				lines.append("Researching %s: %d s left" % [Battle.research_name(int(rs.active)), ceili(float(rs.left))])
+	if r.kind == "autocannon" and int(r.speed_level) > 0:
+		lines.append("Double autocannon: twice the rate")
+	if Battle.takes_ammo_types(r.kind):
+		lines.append("Ammunition: %s" % Battle.ammo_name(int(r.ammo)))
 	if r.kind in OrderTool.GUNS and r.built:
 		lines.append("Orders: %s" % battle.fire_order(inspect_id).name)
 	if r.kind == "mortar" and r.built:

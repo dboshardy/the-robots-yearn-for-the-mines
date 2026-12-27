@@ -377,6 +377,50 @@ flight = 0
 turn_rate = 0
 sweep = 0
 
+[weapon.Gatling_gun]
+range = 30
+min_range = 0
+rate = 20
+damage = 20
+splash = 0
+speed = 260
+flight = 0
+turn_rate = 3.5
+sweep = 0.45
+
+[weapon.flamethrower]
+range = 16
+min_range = 0
+rate = 4
+damage = 6
+splash = 0
+speed = 32
+flight = 0
+turn_rate = 2.5
+sweep = 0
+
+[weapon.fire]
+range = 0
+min_range = 0
+rate = 0
+damage = 10
+splash = 0
+speed = 0
+flight = 0
+turn_rate = 0
+sweep = 0
+
+[weapon.exploding_shot]
+range = 0
+min_range = 0
+rate = 0
+damage = 0
+splash = 1.8
+speed = 0
+flight = 0
+turn_rate = 0
+sweep = 0
+
 # Structures. hp, ore and crystals to build. Walls, conveyors, trenches and
 # mine fields cost by length or mine count ([lines]).
 
@@ -482,3 +526,13 @@ hp = 300
 
 [structure.arc_field]
 hp = 300
+
+[structure.gatling]
+hp = 800
+ore = 280
+crystals = 0
+
+[structure.flamethrower]
+hp = 900
+ore = 240
+crystals = 0

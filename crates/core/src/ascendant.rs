@@ -90,6 +90,7 @@ impl World {
                 weapon,
                 from: [from.x, from_y, from.y],
                 to: [to.x, to_y, to.y],
+                ammo: crate::weapons::Ammo::Standard,
             });
             self.projectiles.push(Projectile {
                 weapon,
@@ -101,6 +102,7 @@ impl World {
                 t: 0.0,
                 flight: (from.dist(to) / ws.speed.max(1.0)).max(TICK_DT * 0.5),
                 damage: ws.damage,
+                ammo: crate::weapons::Ammo::Standard,
             });
         }
     }
