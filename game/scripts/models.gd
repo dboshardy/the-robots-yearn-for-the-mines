@@ -87,9 +87,9 @@ static func parts_of(name: String) -> Array:
 
 static func drone() -> Array:
 	var parts := [
-		K.ball(0.5, Vector3(0, 0.38, 0.28), P.HIVE_CHITIN, Vector3(0.9, 0.6, 1.1), 7, 4),
-		K.ball(0.3, Vector3(0, 0.42, -0.15), P.HIVE_DARK, Vector3.ONE, 6, 4),
-		K.ball(0.2, Vector3(0, 0.36, -0.42), P.HIVE_CHITIN, Vector3(1.1, 0.9, 1.0), 6, 3),
+		K.ball(0.5, Vector3(0, 0.38, 0.28), P.HIVE_CHITIN, Vector3(0.9, 0.6, 1.1), 12, 6),
+		K.ball(0.3, Vector3(0, 0.42, -0.15), P.HIVE_DARK, Vector3.ONE, 10, 6),
+		K.ball(0.2, Vector3(0, 0.36, -0.42), P.HIVE_CHITIN, Vector3(1.1, 0.9, 1.0), 10, 5),
 		K.box(Vector3(0.06, 0.06, 0.25), Vector3(0.1, 0.3, -0.62), P.HIVE_GLOW, Vector3(0, -20, 0)),
 		K.box(Vector3(0.06, 0.06, 0.25), Vector3(-0.1, 0.3, -0.62), P.HIVE_GLOW, Vector3(0, 20, 0)),
 		K.box(Vector3(0.12, 0.05, 0.5), Vector3(0, 0.66, 0.3), P.HIVE_GLOW),
@@ -289,7 +289,7 @@ static func heavy_walker() -> Array:
 # --- Production and base -------------------------------------------------
 
 static func core() -> Array:
-	return [
+	var parts := [
 		K.cyl(6.5, 7.0, 1.4, Vector3(0, 0.7, 0), P.GUNMETAL, 6),
 		K.cyl(4.8, 5.2, 3.2, Vector3(0, 3.0, 0), P.OLIVE, 6),
 		K.cyl(4.95, 4.95, 0.35, Vector3(0, 3.9, 0), P.ACCENT, 6),
@@ -300,6 +300,27 @@ static func core() -> Array:
 		K.box(Vector3(2.4, 2.2, 1.2), Vector3(0, 2.7, -5.0), P.GUNMETAL_DARK),
 		K.box(Vector3(1.8, 0.5, 1.4), Vector3(-3.5, 5.0, 1.5), P.GUNMETAL),
 	]
+	# Detail for close zoom; none of it changes the silhouette.
+	for k in 6:
+		var a := deg_to_rad(k * 60.0)
+		var out := Vector3(sin(a), 0, cos(a))
+		# Buttresses between the base and the body.
+		parts.append(K.box(Vector3(0.9, 1.6, 1.6), out * 5.3 + Vector3(0, 1.9, 0), P.GUNMETAL_DARK,
+			Vector3(0, rad_to_deg(a), 0)))
+		# Vent grilles on the body faces.
+		var face := deg_to_rad(30.0 + k * 60.0)
+		var fo := Vector3(sin(face), 0, cos(face))
+		parts.append(K.box(Vector3(1.6, 0.7, 0.12), fo * 4.42 + Vector3(0, 2.6, 0), P.GUNMETAL_DARK,
+			Vector3(0, rad_to_deg(face), 0)))
+		for r in 3:
+			parts.append(K.box(Vector3(1.4, 0.06, 0.08), fo * 4.5 + Vector3(0, 2.4 + r * 0.2, 0),
+				P.GUNMETAL, Vector3(0, rad_to_deg(face), 0)))
+	# Hatch on the dome, a lamp on the mast, and coolant pipes down the side.
+	parts.append(K.cyl(0.8, 0.9, 0.25, Vector3(-1.2, 6.25, -1.0), P.GUNMETAL_DARK, 12))
+	parts.append(K.ball(0.18, Vector3(1.6, 11.0, 0.5), P.LAMP))
+	for side in [-1.0, 1.0]:
+		parts.append(K.cyl(0.18, 0.18, 3.0, Vector3(side * 1.6, 2.9, -4.75), P.GUNMETAL, 10))
+	return parts
 
 
 static func drill_large() -> Array:
@@ -683,6 +704,11 @@ static func machine_gun() -> Array:
 		K.cyl(0.16, 0.16, 1.6, Vector3(0, 1.2, -1.2), P.GUNMETAL, 8, Vector3(90, 0, 0)),
 		K.cyl(0.06, 0.06, 0.5, Vector3(0, 1.2, -2.2), P.GUNMETAL_DARK, 6, Vector3(90, 0, 0)),
 		K.box(Vector3(0.35, 0.4, 0.45), Vector3(0.6, 1.1, 0.2), P.AMMO),
+		# Gun shield, sight and the ammunition belt into the receiver.
+		K.box(Vector3(1.3, 0.8, 0.08), Vector3(0, 1.35, -0.55), P.OLIVE_DARK, Vector3(-12, 0, 0)),
+		K.box(Vector3(0.08, 0.18, 0.2), Vector3(0, 1.62, -0.2), P.GUNMETAL_DARK),
+		K.box(Vector3(0.3, 0.05, 0.12), Vector3(0.4, 1.25, 0.1), P.AMMO, Vector3(0, 0, -25)),
+		K.box(Vector3(0.12, 0.3, 0.12), Vector3(0, 0.95, 0.75), P.GUNMETAL_DARK),
 	]
 	# Cooling fins on the water jacket.
 	for k in 3:
