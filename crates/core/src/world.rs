@@ -1139,7 +1139,13 @@ impl World {
             } else if let Some(&(_, id)) = waves.iter().find(|(p, _)| *p == at) {
                 id
             } else {
-                let id = self.sentry.open(at.dist(self.core_pos), tick);
+                let round = self
+                    .spawner
+                    .nodes
+                    .iter()
+                    .find(|n| n.pos == at)
+                    .map_or(0, |n| n.waves_sent);
+                let id = self.sentry.open(at.dist(self.core_pos), tick, round);
                 waves.push((at, id));
                 id
             };

@@ -91,7 +91,7 @@ impl Tuning {
         s += "[rules]\n";
         s += "# Ore held in the Core's store at once to win by Extraction.\n";
         s += &format!("extraction_target = {}\n", self.extraction_target);
-        s += "# Waves held in a row to win by Stability.\n";
+        s += "# Waves held in a row to win by Stability (all nests' waves count as one).\n";
         s += &format!("stable_waves = {}\n", self.stable_waves);
         s += "# Most structures (not conveyors) lost in a wave that still counts as held.\n";
         s += &format!("stable_losses = {}\n\n", self.stable_losses);
