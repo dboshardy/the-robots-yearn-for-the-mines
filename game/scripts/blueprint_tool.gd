@@ -180,6 +180,7 @@ func _process(_delta: float) -> void:
 	# Stamp: every piece where it would go.
 	var fits := 0
 	var ore := 0.0
+	var load := 0.0
 	_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 	for i in count():
 		var pc := Battle.blueprint_piece(pieces, i, p.x, p.y, _turns)
@@ -189,6 +190,12 @@ func _process(_delta: float) -> void:
 		var a: Vector2 = pc.a
 		var b: Vector2 = pc.b
 		var ok := true
+		if kind == "conveyor":
+			load += a.distance_to(b) * Battle.power_load(kind)
+		elif kind in BuildTool.FIELDS:
+			load += float(battle.check_field(kind, a.x, a.y, b.x, b.y, float(pc.yaw)).get("mw", 0.0))
+		else:
+			load += Battle.power_load(kind)
 		if kind != "conveyor":
 			var c := battle.check_place(kind, a.x, a.y, b.x, b.y)
 			ok = bool(c.ok)
@@ -214,7 +221,11 @@ func _process(_delta: float) -> void:
 				_line(a, a + d * (h + 1.5), 0.3, Color(1, 1, 1, 0.8))
 	_mesh.surface_end()
 	_label.position = hit + Vector3(0, 4, 0)
-	_label.text = "%d of %d pieces fit   about %d ore" % [fits, count(), int(ore)]
+	_label.text = "%d of %d pieces fit   about %d ore, %s MW" % [fits, count(), int(ore), Hud.mw(load)]
+	var st := battle.stats()
+	var free := float(st.get("power_supply", 0.0)) - float(st.get("power_used", 0.0))
+	if bool(st.get("power_metered", false)) and load > free:
+		_label.text += "\nonly %s MW free: pieces past that are left out" % Hud.mw(maxf(free, 0.0))
 
 
 func _y(p: Vector2) -> float:

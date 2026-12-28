@@ -117,6 +117,8 @@ pub struct StructView {
     /// Seconds until the gun's ability is ready; 1 while a barrage fires.
     pub ability_cd: f32,
     pub barrage: bool,
+    /// MW it uses.
+    pub mw: f32,
 }
 
 impl StructView {
@@ -213,6 +215,7 @@ impl StructView {
             up_kit: s.upgrade.is_some_and(|u| u.kit),
             ability_cd: s.ability_cd,
             barrage: s.barrage.is_some(),
+            mw: crate::power::load(s),
         }
     }
 }
@@ -266,6 +269,9 @@ pub struct Snapshot {
     pub items: Vec<f32>,
     pub ore: f32,
     pub crystals: f32,
+    pub power: crate::power::Power,
+    /// Generator the landing site suits (see `World::site_generator`).
+    pub generator: Option<StructKind>,
     /// Rounds in all magazines, and their capacity.
     pub ammo: f32,
     pub ammo_cap: f32,
@@ -439,6 +445,11 @@ impl Snapshot {
             items: belt_items(world),
             ore: world.bank.ore,
             crystals: world.bank.crystals,
+            power: crate::power::Power {
+                metered: !world.free_power(),
+                ..world.power
+            },
+            generator: world.site_generator(),
             ammo,
             ammo_cap,
             landed: world.landed,

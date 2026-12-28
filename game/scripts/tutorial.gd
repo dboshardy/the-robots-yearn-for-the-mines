@@ -55,16 +55,19 @@ const FULL_STEPS := [
 	["6. Know where they come from",
 		"The minimap (bottom left) shows the Hive area in red, and arrows at the screen edge point at incoming waves. Alerts appear above the minimap; Space moves the camera to the latest one.",
 		""],
-	["7. Slow them down",
+	["7. Keep the lights on",
+		"The top bar shows power used and supplied, in megawatts. You land with a nuclear reactor; everything you place uses part of it, and nothing more fits once it is used up. Press V, then G to build the generator this site suits: here, a wind turbine.",
+		"power"],
+	["8. Slow them down",
 		"Press B, then T (Trench) and drag in front of the wall: small Hive units are slowed and large ones stopped. Or B, then N (Mine field) and drag a rectangle: each mine blows up once and rearms from shells.",
 		"trench"],
-	["8. Hear them dig",
+	["9. Hear them dig",
 		"Tunnelers dig under walls and surface inside. Press B, then E (Seismic sensor) and place it near the walls: it marks where a tunnel will come up, so your guns are ready.",
 		"seismic"],
-	["9. How to win",
+	["10. How to win",
 		"The top left shows your goals. Conquest: destroy every Hive nest. Stability: hold 5 waves in a row losing at most 2 structures each, with ammunition production keeping up. Extraction: hold 10,000 ore in the Core at once.",
 		""],
-	["10. After the battle",
+	["11. After the battle",
 		"When the battle ends, the battle report opens: resources over time, kills per weapon, structures lost per side of the Core. F7 shows it at any time. F1 shows this guide again. Good luck.",
 		""],
 ]
@@ -185,7 +188,7 @@ func _show() -> void:
 
 ## Built structures per tutorial goal.
 func _counts() -> Dictionary:
-	var out := {"drill": 0, "hub": 0, "gun": 0, "wall": 0, "trench": 0, "seismic": 0}
+	var out := {"drill": 0, "hub": 0, "gun": 0, "wall": 0, "trench": 0, "seismic": 0, "power": 0}
 	if structures == null:
 		return out
 	for id in structures.records:
@@ -205,4 +208,6 @@ func _counts() -> Dictionary:
 				out.trench += 1
 			"seismic_sensor":
 				out.seismic += 1
+			"reactor", "solar_array", "wind_turbine":
+				out.power += 1
 	return out

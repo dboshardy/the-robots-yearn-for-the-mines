@@ -46,12 +46,14 @@ const TAGS := {
 	10: ["DEPLETED", Color(0.7, 0.7, 0.7)],
 	11: ["NOT CONNECTED", Color(0.7, 0.7, 0.7)],
 	12: ["OUT OF REACH", Color(1.0, 0.75, 0.2)],
+	13: ["LOW POWER", Color(1.0, 0.45, 0.35)],
 }
 const SITE_TAGS := {
 	1: ["SELF-SUSTAINING", Color(0.45, 1.0, 0.5)],
 	2: ["NEEDS SUPPLY", Color(1.0, 0.7, 0.25)],
 	3: ["UNDER CONSTRUCTION", Color(0.3, 0.9, 1.0)],
 }
+const POWER_NAMES := {"reactor": "nuclear", "solar_array": "solar", "wind_turbine": "wind"}
 const ORDER_NAMES := ["idle", "moving", "holding", "patrolling", "guarding"]
 ## Units that carry a magazine (game_core::kinds::UnitKind::magazine).
 const ARMED_UNITS := ["walker", "anti_swarm", "heavy_walker"]
@@ -70,6 +72,7 @@ const NAMES := {
 	"factory_large": "Large robotics factory", "seismic_sensor": "Seismic sensor",
 	"trench": "Trench", "mine_field": "Mine field",
 	"laser_field": "Laser mine field", "arc_field": "Electric mine field",
+	"reactor": "Nuclear reactor", "solar_array": "Solar array", "wind_turbine": "Wind turbine",
 	"lancer": "Lancer", "arc_projector": "Arc projector", "heavy_cannon": "Heavy cannon",
 	"gatling": "Gatling gun", "flamethrower": "Flamethrower",
 }
@@ -187,6 +190,10 @@ func _draw_top(font: Font, s: Dictionary) -> void:
 	var ammo_cap: float = maxf(float(s.ammo_cap), 1.0)
 	var line := "Ore %d / %d    Crystals %d    Ammunition %d%%" % [
 		int(s.ore), int(s.extraction_target), int(s.crystals), roundi(float(s.ammo) / ammo_cap * 100.0)]
+	var short := false
+	if bool(s.get("power_metered", false)):
+		short = float(s.power_used) > float(s.power_supply) + 0.05
+		line += "    Power %d/%d MW%s" % [ceili(float(s.power_used) - 0.05), int(s.power_supply), " SHORT" if short else ""]
 	if battle.speed() > 1:
 		line += "    Speed x%d" % battle.speed()
 	if bool(s.debug):
@@ -221,14 +228,14 @@ func _draw_top(font: Font, s: Dictionary) -> void:
 	if goal != "":
 		draw_string(font, Vector2(16, 72), goal, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.7, 1.0, 0.75))
 	draw_string(font, Vector2(16, 28), line, HORIZONTAL_ALIGNMENT_LEFT, -1, 15,
-		Color(1, 0.9, 0.7))
+		Color(1, 0.5, 0.4) if short else Color(1, 0.9, 0.7))
 	var urgent: bool = bool(s.spawning) and t < 30.0
 	draw_string(font, Vector2(16, 50), wave, HORIZONTAL_ALIGNMENT_LEFT, -1, 15,
 		Color(1, 0.4, 0.35) if urgent else Color(0.85, 0.85, 0.9))
 
 
 func _draw_site_picker(font: Font) -> void:
-	var w := 560.0
+	var w := 684.0
 	var h := 64.0 + sites.size() * 58.0
 	var r := Rect2(Vector2(size.x - w - 14, 14), Vector2(w, h))
 	draw_rect(r, Color(0, 0, 0, 0.72))
@@ -246,9 +253,9 @@ func _draw_site_picker(font: Font) -> void:
 		var title := "%d  %s: %s" % [i + 1, st.style, st.blurb]
 		draw_string(font, Vector2(r.position.x + 16, y), title, HORIZONTAL_ALIGNMENT_LEFT, -1, 16)
 		var crystal := "none near" if float(st.crystal_dist) < 0.0 else "%d m" % int(st.crystal_dist)
-		var detail := "Hive %d m by path   approaches %d   open %d%%   ore x%.1f   other ore %d   crystals %s" % [
+		var detail := "Hive %d m by path   approaches %d   open %d%%   ore x%.1f   other ore %d   crystals %s   power: %s" % [
 			int(st.hive_path), int(st.approaches), roundi(float(st.open) * 100.0),
-			float(st.richness), int(st.ore_near), crystal]
+			float(st.richness), int(st.ore_near), crystal, POWER_NAMES.get(st.generator, "")]
 		draw_string(font, Vector2(r.position.x + 34, y + 22), detail, HORIZONTAL_ALIGNMENT_LEFT, -1, 13,
 			Color(0.8, 0.85, 0.9))
 
@@ -311,6 +318,11 @@ func _draw_panel(font: Font) -> void:
 	var st: int = r.status
 	if st != 0:
 		lines.append("Status: %s" % Battle.status_name(st))
+	var out_mw := Battle.power_output(r.kind)
+	if out_mw > 0.0:
+		lines.append("Supplies %s MW%s" % [mw(out_mw), "" if r.built else " once built"])
+	elif float(r.mw) > 0.0:
+		lines.append("Uses %s MW" % mw(r.mw))
 	if r.kind in ["lancer", "arc_projector"]:
 		lines.append("Energy weapon: no ammunition")
 	elif Battle.weapon_range(r.kind).y > 0.0:
@@ -319,7 +331,7 @@ func _draw_panel(font: Font) -> void:
 		lines.append("Load %d%%" % roundi(float(r.load) * 100.0))
 		if r.end_free:
 			lines.append("End leads nowhere")
-	elif int(r.free_in) + int(r.free_out) > 0 or not r.kind in ["wall", "trench", "mine_field", "laser_field", "arc_field", "lancer", "arc_projector"]:
+	elif int(r.free_in) + int(r.free_out) > 0 or not r.kind in ["wall", "trench", "mine_field", "laser_field", "arc_field", "lancer", "arc_projector", "reactor", "solar_array", "wind_turbine"]:
 		lines.append("Free ports: %d in, %d out" % [r.free_in, r.free_out])
 	if r.kind.begins_with("factory"):
 		lines.append("Queue %d/5   %d%%" % [r.queue, roundi(float(r.queue_t) * 100.0)])
@@ -543,7 +555,7 @@ func _draw_selection(font: Font) -> void:
 		if t.end.x > box.end.x:
 			break
 		draw_rect(t, Color(0.12, 0.15, 0.18))
-		var tex: Texture2D = ICONS.cache.get(kind)
+		var tex: Texture2D = ICONS.for_action(kind)
 		if tex:
 			draw_texture_rect(tex, Rect2(t.position + Vector2(12, 0), Vector2(40, 40)), false)
 		draw_string(font, t.position + Vector2(3, 13), "x%d" % counts[key], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.85, 0.4))
@@ -569,7 +581,7 @@ func _info_box(h: float) -> Rect2:
 func _portrait(box: Rect2, kind: String, name: String, hp: float, font: Font) -> void:
 	var pic := Rect2(box.position + Vector2(10, 10), Vector2(128, 128))
 	draw_rect(pic, Color(0.12, 0.15, 0.18))
-	var tex: Texture2D = ICONS.cache.get(kind)
+	var tex: Texture2D = ICONS.for_action(kind)
 	if tex:
 		draw_texture_rect(tex, pic, false)
 	draw_rect(pic, Color(0.4, 0.45, 0.5), false, 1.0)
@@ -654,6 +666,11 @@ func _spark(r: Rect2, hist: PackedFloat32Array, stat: int, minutes: int) -> void
 		draw_rect(Rect2(bx + 1, r.end.y - h, maxf(bw - 2, 1), h), Color(0.45, 0.75, 1.0))
 	draw_string(get_theme_default_font(), Vector2(r.end.x - 46, r.end.y), "%d" % int(peak),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.7, 0.75, 0.8))
+
+
+## Megawatts as text: one decimal unless whole.
+static func mw(v: float) -> String:
+	return "%d" % roundi(v) if absf(v - roundf(v)) < 0.05 else "%.1f" % v
 
 
 static func _hp_color(f: float) -> Color:

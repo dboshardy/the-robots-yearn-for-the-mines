@@ -21,6 +21,7 @@ use std::collections::VecDeque;
 use crate::kinds::UnitKind;
 use crate::map::Resource;
 use crate::math::{point_segment, V2};
+use crate::power::Tier;
 use crate::snapshot::StructView;
 use crate::structures::{wall_cells, PlaceError, StructKind, Structure, WALL_MAX, WALL_MIN};
 use crate::terrain::Terrain;
@@ -262,6 +263,8 @@ pub enum Status {
     Unlinked = 11,
     /// A site with neither the Core nor a depot in reach to build from.
     OutOfReach = 12,
+    /// The colony is short of power: it works slowly or not at all.
+    NoPower = 13,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -1056,6 +1059,7 @@ impl World {
         if hungry_changed {
             self.recompute_links();
         }
+        self.power_step();
         self.construct();
         self.produce();
         self.move_belts();
@@ -1283,6 +1287,7 @@ impl World {
     /// spent deposits count nothing.
     pub fn ratios(&self) -> [f32; RATIOS] {
         let mut r = [0.0; RATIOS];
+        let powered = self.power.share(Tier::Production);
         for s in self.structures.iter().flatten().filter(|s| s.eco.built) {
             match s.kind {
                 StructKind::DrillLarge | StructKind::DrillSmall | StructKind::CrystalDrill => {
@@ -1297,11 +1302,11 @@ impl World {
                     } else {
                         0
                     };
-                    r[k] += drill_rate(s.kind) * d.richness * 60.0;
+                    r[k] += drill_rate(s.kind) * d.richness * powered * 60.0;
                 }
                 StructKind::MunitionsPlant => {
-                    r[2] += PLANT_RATE * 60.0;
-                    r[3] += PLANT_RATE * AMMO_PER_CRATE * 60.0;
+                    r[2] += PLANT_RATE * powered * 60.0;
+                    r[3] += PLANT_RATE * powered * AMMO_PER_CRATE * 60.0;
                 }
                 k => {
                     if let Some(w) = k.weapon() {
@@ -1315,6 +1320,7 @@ impl World {
 
     fn produce(&mut self) {
         let mut mined = [0.0f32; ITEMS];
+        let powered = self.power.share(Tier::Production);
         let mut made = 0.0;
         for i in 0..self.structures.len() {
             let Some(s) = self.structures[i].as_mut() else {
@@ -1335,7 +1341,7 @@ impl World {
                     };
                     let k = item as usize;
                     if s.eco.out[k] < OUT_CAP && d.amount >= 1.0 {
-                        s.eco.timer += drill_rate(s.kind) * d.richness * TICK_DT;
+                        s.eco.timer += drill_rate(s.kind) * d.richness * powered * TICK_DT;
                         while s.eco.timer >= 1.0 && s.eco.out[k] < OUT_CAP && d.amount >= 1.0 {
                             s.eco.timer -= 1.0;
                             s.eco.out[k] += 1;
@@ -1348,7 +1354,7 @@ impl World {
                     let (o, a) = (Item::Ore as usize, Item::Ammo as usize);
                     if s.eco.store[o] > 0 && s.eco.out[a] < OUT_CAP {
                         s.eco.starved_t = 0.0;
-                        s.eco.timer += PLANT_RATE * TICK_DT;
+                        s.eco.timer += PLANT_RATE * powered * TICK_DT;
                         while s.eco.timer >= 1.0 && s.eco.store[o] > 0 && s.eco.out[a] < OUT_CAP {
                             s.eco.timer -= 1.0;
                             s.eco.store[o] -= 1;
@@ -1468,6 +1474,7 @@ impl World {
 
     fn factories(&mut self) {
         let debug = self.debug;
+        let powered = self.power.share(Tier::Production);
         let mut spawns: Vec<(UnitKind, V2, f32)> = Vec::new();
         for s in self.structures.iter_mut().flatten() {
             if s.kind.builds().is_empty() || !s.eco.built || s.eco.queue.is_empty() {
@@ -1484,7 +1491,7 @@ impl World {
                     continue;
                 }
             }
-            s.eco.queue_t += TICK_DT * if debug { 10.0 } else { 1.0 };
+            s.eco.queue_t += TICK_DT * powered * if debug { 10.0 } else { 1.0 };
             if s.eco.queue_t >= secs {
                 let kind = s.eco.queue.remove(0);
                 s.eco.queue_paid = false;
@@ -1500,6 +1507,7 @@ impl World {
     }
 
     fn statuses(&mut self) {
+        let power = self.power;
         let infinite = self.infinite_ammo;
         // Depots with crates in stock: guns in their reach are supplied.
         let stocked: Vec<V2> = self
@@ -1581,6 +1589,17 @@ impl World {
                 }
                 _ => Status::Ok,
             };
+            // Short of power: shown where it changes what the structure
+            // does (guns that fire ammunition do not need it).
+            let needs = match s.kind {
+                k if k.powered() || k == StructKind::Seismic => true,
+                StructKind::LaserField | StructKind::ArcField => true,
+                StructKind::MunitionsPlant => true,
+                k => k.mines().is_some() || !k.builds().is_empty(),
+            };
+            if e.status == Status::Ok && needs && power.share(crate::power::tier(s.kind)) < 0.995 {
+                e.status = Status::NoPower;
+            }
         }
         self.site_statuses();
     }

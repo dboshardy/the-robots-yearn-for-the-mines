@@ -415,6 +415,14 @@ impl World {
         if cr > crystals && !debug {
             return;
         }
+        let mw = crate::power::upgrade_load(s, what);
+        // Conveyors also run without power, so a line is never refused.
+        if !self.free_power() && s.kind != StructKind::Conveyor {
+            self.count_power();
+            if !self.power.fits(mw) {
+                return;
+            }
+        }
         if !debug {
             self.bank.crystals -= cr;
         }
@@ -527,6 +535,14 @@ impl World {
     pub fn refresh_mods(&mut self) {
         self.mods_dirty = false;
         let res = self.research.clone();
+        let powered = self.power.share(crate::power::Tier::Conveyor);
+        let (fast, tight) = {
+            let t = crate::tuning::get();
+            (
+                1.0 + (t.belt_powered_speed - 1.0) * powered,
+                1.0 + (t.belt_powered_gap - 1.0) * powered,
+            )
+        };
         for s in self.structures.iter_mut().flatten() {
             let frac = s.hp / s.max_hp();
             let up = bonus(s.level);
@@ -564,8 +580,8 @@ impl World {
                     m.hp = 1.0 + res.bonus(Research::BeltDurability);
                     let speed = 1.0 + bonus(s.speed_level) + res.bonus(Research::BeltSpeed);
                     if let Some(b) = s.eco.belt.as_mut() {
-                        b.speed = crate::economy::BELT_SPEED * speed;
-                        b.gap = ITEM_GAP / (1 + s.level) as f32;
+                        b.speed = crate::economy::BELT_SPEED * speed * fast;
+                        b.gap = ITEM_GAP * tight / (1 + s.level) as f32;
                     }
                 }
                 _ => {}
@@ -662,6 +678,7 @@ impl World {
             return;
         }
         let core = self.core_pos;
+        let powered = self.power.share(crate::power::Tier::Defense);
         let mut blasts: Vec<(WeaponKind, V2, V2, usize)> = Vec::new();
         let tick = self.tick;
         for s in self.structures.iter_mut().flatten() {
@@ -670,6 +687,11 @@ impl World {
                 continue;
             }
             if !s.mines.contains(&true) {
+                continue;
+            }
+            // Energy mines need power to go off.
+            let energy = matches!(s.kind, StructKind::LaserField | StructKind::ArcField);
+            if energy && powered < crate::power::MIN_SHARE {
                 continue;
             }
             let (spots, out) = if field {
@@ -706,11 +728,15 @@ impl World {
         }
         for (w, p, out, first) in blasts {
             let ws = w.stats();
+            let damage = match w {
+                WeaponKind::LaserMine | WeaponKind::ArcMine => ws.damage * powered,
+                _ => ws.damage,
+            };
             // A laser mine's beam hits the one that set it off.
             if ws.splash <= 0.0 && w != WeaponKind::Claymore {
                 let u = &mut self.units;
                 if first < u.len() {
-                    u.hurt(first, ws.damage, w);
+                    u.hurt(first, damage, w);
                     let y = self.terrain.height_at(p);
                     self.events.push(Event::Impact {
                         weapon: w,
@@ -743,7 +769,7 @@ impl World {
                 hit.push(j);
             });
             for j in hit {
-                u.hurt(j, ws.damage, w);
+                u.hurt(j, damage, w);
             }
             let at = if w == WeaponKind::Claymore {
                 p + out * 4.0
@@ -983,8 +1009,9 @@ mod tests {
         });
         run(&mut w, 0.2);
         let b = w.structure(belt).unwrap().eco.belt.as_ref().unwrap();
-        assert!((b.gap - ITEM_GAP / 2.0).abs() < 1e-5);
-        assert!((b.speed - crate::economy::BELT_SPEED * 1.15).abs() < 1e-4);
+        let t = crate::tuning::get();
+        assert!((b.gap - ITEM_GAP * t.belt_powered_gap / 2.0).abs() < 1e-5);
+        assert!((b.speed - crate::economy::BELT_SPEED * 1.15 * t.belt_powered_speed).abs() < 1e-4);
         let hub_at = V2::new(-12.0, -28.0);
         let hub = w.place(StructKind::Hub, hub_at, hub_at, 0.0).unwrap();
         run(&mut w, 0.1);

@@ -40,6 +40,16 @@ pub struct Tuning {
     pub struct_hp: [f32; StructKind::ALL.len()],
     pub struct_ore: [f32; StructKind::ALL.len()],
     pub struct_crystals: [f32; StructKind::ALL.len()],
+    /// MW each kind uses, and MW each generator supplies.
+    pub struct_mw: [f32; StructKind::ALL.len()],
+    pub struct_mw_out: [f32; StructKind::ALL.len()],
+    pub belt_mw_per_m: f32,
+    pub shock_wall_mw_per_m: f32,
+    pub laser_mine_mw: f32,
+    pub arc_mine_mw: f32,
+    /// Conveyors with full power: factor on speed and on the item gap.
+    pub belt_powered_speed: f32,
+    pub belt_powered_gap: f32,
     pub wall_ore_per_m: f32,
     pub belt_ore_per_m: f32,
     pub trench_ore_per_m: f32,
@@ -66,6 +76,14 @@ impl Tuning {
             struct_hp: StructKind::ALL.map(StructKind::default_max_hp),
             struct_ore: StructKind::ALL.map(StructKind::default_ore_cost),
             struct_crystals: StructKind::ALL.map(StructKind::default_crystal_cost),
+            struct_mw: StructKind::ALL.map(StructKind::default_power_load),
+            struct_mw_out: StructKind::ALL.map(StructKind::default_power_output),
+            belt_mw_per_m: crate::power::BELT_MW_PER_M,
+            shock_wall_mw_per_m: crate::power::SHOCK_WALL_MW_PER_M,
+            laser_mine_mw: crate::power::LASER_MINE_MW,
+            arc_mine_mw: crate::power::ARC_MINE_MW,
+            belt_powered_speed: crate::power::BELT_POWERED_SPEED,
+            belt_powered_gap: crate::power::BELT_POWERED_GAP,
             wall_ore_per_m: crate::structures::WALL_ORE_PER_M,
             belt_ore_per_m: crate::structures::BELT_ORE_PER_M,
             trench_ore_per_m: crate::structures::TRENCH_ORE_PER_M,
@@ -103,6 +121,16 @@ impl Tuning {
         s += &format!("mine_ore = {}\n", self.mine_ore);
         s += &format!("laser_mine_ore = {}\n", self.laser_mine_ore);
         s += &format!("arc_mine_ore = {}\n", self.arc_mine_ore);
+        s += "\n# Power, in megawatts (MW). MW per meter of conveyor line and of electrified\n";
+        s += "# wall, MW per energy mine. conveyor_speed and conveyor_gap: factors on belt\n";
+        s += "# speed and on the gap between items with full power (gap 0.2 to 1).\n";
+        s += "[power]\n";
+        s += &format!("conveyor_mw_per_m = {}\n", self.belt_mw_per_m);
+        s += &format!("electric_wall_mw_per_m = {}\n", self.shock_wall_mw_per_m);
+        s += &format!("laser_mine_mw = {}\n", self.laser_mine_mw);
+        s += &format!("arc_mine_mw = {}\n", self.arc_mine_mw);
+        s += &format!("conveyor_speed = {}\n", self.belt_powered_speed);
+        s += &format!("conveyor_gap = {}\n", self.belt_powered_gap);
         s += "\n# Combat robotics research at the Core. Level 1 unlocks scouts and\n";
         s += "# anti-swarm units, level 2 walkers, level 3 heavy walkers.\n";
         for (i, (o, c, t)) in self.robotics_cost.iter().enumerate() {
@@ -150,7 +178,8 @@ impl Tuning {
             s += &format!("sweep = {}\n", st.sweep);
         }
         s += "\n# Structures. hp, ore and crystals to build. Walls, conveyors, trenches and\n";
-        s += "# mine fields cost by length or mine count ([lines]).\n";
+        s += "# mine fields cost by length or mine count ([lines]). mw: power it uses;\n";
+        s += "# mw_out: power a generator supplies.\n";
         for k in StructKind::ALL {
             let i = k as usize;
             s += &format!("\n[structure.{}]\n", k.name());
@@ -158,6 +187,11 @@ impl Tuning {
             if !k.costs_by_line() {
                 s += &format!("ore = {}\n", self.struct_ore[i]);
                 s += &format!("crystals = {}\n", self.struct_crystals[i]);
+                if k.is_generator() {
+                    s += &format!("mw_out = {}\n", self.struct_mw_out[i]);
+                } else {
+                    s += &format!("mw = {}\n", self.struct_mw[i]);
+                }
             }
         }
         s
@@ -220,6 +254,7 @@ enum Section {
     Bad,
     Rules,
     Lines,
+    Power,
     Unit(UnitKind),
     Weapon(WeaponKind),
     Structure(StructKind),
@@ -232,6 +267,7 @@ impl Section {
         match head.split_once('.') {
             None if head == "rules" => Section::Rules,
             None if head == "lines" => Section::Lines,
+            None if head == "power" => Section::Power,
             Some(("unit", n)) => UnitKind::from_name(n).map_or(Section::Bad, Section::Unit),
             Some(("weapon", n)) => WeaponKind::ALL
                 .into_iter()
@@ -270,6 +306,20 @@ fn set(t: &mut Tuning, section: Section, key: &str, v: f32) -> Result<(), String
             "mine_ore" => t.mine_ore = v,
             "laser_mine_ore" => t.laser_mine_ore = v,
             "arc_mine_ore" => t.arc_mine_ore = v,
+            _ => return Err(unknown()),
+        },
+        Section::Power => match key {
+            "conveyor_mw_per_m" => t.belt_mw_per_m = v,
+            "electric_wall_mw_per_m" => t.shock_wall_mw_per_m = v,
+            "laser_mine_mw" => t.laser_mine_mw = v,
+            "arc_mine_mw" => t.arc_mine_mw = v,
+            "conveyor_speed" => t.belt_powered_speed = v,
+            "conveyor_gap" => {
+                if !(0.2..=1.0).contains(&v) {
+                    return Err("conveyor_gap: must be 0.2 to 1".into());
+                }
+                t.belt_powered_gap = v;
+            }
             _ => return Err(unknown()),
         },
         Section::Unit(k) => {
@@ -324,6 +374,8 @@ fn set(t: &mut Tuning, section: Section, key: &str, v: f32) -> Result<(), String
                 "hp" => t.struct_hp[i] = v.max(1.0),
                 "ore" if !k.costs_by_line() => t.struct_ore[i] = v,
                 "crystals" if !k.costs_by_line() => t.struct_crystals[i] = v,
+                "mw_out" if k.is_generator() => t.struct_mw_out[i] = v,
+                "mw" if !k.is_generator() && !k.costs_by_line() => t.struct_mw[i] = v,
                 "ore" | "crystals" => {
                     return Err(format!(
                         "{} costs by length or mine count: set it under [lines]",

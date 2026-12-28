@@ -668,6 +668,7 @@ pub fn step(world: &mut World) -> StageTimes {
 fn combat(world: &mut World, steered: &[Steer]) {
     // Melee strikes, in unit order.
     let mut melee_events = 0;
+    let powered = world.power.share(crate::power::Tier::Defense);
     for (i, s) in steered.iter().enumerate() {
         if s.hit == Strike::None {
             continue;
@@ -723,9 +724,11 @@ fn combat(world: &mut World, steered: &[Steer]) {
                 }
                 // An electrified wall shocks what strikes it.
                 if shock {
-                    world
-                        .units
-                        .hurt(i, WeaponKind::Shock.stats().damage, WeaponKind::Shock);
+                    world.units.hurt(
+                        i,
+                        WeaponKind::Shock.stats().damage * powered,
+                        WeaponKind::Shock,
+                    );
                 }
                 world.units.pos[i]
             }
@@ -803,7 +806,14 @@ fn combat(world: &mut World, steered: &[Steer]) {
                 Shooter::Structure(id) => {
                     let s = w.structure(id).expect("listed structure exists");
                     let weapon = s.kind.weapon().expect("listed structure is armed");
-                    let armed = w.infinite_ammo || s.eco.mag >= s.rounds_per_shot();
+                    let mut armed = w.infinite_ammo || s.eco.mag >= s.rounds_per_shot();
+                    let mut mods = s.mods;
+                    // Energy weapons fire as fast as their power allows.
+                    if s.kind.powered() {
+                        let share = w.power.share(crate::power::Tier::Defense);
+                        armed &= share >= crate::power::MIN_SHARE;
+                        mods.rate *= share.max(crate::power::MIN_SHARE);
+                    }
                     decide_fire(
                         w,
                         weapon,
@@ -815,7 +825,7 @@ fn combat(world: &mut World, steered: &[Steer]) {
                         (s.yaw, s.half_arc()),
                         armed,
                         &s.fire,
-                        s.mods,
+                        mods,
                     )
                 }
             })

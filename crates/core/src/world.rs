@@ -176,6 +176,8 @@ pub struct World {
     pub core_id: Option<u32>,
     /// Ore and crystals in the Core's store.
     pub bank: Bank,
+    /// Power supply, load and shortages.
+    pub power: crate::power::Power,
     /// Debug mode: endless resources, instant construction.
     pub debug: bool,
     /// Guns never run dry (tests and the fortress scene).
@@ -193,6 +195,16 @@ pub struct World {
     /// Serial generator for spawning. Per-unit randomness inside parallel
     /// stages uses [`crate::math::hash_unit`] instead.
     rng: Rng,
+}
+
+/// Mine spacing of a new field from a placement's `yaw` (meters; 0 for the
+/// default).
+fn field_spacing(yaw: f32) -> f32 {
+    if yaw > 0.0 {
+        yaw.clamp(MINE_SPACING_MIN, MINE_SPACING_MAX)
+    } else {
+        MINE_SPACING
+    }
 }
 
 impl World {
@@ -246,6 +258,7 @@ impl World {
                 ore: START_ORE,
                 crystals: 0.0,
             },
+            power: Default::default(),
             debug: false,
             infinite_ammo: false,
             links_dirty: false,
@@ -705,6 +718,22 @@ impl World {
             return Err(PlaceError::Occupied);
         }
         let (center, cells) = self.check_place(kind, a, b)?;
+        if !self.free_power() {
+            if kind.is_generator() && self.site_generator().is_some_and(|g| g != kind) {
+                return Err(PlaceError::WrongSite);
+            }
+            let mines = if kind.is_field() {
+                let (lo, hi) = field_rect(&self.terrain, a, b);
+                field_mines(lo, hi, field_spacing(yaw)).len()
+            } else {
+                0
+            };
+            let mw = crate::power::load_of(kind, 0.0, 1, crate::upgrades::Addon::None, mines);
+            self.count_power();
+            if !self.power.fits(mw) {
+                return Err(PlaceError::NoPower);
+            }
+        }
         if kind.on_ground() {
             return Ok(self.dig(kind, a, b, yaw, center, cells));
         }
@@ -788,11 +817,7 @@ impl World {
         if kind == StructKind::Trench {
             s.eco.cost = (a.dist(b) * crate::tuning::get().trench_ore_per_m).ceil();
         } else {
-            s.spacing = if yaw > 0.0 {
-                yaw.clamp(MINE_SPACING_MIN, MINE_SPACING_MAX)
-            } else {
-                MINE_SPACING
-            };
+            s.spacing = field_spacing(yaw);
             s.eco.cost = field_mines(a, b, s.spacing).len() as f32 * kind.mine_ore();
         }
         let ck = Arc::make_mut(&mut self.cell_kind);
@@ -884,8 +909,8 @@ impl World {
         Some(self.add_belt(plan, true))
     }
 
-    /// Lands the colony at a site: the Core, a large drill on the site's
-    /// deposit, a munitions plant, a small factory, two machine guns, the
+    /// Lands the colony at a site: the Core, a nuclear reactor, a large drill
+    /// on the site's deposit, a munitions plant, a small factory, two machine guns, the
     /// conveyors between them, and the crew. Starts the Hive's countdown.
     pub fn land(&mut self, site: usize) {
         if self.landed.is_some() || self.core_id.is_some() {
@@ -910,6 +935,9 @@ impl World {
         let g2 = c + fwd * 16.0 + side * 7.0;
         let mg1 = self.place_built(StructKind::MachineGun, g1, g1, face);
         let mg2 = self.place_built(StructKind::MachineGun, g2, g2, face);
+        let re_at = c - fwd * 31.0;
+        let _ = self.place_built(StructKind::Reactor, re_at, re_at, face);
+        self.power.metered = true;
         if let (Some(core), Some(drill), Some(plant), Some(mg1), Some(mg2)) =
             (core, drill, plant, mg1, mg2)
         {
@@ -937,6 +965,7 @@ impl World {
     pub fn build_fortress(&mut self) {
         use std::f32::consts::{FRAC_PI_2, TAU};
         self.infinite_ammo = true;
+        self.power.metered = false;
         if self.landed.is_none() && !self.map.sites.is_empty() {
             self.landed = Some(0);
         }
@@ -1008,6 +1037,7 @@ impl World {
     /// The milestone 7 test gun (see [`Command::TestGun`]). Returns its id.
     pub fn build_test_gun(&mut self, kind: StructKind, ammo: crate::weapons::Ammo) -> Option<u32> {
         kind.weapon()?;
+        self.power.metered = false;
         self.infinite_ammo = true;
         let f = self.toward_nest();
         let c = self.core_pos;
@@ -1032,6 +1062,7 @@ impl World {
     /// same line. Each gun takes the first free spot inward from its planned
     /// one.
     pub fn build_test_line(&mut self, energy: bool) {
+        self.power.metered = false;
         self.infinite_ammo = true;
         let c = self.core_pos;
         let f = self.toward_nest().angle();

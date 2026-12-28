@@ -322,11 +322,12 @@ impl World {
         }
 
         // Dig, detect, collapse, surface.
+        let sensing = self.power.share(crate::power::Tier::Defense) >= crate::power::SENSOR_SHARE;
         let sensors: Vec<V2> = self
             .structures
             .iter()
             .flatten()
-            .filter(|s| s.kind == StructKind::Seismic && s.eco.built)
+            .filter(|s| s.kind == StructKind::Seismic && s.eco.built && sensing)
             .map(|s| s.pos)
             .collect();
         let seed = self.seed;

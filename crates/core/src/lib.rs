@@ -23,6 +23,7 @@ pub mod kinds;
 pub mod map;
 pub mod math;
 pub mod mission;
+pub mod power;
 pub mod report;
 pub mod runner;
 pub mod sentry;

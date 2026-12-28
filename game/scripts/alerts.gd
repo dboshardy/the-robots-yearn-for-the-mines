@@ -29,6 +29,7 @@ const STRUCT_NAMES := {
 	"factory_large": "Large robotics factory", "seismic_sensor": "Seismic sensor",
 	"trench": "Trench", "mine_field": "Mine field",
 	"laser_field": "Laser mine field", "arc_field": "Electric mine field",
+	"reactor": "Nuclear reactor", "solar_array": "Solar array", "wind_turbine": "Wind turbine",
 	"lancer": "Lancer", "arc_projector": "Arc projector", "heavy_cannon": "Heavy cannon",
 	"gatling": "Gatling gun", "flamethrower": "Flamethrower",
 }
@@ -120,7 +121,25 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
+## True while the colony is short of power (one alert per shortage).
+var _short := false
+
+
+func _check_power() -> void:
+	var s := battle.stats() if battle else {}
+	if s.is_empty() or not enabled:
+		return
+	var share: PackedFloat32Array = s.power_share
+	# Conveyors losing speed alone is shown in the top bar only.
+	var short := minf(share[0], share[1]) < 0.995
+	if short and not _short and rig:
+		add("Power short: %s, build a generator (V, G)" % ("energy weapons and production slowed" if share[0] < 0.995 else "production slowed"),
+			rig.home, Color(1.0, 0.45, 0.35))
+	_short = short
+
+
 func _process(_delta: float) -> void:
+	_check_power()
 	if enabled:
 		queue_redraw()
 
