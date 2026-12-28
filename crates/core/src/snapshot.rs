@@ -495,7 +495,7 @@ fn belt_items(world: &World) -> Vec<f32> {
             let pp = s.a + d * it.prev;
             out.extend_from_slice(&[
                 p.x,
-                world.terrain.height_at(p),
+                crate::terrain::deck_at(&b.deck, b.len, it.pos),
                 p.y,
                 pp.x - p.x,
                 pp.y - p.y,

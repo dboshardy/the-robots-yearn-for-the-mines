@@ -49,6 +49,7 @@ static func parts_of(name: String) -> Array:
 		"betty": return betty()
 		"conveyor": return conveyor()
 		"belt": return belt()
+		"trestle": return trestle()
 		"hub": return hub()
 		"depot": return depot()
 		"drill_small": return drill_small()
@@ -613,6 +614,20 @@ static func belt() -> Array:
 		K.box(Vector3(1.0, 0.16, 0.1), Vector3(0, 0.36, 0.58), P.HAZARD),
 		K.box(Vector3(1.0, 0.16, 0.1), Vector3(0, 0.36, -0.58), P.HAZARD),
 	]
+
+
+## Conveyor scaffold, 1 m tall (scaled to the deck's clearance), across X:
+## two legs on pads, a cap beam under the deck and crossed braces.
+static func trestle() -> Array:
+	var parts := [
+		K.box(Vector3(0.18, 0.08, 1.5), Vector3(0, 0.96, 0), P.GUNMETAL_DARK),
+		K.box(Vector3(0.05, 1.25, 0.05), Vector3(0, 0.5, 0), P.HAZARD, Vector3(53, 0, 0)),
+		K.box(Vector3(0.05, 1.25, 0.05), Vector3(0, 0.5, 0), P.HAZARD, Vector3(-53, 0, 0)),
+	]
+	for side in [-1.0, 1.0]:
+		parts.append(K.box(Vector3(0.12, 1.0, 0.12), Vector3(0, 0.5, side * 0.62), P.GUNMETAL))
+		parts.append(K.box(Vector3(0.35, 0.06, 0.35), Vector3(0, 0.03, side * 0.62), P.CONCRETE))
+	return parts
 
 
 ## A faster belt: the plain belt with a chevron stripe in the middle.

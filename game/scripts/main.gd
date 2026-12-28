@@ -438,6 +438,7 @@ func _build_camera() -> void:
 	cam.fov = 45.0
 	cam.far = 1200.0
 	rig.add_child(cam)
+	rig.ground_height = func(x: float, z: float) -> float: return battle.height_at(x, z)
 	add_child(rig)
 
 

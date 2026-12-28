@@ -26,6 +26,10 @@ func _ready() -> void:
 	_apply()
 
 
+## Ground height at (x, z); the orbit point rides on the ground so hills
+## do not swallow the camera. Unset: stays at y = 0.
+var ground_height: Callable
+
 ## Where Home returns to (the Core once landed).
 var home := Vector3.ZERO
 
@@ -92,6 +96,13 @@ func _process(delta: float) -> void:
 		var h := _ground_per_pixel() * get_viewport().get_visible_rect().size.y
 		_pan(v.normalized() * h * pan_speed * delta)
 	distance = lerpf(distance, target_distance, 1.0 - exp(-12.0 * delta))
+	if ground_height.is_valid():
+		# Average a few points so small bumps do not shake the view.
+		var r := clampf(distance * 0.15, 4.0, 40.0)
+		var h := 0.0
+		for o in [Vector2.ZERO, Vector2(r, 0), Vector2(-r, 0), Vector2(0, r), Vector2(0, -r)]:
+			h += float(ground_height.call(position.x + o.x, position.z + o.y))
+		position.y = lerpf(position.y, h / 5.0, 1.0 - exp(-6.0 * delta))
 	_apply()
 
 

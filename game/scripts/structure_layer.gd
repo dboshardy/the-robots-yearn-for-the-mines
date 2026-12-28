@@ -219,18 +219,52 @@ func _belt_run(root: Node3D, a: Vector2, b: Vector2, steps: int, mat: Material, 
 		speed: int, over: Array = []) -> void:
 	var d := b - a
 	var length := d.length()
+	# The deck follows the ground but climbs and falls at most the core's
+	# deck grade; where the ground drops away it stays up on trestles.
+	var deck := battle.deck_profile(a.x, a.y, b.x, b.y)
+	steps = maxi(steps, deck.size() - 1)
+	var yaw := -atan2(d.y, d.x)
 	for k in steps:
-		var p0 := a + d * (float(k) / steps)
-		var p1 := a + d * (float(k + 1) / steps)
+		var t0 := float(k) / steps
+		var t1 := float(k + 1) / steps
+		var p0 := a + d * t0
+		var p1 := a + d * t1
 		var c := (p0 + p1) * 0.5
-		var y0 := battle.height_at(p0.x, p0.y) + _lift(over, length * float(k) / steps)
-		var y1 := battle.height_at(p1.x, p1.y) + _lift(over, length * float(k + 1) / steps)
+		var y0 := _deck_y(deck, t0) + _lift(over, length * t0)
+		var y1 := _deck_y(deck, t1) + _lift(over, length * t1)
 		# Faster belts carry a chevron stripe per speed level.
 		var mi := _mesh("belt" if speed == 0 else "belt_fast", mat)
 		mi.position = Vector3(c.x, (y0 + y1) * 0.5, c.y)
-		mi.rotation = Vector3(0, -atan2(d.y, d.x), atan2(y1 - y0, length / steps))
+		mi.rotation = Vector3(0, yaw, atan2(y1 - y0, length / steps))
 		mi.scale = Vector3(length / steps + 0.05, 1, 1)
 		root.add_child(mi)
+	# Trestles at every other deck sample (about 4 m apart) that stands
+	# clear of the ground.
+	for i in range(0, deck.size(), 2):
+		var t := float(i) / maxf(1.0, deck.size() - 1.0)
+		var p := a + d * t
+		var ground := battle.height_at(p.x, p.y)
+		var clear := deck[i] - ground
+		if clear < TRESTLE_MIN:
+			continue
+		var tr := _mesh("trestle", mat)
+		tr.position = Vector3(p.x, ground, p.y)
+		tr.rotation = Vector3(0, yaw, 0)
+		tr.scale = Vector3(1, clear, 1)
+		root.add_child(tr)
+
+
+## Deck clearance below which a conveyor lies on the ground, meters.
+const TRESTLE_MIN := 0.35
+
+
+## Deck height at fraction `t` (0..1) along a conveyor's deck profile.
+static func _deck_y(deck: PackedFloat32Array, t: float) -> float:
+	if deck.size() < 2:
+		return deck[0] if deck.size() == 1 else 0.0
+	var f := clampf(t, 0.0, 1.0) * (deck.size() - 1)
+	var i := mini(int(f), deck.size() - 2)
+	return lerpf(deck[i], deck[i + 1], f - i)
 
 
 const BRIDGE_HEIGHT := 1.4

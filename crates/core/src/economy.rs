@@ -299,6 +299,9 @@ pub struct Belt {
     pub moved: u16,
     pub rate: f32,
     pub stall: f32,
+    /// Deck heights along the belt (see `Terrain::deck_profile`): where
+    /// items ride, and how high the scaffolding stands.
+    pub deck: Vec<f32>,
 }
 
 impl Belt {
@@ -788,6 +791,7 @@ impl World {
             moved: 0,
             rate: 0.0,
             stall: 0.0,
+            deck: self.terrain.deck_profile(plan.a, plan.b),
         };
         let mut s = Structure::new(
             id,
