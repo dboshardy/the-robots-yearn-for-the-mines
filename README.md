@@ -371,6 +371,20 @@ battle starts from a random seed and a panel at the top lists the errors.
 - A depot's area shows UNDER CONSTRUCTION, NEEDS SUPPLY, or SELF-SUSTAINING
   (built, and ammunition arrives by conveyor or the stock is full).
 
+## Far-zoom icons
+
+Past about 200 m of camera distance, flat icons fade in over the models
+(`game/scripts/far_icons.gd`):
+
+- Defenses, cyan: circle = machine gun or Gatling, square = autocannon,
+  big square = heavy cannon, half circle = mortar, triangle =
+  flamethrower, diamond = lancer, diamond with a dot = arc projector.
+  Unbuilt ones are dimmed.
+- Colony units, green: chevron = walker, big chevron = heavy walker,
+  small square = anti-swarm, dot = scout, crew or builder.
+- Hive groups in sight, red: a circle sized by group size, with the count
+  for groups of 5 or more.
+
 ## Controls
 
 | Input | Action |

@@ -466,6 +466,13 @@ func _build_ui() -> void:
 	hud.restart_requested.connect(func() -> void: _start_battle(int(_args.get("threads", "0"))))
 	layer.add_child(hud)
 	layer.move_child(hud, 0)
+	# Far-zoom icons sit under the HUD and over the 3D view.
+	var icons := FarIcons.new()
+	icons.battle = battle
+	icons.structures = structures
+	icons.rig = rig
+	layer.add_child(icons)
+	layer.move_child(icons, 0)
 	var box := SelectBox.new()
 	layer.add_child(box)
 	layer.move_child(box, 0)
