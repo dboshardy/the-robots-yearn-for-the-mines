@@ -24,10 +24,11 @@ pub const TALUS: f32 = 4.0;
 /// Steepest ground slope, rise per meter (about 37 degrees).
 pub const MAX_SLOPE: f32 = 0.75;
 /// Conveyor decks are sampled every `DECK_STEP` meters and climb or fall
-/// at most `DECK_GRADE` meters per meter; where the ground drops faster,
-/// the deck stays up on scaffolding.
+/// at most `DECK_GRADE` meters per meter (35 degrees); where the ground is
+/// steeper they zigzag, turning up to `ZIGZAG_WIDTH` meters off the line.
 pub const DECK_STEP: f32 = 2.0;
-pub const DECK_GRADE: f32 = 0.22;
+pub const DECK_GRADE: f32 = 0.7;
+pub const ZIGZAG_WIDTH: f32 = 2.5;
 
 /// A ring segment of rock around a point, with passes cut through it.
 #[derive(Clone, Debug)]
@@ -140,53 +141,144 @@ fn smooth(e0: f32, e1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Deck height `d` meters along a conveyor of length `len` with deck
-/// profile `deck` (from [`Terrain::deck_profile`]).
-pub fn deck_at(deck: &[f32], len: f32, d: f32) -> f32 {
-    if deck.len() < 2 || len <= 0.0 {
-        return deck.first().copied().unwrap_or(0.0);
+/// A conveyor's deck: heights along the straight line from its start to its
+/// end, and the stretches where it zigzags sideways to keep its grade.
+#[derive(Clone, Debug, Default)]
+pub struct DeckPath {
+    /// Straight-line length, meters.
+    pub len: f32,
+    /// Deck heights every `len / (n - 1)` meters, both ends included.
+    pub heights: Vec<f32>,
+    pub zigzags: Vec<Zigzag>,
+}
+
+/// A stretch of conveyor that tacks from side to side: `legs` turns, each
+/// `width` meters to the side of the straight line, alternating.
+#[derive(Clone, Copy, Debug)]
+pub struct Zigzag {
+    /// Start and end, meters along the straight line.
+    pub s0: f32,
+    pub s1: f32,
+    pub legs: u32,
+    pub width: f32,
+}
+
+impl DeckPath {
+    /// Height and sideways offset (along `dir.perp()`) of the deck `s`
+    /// meters along the straight line.
+    pub fn point(&self, s: f32) -> (f32, f32) {
+        let h = &self.heights;
+        let y = if h.len() < 2 || self.len <= 0.0 {
+            h.first().copied().unwrap_or(0.0)
+        } else {
+            let f = (s / self.len).clamp(0.0, 1.0) * (h.len() - 1) as f32;
+            let i = (f as usize).min(h.len() - 2);
+            h[i] + (h[i + 1] - h[i]) * (f - i as f32)
+        };
+        let mut side = 0.0;
+        for z in &self.zigzags {
+            if s > z.s0 && s < z.s1 {
+                // Triangle wave: 0 at both ends, +-width at each turn.
+                let u = (s - z.s0) / (z.s1 - z.s0) * z.legs as f32;
+                let k = u.floor();
+                let f = u - k;
+                let sign = if (k as u32).is_multiple_of(2) { 1.0 } else { -1.0 };
+                side = sign * z.width * (1.0 - (2.0 * f - 1.0).abs());
+            }
+        }
+        (y, side)
     }
-    let f = (d / len).clamp(0.0, 1.0) * (deck.len() - 1) as f32;
-    let i = (f as usize).min(deck.len() - 2);
-    let t = f - i as f32;
-    deck[i] + (deck[i + 1] - deck[i]) * t
+
+    /// Points (s, side, y) where the deck bends: every height sample and
+    /// every zigzag turn, in order along the line.
+    pub fn polyline(&self) -> Vec<[f32; 3]> {
+        let n = self.heights.len().max(2) - 1;
+        let mut ss: Vec<f32> = (0..=n).map(|i| self.len * i as f32 / n as f32).collect();
+        for z in &self.zigzags {
+            for j in 0..z.legs {
+                ss.push(z.s0 + (z.s1 - z.s0) * (j as f32 + 0.5) / z.legs as f32);
+            }
+        }
+        ss.sort_by(f32::total_cmp);
+        ss.iter()
+            .map(|&s| {
+                let (y, side) = self.point(s);
+                [s, side, y]
+            })
+            .collect()
+    }
+
+    /// Meters the zigzags add to the conveyor over its straight length.
+    pub fn extra_length(&self) -> f32 {
+        let p = self.polyline();
+        let path: f32 = p
+            .windows(2)
+            .map(|w| {
+                let (ds, dl, dy) = (w[1][0] - w[0][0], w[1][1] - w[0][1], w[1][2] - w[0][2]);
+                (ds * ds + dl * dl + dy * dy).sqrt()
+            })
+            .sum();
+        let straight: f32 = p
+            .windows(2)
+            .map(|w| {
+                let (ds, dy) = (w[1][0] - w[0][0], w[1][2] - w[0][2]);
+                (ds * ds + dy * dy).sqrt()
+            })
+            .sum();
+        (path - straight).max(0.0)
+    }
 }
 
 impl Terrain {
-    /// Deck heights of a conveyor from `a` to `b`, sampled every
-    /// [`DECK_STEP`] meters (both ends included): the lowest profile that
-    /// never dips below the ground and never climbs or falls faster than
-    /// [`DECK_GRADE`]. Where it sits above the ground the conveyor stands
-    /// on scaffolding.
-    pub fn deck_profile(&self, a: V2, b: V2) -> Vec<f32> {
+    /// Deck of a conveyor from `a` to `b`: it lies on the ground, sampled
+    /// every [`DECK_STEP`] meters. Where the ground along the line is
+    /// steeper than [`DECK_GRADE`], the deck runs straight down (or up) that
+    /// stretch and zigzags sideways, with turns at most [`ZIGZAG_WIDTH`]
+    /// meters off the line, so every leg keeps to the grade.
+    pub fn deck_path(&self, a: V2, b: V2) -> DeckPath {
         let len = a.dist(b);
         let steps = ((len / DECK_STEP).ceil() as usize).max(1);
         let ds = len / steps as f32;
         let mut h: Vec<f32> = (0..=steps)
             .map(|i| self.height_at(a.lerp(b, i as f32 / steps as f32)))
             .collect();
-        let g = DECK_GRADE * ds;
-        for i in 1..h.len() {
-            h[i] = h[i].max(h[i - 1] - g);
+        let steep = |h: &[f32], i: usize| (h[i + 1] - h[i]).abs() > DECK_GRADE * ds + 1e-4;
+        let mut zigzags = Vec::new();
+        let mut i = 0;
+        while i < steps {
+            if !steep(&h, i) {
+                i += 1;
+                continue;
+            }
+            // A run of steep steps in one direction.
+            let up = h[i + 1] > h[i];
+            let mut j = i + 1;
+            while j < steps && steep(&h, j) && (h[j + 1] > h[j]) == up {
+                j += 1;
+            }
+            let d = (j - i) as f32 * ds;
+            let rise = (h[j] - h[i]).abs();
+            // Horizontal path the legs need, then turns to fit it.
+            let path = rise / DECK_GRADE;
+            let side = (path * path - d * d).max(0.0).sqrt();
+            let legs = ((side / (2.0 * ZIGZAG_WIDTH)).ceil() as u32).max(1);
+            zigzags.push(Zigzag {
+                s0: i as f32 * ds,
+                s1: j as f32 * ds,
+                legs,
+                width: side / (2.0 * legs as f32),
+            });
+            // An even climb or fall over the run.
+            for k in i + 1..j {
+                h[k] = h[i] + (h[j] - h[i]) * (k - i) as f32 / (j - i) as f32;
+            }
+            i = j;
         }
-        for i in (0..h.len() - 1).rev() {
-            h[i] = h[i].max(h[i + 1] - g);
+        DeckPath {
+            len,
+            heights: h,
+            zigzags,
         }
-        h
-    }
-
-    /// Meters of scaffolding under a conveyor from `a` to `b`: the summed
-    /// height of the deck above the ground at each sample, times the
-    /// sample spacing (square meters of trestle side).
-    pub fn scaffold(&self, a: V2, b: V2) -> f32 {
-        let deck = self.deck_profile(a, b);
-        let steps = deck.len() - 1;
-        let ds = a.dist(b) / steps.max(1) as f32;
-        deck.iter()
-            .enumerate()
-            .map(|(i, &y)| (y - self.height_at(a.lerp(b, i as f32 / steps.max(1) as f32))).max(0.0))
-            .sum::<f32>()
-            * ds
     }
 
     /// Final ground from the raw relief: rises toward rock (talus), then
@@ -681,24 +773,41 @@ mod tests {
     }
 
     #[test]
-    fn conveyor_deck_never_dips_below_ground_and_keeps_its_grade() {
+    fn conveyor_deck_keeps_to_35_degrees_and_zigzags_down_steep_ground() {
+        // Every leg of the deck, sideways turns included, keeps to the grade,
+        // and both ends sit on the ground.
+        let check = |t: &Terrain, a: V2, b: V2| {
+            let deck = t.deck_path(a, b);
+            let p = deck.polyline();
+            assert!((p[0][2] - t.height_at(a)).abs() < 1e-3);
+            assert!((p[p.len() - 1][2] - t.height_at(b)).abs() < 1e-3);
+            for w in p.windows(2) {
+                let (ds, dl, dy) = (w[1][0] - w[0][0], w[1][1] - w[0][1], w[1][2] - w[0][2]);
+                let run = (ds * ds + dl * dl).sqrt();
+                assert!(dy.abs() <= DECK_GRADE * run + 1e-3, "{w:?}");
+                assert!(w[1][1].abs() <= ZIGZAG_WIDTH + 1e-3);
+            }
+            deck
+        };
         let t = Terrain::generate(3, 300.0, V2::ZERO);
-        let (a, b) = (V2::new(-200.0, 80.0), V2::new(150.0, -120.0));
-        let deck = t.deck_profile(a, b);
-        let steps = deck.len() - 1;
-        let ds = a.dist(b) / steps as f32;
-        for (i, &y) in deck.iter().enumerate() {
-            let g = t.height_at(a.lerp(b, i as f32 / steps as f32));
-            assert!(y >= g - 1e-4);
+        check(&t, V2::new(-200.0, 80.0), V2::new(150.0, -120.0));
+        // A 20 m wall at 0.75 m per meter: the conveyor down it zigzags.
+        let mut wall = Terrain::flat(100.0);
+        let w = wall.n + 1;
+        for z in 0..w {
+            for x in 0..w {
+                let px = wall.corner_pos(x, z).x;
+                wall.ground[z * w + x] = -(px.clamp(0.0, 20.0)) * 0.75;
+            }
         }
-        for w in deck.windows(2) {
-            assert!((w[1] - w[0]).abs() <= DECK_GRADE * ds + 1e-4);
-        }
-        assert!(t.scaffold(a, b) >= 0.0);
+        let deck = check(&wall, V2::new(-20.0, 0.0), V2::new(40.0, 0.0));
+        assert_eq!(deck.zigzags.len(), 1);
+        assert!(deck.extra_length() > 0.0);
+        // Flat ground: a straight deck on the ground.
         let flat = Terrain::flat(100.0);
-        assert_eq!(flat.scaffold(V2::new(-50.0, 0.0), V2::new(50.0, 0.0)), 0.0);
-        let d = flat.deck_profile(V2::new(-50.0, 0.0), V2::new(50.0, 0.0));
-        assert_eq!(deck_at(&d, 100.0, 37.0), 0.0);
+        let d = check(&flat, V2::new(-50.0, 0.0), V2::new(50.0, 0.0));
+        assert!(d.zigzags.is_empty());
+        assert_eq!(d.point(37.0), (0.0, 0.0));
     }
 
     #[test]

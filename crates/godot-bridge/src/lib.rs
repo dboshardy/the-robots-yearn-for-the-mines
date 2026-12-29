@@ -183,17 +183,23 @@ impl Battle {
             .map_or(0.0, |r| r.terrain().height_at(V2::new(x, z)))
     }
 
-    /// Conveyor deck heights from (ax, az) to (bx, bz), one every
-    /// `DECK_STEP` meters, both ends included. The deck follows the ground
-    /// but climbs and falls at most `DECK_GRADE`; where it is above the
-    /// ground it stands on scaffolding.
+    /// Conveyor deck from (ax, az) to (bx, bz) as points where it bends:
+    /// 3 floats each (meters along the straight line, sideways offset to the
+    /// left of the direction of travel, height). The deck lies on the
+    /// ground and zigzags where the ground is steeper than 35 degrees.
     #[func]
-    fn deck_profile(&self, ax: f32, az: f32, bx: f32, bz: f32) -> PackedFloat32Array {
+    fn deck_path(&self, ax: f32, az: f32, bx: f32, bz: f32) -> PackedFloat32Array {
         self.runner
             .as_ref()
             .map_or_else(PackedFloat32Array::new, |r| {
-                r.terrain()
-                    .deck_profile(V2::new(ax, az), V2::new(bx, bz))
+                let p = r
+                    .terrain()
+                    .deck_path(V2::new(ax, az), V2::new(bx, bz))
+                    .polyline();
+                p.iter()
+                    .flatten()
+                    .copied()
+                    .collect::<Vec<f32>>()
                     .as_slice()
                     .into()
             })
@@ -890,7 +896,7 @@ impl Battle {
                 "ok" => true, "reason" => "",
                 "ax" => p.a.x, "az" => p.a.y, "bx" => p.b.x, "bz" => p.b.y,
                 "len" => p.len, "cost" => p.cost, "linked" => p.to != Link::None,
-                "scaffold" => r.terrain().scaffold(p.a, p.b),
+                "zigzag" => r.terrain().deck_path(p.a, p.b).extra_length(),
             },
             Err(e) => vdict! {
                 "ok" => false, "reason" => e.as_str(),
