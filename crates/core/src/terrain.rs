@@ -182,7 +182,11 @@ impl DeckPath {
                 let u = (s - z.s0) / (z.s1 - z.s0) * z.legs as f32;
                 let k = u.floor();
                 let f = u - k;
-                let sign = if (k as u32).is_multiple_of(2) { 1.0 } else { -1.0 };
+                let sign = if (k as u32).is_multiple_of(2) {
+                    1.0
+                } else {
+                    -1.0
+                };
                 side = sign * z.width * (1.0 - (2.0 * f - 1.0).abs());
             }
         }
