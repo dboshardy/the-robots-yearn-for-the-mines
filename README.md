@@ -375,6 +375,16 @@ battle starts from a random seed and a panel at the top lists the errors.
   - Drawn as a surface tinted by depth (the shader reads the ground
     heights), with foam at the shore; lake beds are darker; ice is pale
     blue. The minimap shows water blue and ice pale blue.
+- Forest: rainforest, temperate forest and tundra have trees (target cover
+  55%, 32% and 8%; about 27%, 17% and 5% after exclusions). A moisture map
+  (noise, low ground, nearness to water) picks the cells. No trees on rock,
+  water, slopes over 0.5, or within 6 m of a landing site, deposit or the
+  Hive area.
+  - Units in forest move at 70% speed. Trees do not block paths.
+  - Building on trees clears them (conveyors clear the cells along the run).
+  - Drawn as instanced trees, one per forest cell: conifers and broadleaf
+    (temperate), jungle trees and broadleaf (rainforest), small conifers
+    (tundra). The minimap shows forest dark green.
 - Terrain: hills, ridges and basins about 40 to 65 m from lowest to highest
   in the forests (about 12 to 30 m in the other biomes),
   with ground raised toward rock (talus) and no slope above 37 degrees

@@ -177,6 +177,22 @@ impl Battle {
             })
     }
 
+    /// 1 for each cell with trees when the map was made, n^2 values.
+    #[func]
+    fn terrain_trees(&self) -> PackedByteArray {
+        self.runner.as_ref().map_or_else(PackedByteArray::new, |r| {
+            r.terrain().trees.iter().map(|b| u8::from(*b)).collect()
+        })
+    }
+
+    /// 1 for each cell with trees now, n^2 values, row by row in z.
+    #[func]
+    fn trees(&self) -> PackedByteArray {
+        self.snap.as_ref().map_or_else(PackedByteArray::new, |s| {
+            s.trees.iter().map(|b| u8::from(*b)).collect()
+        })
+    }
+
     /// 1 for each cell under water or ice, n^2 values, row by row in z.
     #[func]
     fn terrain_wet(&self) -> PackedByteArray {
