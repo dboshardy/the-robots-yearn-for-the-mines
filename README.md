@@ -73,7 +73,8 @@ rebuild (`crates/core/src/tuning.rs`):
 
 - `[rules]`: ore for the Extraction victory; waves and the loss limit for
   Stability.
-- `[lines]`: ore per meter of walls, conveyors and trenches; ore per mine.
+- `[lines]`: ore per meter of walls, conveyors and trenches; ore per mine;
+  items per second small, medium and large turrets pass on.
 - `[unit.<kind>]`: speed, radius (at most 2.2), turn rate, hit points; for
   built units also ore, crystals, build time and magazine.
 - `[weapon.<kind>]`: range, minimum range, rate, damage, splash, projectile
@@ -234,7 +235,7 @@ battle starts from a random seed and a panel at the top lists the errors.
   60/s colossus). It flickers when hit and bursts when it goes down.
 - Lancer (B, L; 260 ore, 60 crystals): energy beam, 44 m, 160 damage, 0.8
   shots/s. Arc projector (B, P; 220 ore, 40 crystals): 32 m, 55 damage in
-  4 m, 1.2/s. Both need no ammunition and no conveyor. Heavy cannon (B, K;
+  4 m, 1.2/s. Both need no ammunition. Heavy cannon (B, K;
   450 ore): 50 m (6 m minimum), 450 damage in 2.5 m, 0.3/s; 120-round
   magazine, 10 rounds a shot, fed by conveyor like the other guns. All
   three take gun upgrades and fire orders. Lancer and arc projector levels
@@ -256,17 +257,18 @@ battle starts from a random seed and a panel at the top lists the errors.
   not, with the piece count and ore; R turns it a quarter turn; click
   places every piece that fits as a construction site (Shift-click keeps
   stamping). Walls go down first, then guns and buildings, then conveyors.
-  A stamped node that takes items and that no stamped conveyor feeds gets
-  a conveyor from the nearest node that can feed it, as in Auto placement.
+  Stamped nodes that the stamped conveyors do not join to the Core get a
+  conveyor to the nearest node that can feed them, as in Auto placement.
   Loaded ammunition is copied. The last copy is kept until the game closes.
 - Groups of structures: double-click a structure to take every built one
   of its kind on screen. Upgrades (U, D, Y), ammunition (W), free fire and
   hold fire then go to all of them; the panel shows how many.
-- Conveyor load overlay (L): each conveyor is colored by the items per
-  minute it delivers against the most it can carry (grey idle, blue to
+- Conveyor load overlay (L): each line of each conveyor is colored by the
+  items per minute it delivers against the most it can carry (grey idle, blue to
   green to orange at its limit) and red when items have waited at its end
   at least 30% of the last few seconds (backed up: whatever it feeds is
-  full). The five busiest are labeled. The conveyor panel shows the same
+  full). Arrowheads show which way each line
+  runs (amber ammunition, brown ore and crystals). The five busiest are labeled. The conveyor panel shows the same
   figures. At its limit: add a line (U) or speed (S); backed up: look
   downstream.
 - Production panel (P): last minute and total per statistic, a bar per
@@ -388,15 +390,43 @@ battle starts from a random seed and a panel at the top lists the errors.
   the deck is 0.35 m or more above the ground. The extra length of the
   zigzags (`zigzag` in the placement check, meters) is computed but costs
   nothing yet.
-- Conveyor crossings: a new conveyor that crosses a built one carrying the
-  same items joins it through an interleaver, a hub placed at the crossing
-  (paid from the store, built at once) that splits both lines so items pass
-  between them. A crossing of lines with different items, of lines from the
-  same node, or within 5 m of a line's end bridges over instead.
+- Conveyor lines (`crates/core/src/lines.rs`): every conveyor has two lines
+  side by side, one for ammunition and one for ore and crystals. Each
+  carries 4 items/s and backs up on its own. Each line runs whichever way
+  the network needs, so one chain of conveyors takes ammunition out and
+  brings ore back, and it does not matter which end was drawn first or where
+  the chain was started.
+  - Ammunition runs away from the munitions plants.
+  - Ore and crystals run from the drills to the Core by the shortest way.
+    Plants and depots get ore from the Core's store on the conveyors that
+    leaves free, otherwise from drills.
+  - A line runs one way at a time. A depot below half its ore target turns
+    the lines from the Core toward it until it is stocked. A munitions
+    plant beyond a drill line needs ore from a drill, or a second conveyor.
+  - When a line turns, items nothing ahead takes any more go back to the
+    Core's store (ammunition crates are dropped).
+- Turrets are conveyor nodes. All of them, the lancer and arc projector
+  included, pass on both lines. Size sets how much, per line (`[lines]` in
+  the tuning file), and how many conveyors join:
+  | Size | Turrets | Items/s per line | Conveyors |
+  |---|---|---|---|
+  | Small | machine gun, mortar | 4 | 4 |
+  | Medium | autocannon, Gatling gun, flamethrower, lancer, arc projector | 8 | 6 |
+  | Large | heavy cannon | 16 | 8 |
+- Conveyor ports have no direction: the Core takes 16 conveyors, a hub 6
+  (10, then 16 with upgrades), a munitions plant or depot 4, a large drill
+  2, a small or crystal drill 1.
+- Auto placement joins a drill to the nearest node that leads to the Core,
+  turrets included.
+- Conveyor crossings: a new conveyor that crosses a built one joins it
+  through an interleaver, a hub placed at the crossing (paid from the store,
+  built at once) that splits both conveyors so items pass between them. A
+  crossing of a conveyor with a filter set, of conveyors from the same node,
+  or within 5 m of a conveyor's end bridges over instead.
 - Depots fill from conveyors up to a target stock of ore and ammunition
   crates, and hand crates to guns within 32 m that fall below 70%.
-- Upgrades: guns and walls go to level 3, hubs to level 3 (5 then 8 ports
-  each way), conveyors to 4 parallel lines and speed 3. Each level adds
+- Upgrades: guns and walls go to level 3, hubs to level 3 (10 then 16
+  ports), conveyors to 4 times the items per line and speed 3. Each level adds
   15%, 40%, then 65% to the stats it raises. Crystals are paid when the
   upgrade is ordered; a builder carries the kit in, then the ore is drawn
   like a construction site's.

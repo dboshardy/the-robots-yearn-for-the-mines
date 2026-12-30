@@ -13,10 +13,10 @@ const SAVE := "user://tutorial.cfg"
 ## [title, text, what finishes it ("" = the Next button)].
 const STEPS := [
 	["Expand your defense",
-		"Ore pays for everything and the Core stores it. Conveyors carry ore, crystals and shells between buildings. A site joined to the Core by conveyor builds from the Core's store, however far out it is.",
+		"Ore pays for everything and the Core stores it. Every conveyor has two lines, one for shells and one for ore and crystals, and guns pass both on. A site joined to the Core by conveyor builds from the Core's store, however far out it is.",
 		""],
 	["1. Mine more ore",
-		"Press V, then S (Small drill), and click on an ore deposit: the orange rocks in a brown ring. Keep Tab on Auto: a conveyor to the nearest building is laid with it.",
+		"Press V, then S (Small drill), and click on an ore deposit: the orange rocks in a brown ring. Keep Tab on Auto: a conveyor to the nearest building or gun is laid with it.",
 		"drill"],
 	["2. Push out with a hub",
 		"Press B, then H (Hub). Place it 50 to 60 m from the Core, toward where the Hive comes from. Auto joins it to the network, so it builds from the Core's store.",
@@ -28,7 +28,7 @@ const STEPS := [
 		"Press B, then W (Wall). Drag from the gun outward. A wall whose end touches a joined gun builds from the Core's store. Walls slow the Hive while the guns fire.",
 		"wall"],
 	["Keep going",
-		"Repeat: hub, guns, walls, each joined by conveyor. Two conveyors that cross and carry the same items join through a hub; others bridge over. Depots (B, D) hold ore far out. Hold 10,000 ore at once to win. F1 shows this guide again.",
+		"Repeat: hub, guns, walls, each joined by conveyor. Chain conveyors from gun to gun and on to a drill: shells go out and ore comes back on the same chain. Conveyors that cross join through a hub. Depots (B, D) hold ore far out. Hold 10,000 ore at once to win. F1 shows this guide again.",
 		""],
 ]
 
@@ -38,7 +38,7 @@ const FULL_STEPS := [
 		"This is the Core: it stores ore and its loss ends the battle. The Hive lands its first wave in 8 minutes. Pan with the arrow keys or the screen edges, zoom with the wheel, rotate with [ and ]. Home resets the camera. Esc pauses.",
 		""],
 	["1. Mine more ore",
-		"Press V, then S (Small drill), and click on an ore deposit: the orange rocks in a brown ring. Keep Tab on Auto: a conveyor to the nearest building is laid with it. Crew walk out and build it.",
+		"Press V, then S (Small drill), and click on an ore deposit: the orange rocks in a brown ring. Keep Tab on Auto: a conveyor to the nearest building or gun is laid with it. Crew walk out and build it.",
 		"drill"],
 	["2. Push out with a hub",
 		"Press B, then H (Hub). Place it in one of the two passes through the rock ring, toward the red Hive area on the minimap. Auto joins it to the network, so it builds from the Core's store.",
