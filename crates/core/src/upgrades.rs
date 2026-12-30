@@ -334,12 +334,12 @@ pub fn upgrade_cost_for(
     }
 }
 
-/// Ports (in, out) of a hub at a level.
-pub fn hub_ports(level: u8) -> (usize, usize) {
+/// Conveyors a hub takes at a level.
+pub fn hub_ports(level: u8) -> usize {
     match level {
-        0 => (3, 3),
-        1 => (5, 5),
-        _ => (8, 8),
+        0 => 6,
+        1 => 10,
+        _ => 16,
     }
 }
 
@@ -988,7 +988,7 @@ mod tests {
         let hub_at = V2::new(-12.0, -28.0);
         let hub = w.place(StructKind::Hub, hub_at, hub_at, 0.0).unwrap();
         run(&mut w, 0.1);
-        assert_eq!(w.structure(hub).unwrap().ports(), (3, 3));
+        assert_eq!(w.structure(hub).unwrap().ports(), 6);
         for _ in 0..3 {
             w.apply(&Command::Upgrade {
                 id: hub,
@@ -996,7 +996,7 @@ mod tests {
             });
             run(&mut w, 0.1);
         }
-        assert_eq!(w.structure(hub).unwrap().ports(), (8, 8));
+        assert_eq!(w.structure(hub).unwrap().ports(), 16);
     }
 
     /// A built wall across x = 58 from z -20 to 20, with an add-on, in a

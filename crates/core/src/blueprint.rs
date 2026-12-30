@@ -163,25 +163,23 @@ impl World {
         n
     }
 
-    /// Like Auto placement: every stamped node that takes items and no
-    /// stamped conveyor feeds (drills: that nothing takes from) gets a
-    /// conveyor from the nearest node that can feed it.
+    /// Like Auto placement: stamped nodes that the stamped conveyors do not
+    /// join to the Core get a conveyor to the nearest node that can feed
+    /// them (drills: that passes their ore on). One is enough for a group
+    /// joined among itself.
     fn link_stamped(&mut self, placed: &[u32]) {
         for &id in placed {
             let Some(s) = self.structure(id) else {
                 continue;
             };
-            let (ins, outs) = s.kind.ports();
-            let drill = s.kind.mines().is_some();
-            let unfed = if drill {
-                outs > 0 && s.eco.outs.is_empty()
-            } else {
-                ins > 0 && s.eco.ins.is_empty() && s.kind != StructKind::Conveyor
-            };
-            if !unfed || s.kind.on_ground() {
+            let (kind, pos) = (s.kind, s.pos);
+            if kind.ports() == 0 {
                 continue;
             }
-            let (kind, pos) = (s.kind, s.pos);
+            self.recompute_net();
+            if self.on_net(id) {
+                continue;
+            }
             let views: Vec<StructView> = self.views().into_iter().filter(|v| v.id != id).collect();
             let Some(plan) =
                 crate::economy::plan_link(&self.terrain, &self.cell_kind, &views, kind, pos)

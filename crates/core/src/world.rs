@@ -456,6 +456,7 @@ impl World {
                     if st.kind == StructKind::Depot {
                         st.eco.target[crate::economy::Item::Ore as usize] = *ore;
                         st.eco.target[crate::economy::Item::Ammo as usize] = *ammo;
+                        self.links_dirty = true;
                     }
                 }
             }

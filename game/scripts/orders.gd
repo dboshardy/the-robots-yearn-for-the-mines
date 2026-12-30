@@ -283,7 +283,7 @@ func _upgrade_card(r: Dictionary, out: Array) -> void:
 		"wall":
 			level_tip = "Level %d of 3: more health and armor." % (int(r.level) + 1)
 		"hub":
-			level_tip = "Level %d of 3: more ports (5 in and out, then 8)." % (int(r.level) + 2)
+			level_tip = "Level %d of 3: more conveyor ports (10, then 16)." % (int(r.level) + 2)
 		"conveyor":
 			level_tip = "Add a parallel line: carries more items (line %d of 4)." % (int(r.level) + 2)
 	if level_tip != "":

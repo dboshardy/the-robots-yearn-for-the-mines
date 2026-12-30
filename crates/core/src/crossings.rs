@@ -1,8 +1,8 @@
-//! Conveyor crossings. A new conveyor that crosses a built one carrying the
-//! same items joins it through an interleaver: a hub placed at the crossing
-//! that splits both lines, so items pass between the branches. Lines that
-//! carry different items, or cross too close to an end, bridge over each
-//! other and stay separate.
+//! Conveyor crossings. Every conveyor has an ammunition line and a resource
+//! line, so a new one that crosses a built one joins it through an
+//! interleaver: a hub placed at the crossing that splits both conveyors, so
+//! items pass between the branches. A conveyor with a filter set, or one
+//! crossed too close to an end, is bridged over and stays separate.
 
 use crate::economy::{plan_belt, BeltItem, BeltPlan, Link};
 use crate::math::V2;
@@ -24,22 +24,9 @@ pub fn seg_cross(a: V2, b: V2, c: V2, d: V2) -> Option<(f32, f32)> {
 }
 
 impl World {
-    /// Items a link sends: a node's own output and what it passes on, or
-    /// what a conveyor carries.
-    fn cargo(&self, l: Link) -> u8 {
-        match l {
-            Link::Node(n) | Link::Belt(n) => self.structure(n).map_or(0, |s| s.eco.provides),
-            Link::None => 0,
-        }
-    }
-
-    /// The first built conveyor `plan` crosses that carries what the new
-    /// one will, with room for an interleaver: (conveyor, crossing point).
+    /// The first built conveyor `plan` crosses that has no filter set, with
+    /// room for an interleaver: (conveyor, crossing point).
     fn interleave_at(&self, plan: &BeltPlan) -> Option<(u32, V2)> {
-        let mine = self.cargo(plan.from);
-        if mine == 0 {
-            return None;
-        }
         let h = StructKind::Hub.footprint() as f32 * crate::terrain::NAV_CELL * 0.5;
         let room = h + WALL_MIN + 1.0;
         let mut best: Option<(f32, u32, V2)> = None;
@@ -67,7 +54,8 @@ impl World {
             let Some((t, _)) = seg_cross(plan.a, plan.b, s.a, s.b) else {
                 continue;
             };
-            if s.eco.provides != mine {
+            // A new conveyor carries everything; a filtered one stays apart.
+            if s.eco.block != 0 {
                 continue;
             }
             let p = plan.a.lerp(plan.b, t);
@@ -92,7 +80,7 @@ impl World {
         (free && (self.debug || self.bank.ore >= ore)).then_some((id, p))
     }
 
-    /// Lays `plan`, joining a crossed line of the same cargo through an
+    /// Lays `plan`, joining a crossed conveyor through an
     /// interleaver when there is room. Returns the new conveyor (the half
     /// that starts where the plan starts).
     pub(crate) fn lay_belt(&mut self, plan: BeltPlan) -> u32 {
@@ -162,16 +150,29 @@ impl World {
         let (Some(ob), Some(b)) = (o.eco.belt.as_ref(), s.eco.belt.as_mut()) else {
             return;
         };
-        let len = b.len;
-        b.items = ob
-            .items
-            .iter()
-            .filter(|it| it.pos >= from && it.pos < to)
-            .map(|it| BeltItem {
-                kind: it.kind,
-                pos: (it.pos - from).clamp(0.0, len),
-                prev: (it.prev - from).clamp(0.0, len),
-            })
-            .collect();
+        let (len, olen) = (b.len, ob.len);
+        for (new, old) in b.lines.iter_mut().zip(&ob.lines) {
+            new.flow = old.flow;
+            // Positions count from where the line runs from.
+            let along = |p: f32| if old.flow < 0 { olen - p } else { p };
+            let back = |p: f32| {
+                let at = (p - from).clamp(0.0, len);
+                if old.flow < 0 {
+                    len - at
+                } else {
+                    at
+                }
+            };
+            new.items = old
+                .items
+                .iter()
+                .filter(|it| along(it.pos) >= from && along(it.pos) < to)
+                .map(|it| BeltItem {
+                    kind: it.kind,
+                    pos: back(along(it.pos)),
+                    prev: back(along(it.prev)),
+                })
+                .collect();
+        }
     }
 }

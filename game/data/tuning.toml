@@ -21,6 +21,11 @@ trench_ore_per_m = 2
 mine_ore = 10
 laser_mine_ore = 30
 arc_mine_ore = 20
+# Items a second a turret passes on, on its ammunition line and on its
+# resource line, by turret size. A plain conveyor line carries 4.
+small_turret_rate = 4
+medium_turret_rate = 8
+large_turret_rate = 16
 
 # Combat robotics research at the Core. Level 1 unlocks scouts and
 # anti-swarm units, level 2 walkers, level 3 heavy walkers.

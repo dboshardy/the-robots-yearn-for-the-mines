@@ -1,10 +1,13 @@
 //! Resources, conveyors, production, construction and the crew who build.
 //!
 //! Ore, crystals and ammunition move as single items on conveyors. A
-//! conveyor is a straight, directed belt from one node (a building, hub or
-//! turret) or belt end to another. Items keep a minimum gap, so a belt
+//! conveyor is a straight belt from one node (a building, hub or turret) or
+//! belt end to another. It has two lines side by side: one for ammunition,
+//! one for ore and crystals. Each runs whichever way the network needs (see
+//! `lines`) and backs up on its own. Items keep a minimum gap, so a line
 //! carries at most `BELT_SPEED / ITEM_GAP` items a second and backs up when
-//! the far end does not take them.
+//! the far end does not take them. Turrets pass both lines on; how many
+//! items a second depends on the turret's size.
 //!
 //! Routing has no rules yet: each belt knows which item kinds something
 //! downstream can use (`wants`) and which kinds something upstream can send
@@ -51,7 +54,24 @@ impl Item {
     pub fn bit(self) -> u8 {
         1 << self as u8
     }
+
+    /// The conveyor line it rides on.
+    pub fn line(self) -> usize {
+        match self {
+            Item::Ammo => LINE_AMMO,
+            Item::Ore | Item::Crystal => LINE_RES,
+        }
+    }
 }
+
+/// Lines on every conveyor: ammunition, and resources (ore and crystals).
+pub const LINES: usize = 2;
+pub const LINE_AMMO: usize = 0;
+pub const LINE_RES: usize = 1;
+/// Item bits each line carries.
+pub const LINE_BITS: [u8; LINES] = [AMMO, ORE | CRYSTAL];
+/// How far each line runs from the middle of the belt, meters.
+pub const LINE_OFFSET: f32 = 0.28;
 
 /// Belt speed, meters per second.
 pub const BELT_SPEED: f32 = 2.0;
@@ -65,7 +85,7 @@ pub const REPAIR_RATE: f32 = 40.0;
 pub const REPAIR_ORE_PER_HP: f32 = 0.05;
 /// Ore in the Core's store when the colony lands.
 pub const START_ORE: f32 = 1500.0;
-/// Items a hub or turret holds while passing them on.
+/// Items per line a hub or turret holds while passing them on.
 const FORWARD_CAP: u16 = 4;
 /// Items a producer holds before its output is blocked.
 const OUT_CAP: u16 = 10;
@@ -280,25 +300,73 @@ pub struct BeltItem {
     pub prev: f32,
 }
 
+/// One of a conveyor's two lines.
 #[derive(Clone, Debug, Default)]
-pub struct Belt {
-    pub from: Link,
-    pub to: Link,
-    pub len: f32,
-    /// Front (closest to the end) first.
+pub struct Line {
+    /// 1 runs from the conveyor's start to its end, -1 back; 0 not in use.
+    pub flow: i8,
+    /// Set when the direction changed and strays are not cleared yet.
+    pub turned: bool,
+    /// Front (closest to where it runs to) first; positions count from
+    /// where the line runs from.
     pub items: VecDeque<BeltItem>,
     /// The front item is at the end and was not taken.
     pub stalled: bool,
-    /// Meters per second, and the gap between items (smaller with
-    /// parallel lines).
-    pub speed: f32,
-    pub gap: f32,
     /// Items delivered since the last rate update, items per minute
     /// delivered (smoothed over about 5 s), and the share of recent time
     /// the front item waited at the end (smoothed the same way).
     pub moved: u16,
     pub rate: f32,
     pub stall: f32,
+}
+
+impl Line {
+    /// Turns the line to run `flow` on a conveyor `len` meters long; items
+    /// on it stay where they are.
+    pub(crate) fn set_flow(&mut self, flow: i8, len: f32) {
+        if flow == self.flow {
+            return;
+        }
+        if (flow < 0) != (self.flow < 0) {
+            self.items = self
+                .items
+                .iter()
+                .rev()
+                .map(|it| BeltItem {
+                    kind: it.kind,
+                    pos: len - it.pos,
+                    prev: len - it.pos,
+                })
+                .collect();
+        }
+        self.flow = flow;
+        self.turned = true;
+    }
+
+    fn can_insert(&self, gap: f32) -> bool {
+        self.flow != 0 && self.items.back().is_none_or(|it| it.pos >= gap)
+    }
+
+    fn push(&mut self, kind: Item) {
+        self.items.push_back(BeltItem {
+            kind,
+            pos: 0.0,
+            prev: 0.0,
+        });
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Belt {
+    pub from: Link,
+    pub to: Link,
+    pub len: f32,
+    /// Ammunition and resources (`LINE_AMMO`, `LINE_RES`).
+    pub lines: [Line; LINES],
+    /// Meters per second, and the gap between items on a line (smaller with
+    /// parallel belts).
+    pub speed: f32,
+    pub gap: f32,
     /// Deck along the belt (see `Terrain::deck_path`): the height and
     /// sideways zigzag where items ride.
     pub deck: crate::terrain::DeckPath,
@@ -309,13 +377,18 @@ impl Belt {
         (self.len / self.gap).floor() as usize + 1
     }
 
-    /// Most items per minute the belt can carry at its speed and lines.
+    /// Most items per minute each line can carry.
     pub fn max_rate(&self) -> f32 {
         self.speed / self.gap * 60.0
     }
 
-    fn can_insert(&self) -> bool {
-        self.items.back().is_none_or(|it| it.pos >= self.gap)
+    /// Where a line runs from and to; None when it is not in use.
+    fn ends(&self, line: usize) -> Option<(Link, Link)> {
+        match self.lines[line].flow {
+            0 => None,
+            f if f > 0 => Some((self.from, self.to)),
+            _ => Some((self.to, self.from)),
+        }
     }
 }
 
@@ -334,17 +407,25 @@ pub struct Eco {
     pub store: [u16; ITEMS],
     /// Items waiting to leave per kind.
     pub out: [u16; ITEMS],
-    /// Conveyors entering and leaving.
+    /// Conveyors whose end and start is here. Their lines run either way.
     pub ins: Vec<u32>,
     pub outs: Vec<u32>,
-    /// Round robin over `outs`.
-    pub rr: u32,
+    /// Round robin over the conveyors, per line.
+    pub rr: [u32; LINES],
+    /// Turrets: items per line it may pass on now (see
+    /// `StructKind::line_rate`).
+    pub pass: [f32; LINES],
     /// Production progress.
     pub timer: f32,
     pub status: Status,
     /// Item bits something downstream can use / upstream can send.
     pub wants: u8,
     pub provides: u8,
+    /// Item bits something downstream other than the Core uses: what the
+    /// Core sends ore from its store for.
+    pub draws: u8,
+    /// Item bits that can be had here if something asks for them.
+    pub reach: u8,
     pub belt: Option<Box<Belt>>,
     /// Factory build queue, and progress on its first entry.
     pub queue: Vec<UnitKind>,
@@ -368,6 +449,9 @@ pub struct Eco {
     pub target: [u16; ITEMS],
     /// Depots: item bits wanted now (below target).
     pub hungry: u8,
+    /// Depots: ore fell below half its target and is not back at it yet;
+    /// the Core's lines turn toward it (see `lines`).
+    pub low: bool,
     /// Core and depots: the state of their area.
     pub site: SiteStatus,
 }
@@ -383,11 +467,11 @@ impl Eco {
 }
 
 /// Item bits a node uses itself.
-fn consumes(kind: StructKind) -> u8 {
+pub(crate) fn consumes(kind: StructKind) -> u8 {
     match kind {
         StructKind::Core => ORE | CRYSTAL,
         StructKind::MunitionsPlant => ORE,
-        k if k.weapon().is_some() => AMMO,
+        k if k.weapon().is_some() && !k.powered() => AMMO,
         _ => 0,
     }
 }
@@ -404,7 +488,7 @@ fn produces(kind: StructKind) -> u8 {
 }
 
 /// Nodes that pass on what they do not use.
-fn forwards(kind: StructKind) -> bool {
+pub(crate) fn forwards(kind: StructKind) -> bool {
     matches!(kind, StructKind::Core | StructKind::Hub | StructKind::Depot)
         || kind.weapon().is_some()
 }
@@ -425,6 +509,15 @@ fn hunger(e: &Eco) -> u8 {
         h |= AMMO;
     }
     h
+}
+
+/// Items of one line a node holds to pass on.
+fn held(e: &Eco, line: usize) -> u16 {
+    Item::ALL
+        .iter()
+        .filter(|it| it.line() == line)
+        .map(|it| e.out[*it as usize])
+        .sum()
 }
 
 pub fn is_worker(kind: UnitKind) -> bool {
@@ -529,10 +622,10 @@ pub fn port_point(views: &[StructView], kind: StructKind, center: V2, toward: V2
     best.map_or(mid, |(_, p)| p)
 }
 
-/// Resolves a conveyor from `a` to `b`. The start must be on a building
-/// with a free output port or at the end of a conveyor that leads nowhere;
-/// the end may be on a building with a free input, at the start of a
-/// conveyor fed by nothing, or open ground (to continue from later).
+/// Resolves a conveyor between `a` and `b`. One end must be on a building
+/// with a free port or at the end of a conveyor that leads nowhere; the
+/// other may be too, or on open ground (to continue from later). Its lines
+/// find their own directions, so which end comes first does not matter.
 pub fn plan_belt(
     t: &Terrain,
     cell_kind: &[u8],
@@ -540,8 +633,33 @@ pub fn plan_belt(
     a: V2,
     b: V2,
 ) -> Result<BeltPlan, PlaceError> {
+    // Drawn from open ground, or onto the loose end of a conveyor: the same
+    // conveyor laid from the other end.
+    let loose = |p: V2| {
+        node_at(views, p).is_none()
+            && views.iter().any(|v| {
+                v.kind == StructKind::Conveyor
+                    && v.end_free
+                    && V2::new(v.b[0], v.b[1]).dist(p) <= BELT_SNAP
+            })
+    };
+    let node = |p: V2| node_at(views, p).is_some();
+    if (loose(b) && !loose(a)) || (node(b) && !node(a) && !loose(a)) {
+        plan_belt_from(t, cell_kind, views, b, a)
+    } else {
+        plan_belt_from(t, cell_kind, views, a, b)
+    }
+}
+
+fn plan_belt_from(
+    t: &Terrain,
+    cell_kind: &[u8],
+    views: &[StructView],
+    a: V2,
+    b: V2,
+) -> Result<BeltPlan, PlaceError> {
     let (a, from, from_kind) = if let Some(v) = node_at(views, a) {
-        if v.free_out == 0 {
+        if v.free_ports == 0 {
             return Err(PlaceError::NoPort);
         }
         (V2::new(v.pos[0], v.pos[2]), Link::Node(v.id), Some(v.kind))
@@ -563,7 +681,7 @@ pub fn plan_belt(
         if Link::Node(v.id) == from {
             return Err(PlaceError::TooShort);
         }
-        if v.free_in == 0 {
+        if v.free_ports == 0 {
             return Err(PlaceError::NoPort);
         }
         (V2::new(v.pos[0], v.pos[2]), Link::Node(v.id), Some(v.kind))
@@ -655,8 +773,8 @@ pub fn plan_link(
     kind: StructKind,
     pos: V2,
 ) -> Option<BeltPlan> {
-    let (ins, outs) = kind.ports();
-    if ins == 0 && outs == 0 {
+    let ports = kind.ports();
+    if ports == 0 {
         return None;
     }
     let mut all: Vec<StructView> = views.to_vec();
@@ -666,8 +784,7 @@ pub fn plan_link(
         pos: [pos.x, 0.0, pos.y],
         a: [pos.x, pos.y],
         b: [pos.x, pos.y],
-        free_in: ins as u8,
-        free_out: outs as u8,
+        free_ports: ports as u8,
         ..StructView::default()
     };
     all.push(me);
@@ -678,28 +795,40 @@ pub fn plan_link(
             StructKind::MunitionsPlant => ORE,
             StructKind::Hub => ORE | AMMO | CRYSTAL,
             StructKind::Depot => ORE | AMMO,
+            // Energy turrets take nothing: they join to pass items on.
+            k if k.powered() => ALL_ITEMS,
             _ => AMMO,
         })
     };
-    let mut cands: Vec<&StructView> = views
+    // Best first: nodes that can send what it needs (for drills: that pass
+    // ore on to the Core), then others joined to the Core, then any that
+    // passes items on (an outpost not joined yet). Then the nearest.
+    let rank = |v: &StructView| -> Option<u8> {
+        let passes = forwards(v.kind);
+        match need {
+            Some(bits) if (v.reach | produces(v.kind)) & bits != 0 => Some(0),
+            None if passes && v.built && v.on_net => Some(0),
+            _ if passes && v.on_net => Some(1),
+            _ if passes => Some(2),
+            None if consumes(v.kind) & ORE != 0 => Some(3),
+            _ => None,
+        }
+    };
+    let far = WALL_MAX + 2.0 * half_side(StructKind::Core);
+    let mut cands: Vec<(u8, f32, &StructView)> = views
         .iter()
-        .filter(|v| v.kind != StructKind::Conveyor && v.kind != StructKind::Wall)
-        .filter(|v| !v.kind.on_ground())
-        .filter(|v| match need {
-            // Feeds the new node: a free output and something to send.
-            Some(bits) => {
-                v.free_out > 0 && (v.provides & bits != 0 || produces(v.kind) & bits != 0)
-            }
-            // Takes a drill's output.
-            None => v.free_in > 0 && (consumes(v.kind) & ORE != 0 || v.kind == StructKind::Hub),
+        .filter(|v| v.free_ports > 0)
+        .filter_map(|v| {
+            let d = V2::new(v.pos[0], v.pos[2]).dist(pos);
+            (d <= far).then_some((rank(v)?, d, v))
         })
         .collect();
     cands.sort_by(|x, y| {
-        let dx = V2::new(x.pos[0], x.pos[2]).dist2(pos);
-        let dy = V2::new(y.pos[0], y.pos[2]).dist2(pos);
-        dx.total_cmp(&dy).then(x.id.cmp(&y.id))
+        x.0.cmp(&y.0)
+            .then(x.1.total_cmp(&y.1))
+            .then(x.2.id.cmp(&y.2.id))
     });
-    for v in cands.into_iter().take(6) {
+    for (_, _, v) in cands.into_iter().take(12) {
         let other = V2::new(v.pos[0], v.pos[2]);
         let (a, b) = if need.is_some() {
             (other, pos)
@@ -728,12 +857,24 @@ impl World {
             .map(|s| &mut s.eco)
     }
 
-    /// Recomputes which item kinds each node and belt wants and provides.
+    /// Points every conveyor line the way the network needs it, then
+    /// recomputes what each node and belt wants and provides.
     pub fn recompute_links(&mut self) {
         self.recompute_net();
+        let turned = self.orient_lines();
+        self.recompute_wants();
+        if turned {
+            self.clear_strays();
+        }
+        self.links_dirty = false;
+    }
+
+    /// Recomputes which item kinds each node and belt wants and provides.
+    fn recompute_wants(&mut self) {
         let n = self.structures.len();
         let mut wants = vec![0u8; n];
         let mut prov = vec![0u8; n];
+        let mut draws = vec![0u8; n];
         let link_bits = |l: Link, v: &[u8]| match l {
             Link::Node(x) | Link::Belt(x) => v.get(x as usize).copied().unwrap_or(0),
             Link::None => 0,
@@ -745,33 +886,44 @@ impl World {
                     continue;
                 };
                 let e = &s.eco;
-                let (w, p) = if !e.built {
-                    (0, 0)
+                let (mut w, mut p, mut d) = (0, 0, 0);
+                if !e.built {
+                    // Nothing yet.
                 } else if let Some(b) = &e.belt {
-                    (
-                        link_bits(b.to, &wants) & !e.block,
-                        link_bits(b.from, &prov) & !e.block,
-                    )
+                    for (line, bits) in LINE_BITS.iter().enumerate() {
+                        if let Some((from, to)) = b.ends(line) {
+                            w |= link_bits(to, &wants) & bits;
+                            d |= link_bits(to, &draws) & bits;
+                            p |= link_bits(from, &prov) & bits;
+                        }
+                    }
                 } else {
-                    let mut w = if s.kind == StructKind::Depot {
+                    w = if s.kind == StructKind::Depot {
                         e.hungry
                     } else {
                         consumes(s.kind)
                     };
-                    let mut p = produces(s.kind);
+                    d = if s.kind == StructKind::Core { 0 } else { w };
+                    p = produces(s.kind);
                     if forwards(s.kind) {
-                        for &o in &e.outs {
-                            w |= wants[o as usize];
-                        }
-                        for &i in &e.ins {
-                            p |= prov[i as usize];
+                        for (c, line, leaves) in self.node_lines(id as u32) {
+                            if leaves {
+                                w |= wants[c as usize] & LINE_BITS[line];
+                                d |= draws[c as usize] & LINE_BITS[line];
+                            } else {
+                                p |= prov[c as usize] & LINE_BITS[line];
+                            }
                         }
                     }
-                    (w & !e.block, p & !e.block)
-                };
-                if w != wants[id] || p != prov[id] {
+                    if s.kind == StructKind::Core {
+                        d = 0;
+                    }
+                }
+                let (w, p, d) = (w & !e.block, p & !e.block, d & !e.block);
+                if w != wants[id] || p != prov[id] || d != draws[id] {
                     wants[id] = w;
                     prov[id] = p;
+                    draws[id] = d;
                     changed = true;
                 }
             }
@@ -783,9 +935,25 @@ impl World {
             if let Some(s) = s {
                 s.eco.wants = wants[id];
                 s.eco.provides = prov[id];
+                s.eco.draws = draws[id];
             }
         }
-        self.links_dirty = false;
+    }
+
+    /// The lines in use at a node: (conveyor, line, whether it runs away
+    /// from the node).
+    fn node_lines(&self, id: u32) -> impl Iterator<Item = (u32, usize, bool)> + '_ {
+        let conns = self.eco(id).into_iter().flat_map(|e| {
+            let outs = e.outs.iter().map(|&c| (c, true));
+            outs.chain(e.ins.iter().map(|&c| (c, false)))
+        });
+        conns.flat_map(move |(c, starts)| {
+            let b = self.eco(c).and_then(|e| e.belt.as_deref());
+            (0..LINES).filter_map(move |line| match b?.lines[line].flow {
+                0 => None,
+                f => Some((c, line, (f > 0) == starts)),
+            })
+        })
     }
 
     /// Creates a conveyor from a plan and links it into the network.
@@ -795,13 +963,9 @@ impl World {
             from: plan.from,
             to: plan.to,
             len: plan.len,
-            items: VecDeque::new(),
-            stalled: false,
+            lines: Default::default(),
             speed: BELT_SPEED,
             gap: ITEM_GAP,
-            moved: 0,
-            rate: 0.0,
-            stall: 0.0,
             deck: self.terrain.deck_path(plan.a, plan.b),
         };
         let mut s = Structure::new(
@@ -921,8 +1085,10 @@ impl World {
         s.eco.claimed = 0;
         s.eco.last_hit = tick;
         if let Some(b) = s.eco.belt.as_mut() {
-            b.items.clear();
-            b.stalled = false;
+            for l in &mut b.lines {
+                l.items.clear();
+                l.stalled = false;
+            }
         }
         self.links_dirty = true;
         self.report_lost(StructKind::Conveyor, at);
@@ -948,14 +1114,12 @@ impl World {
                 let Some(belt) = s.eco.belt.as_mut() else {
                     return false;
                 };
-                if !belt.can_insert() {
+                let gap = belt.gap;
+                let line = &mut belt.lines[item.line()];
+                if !line.can_insert(gap) {
                     return false;
                 }
-                belt.items.push_back(BeltItem {
-                    kind: item,
-                    pos: 0.0,
-                    prev: 0.0,
-                });
+                line.push(item);
                 true
             }
             Link::Node(n) => self.accept(n, item),
@@ -974,9 +1138,18 @@ impl World {
             return false;
         }
         let k = item as usize;
+        let line = item.line();
+        // Turrets pass on only so many items a second.
+        let turret = s.kind.weapon().is_some();
         let forward = |e: &mut Eco| {
-            if fwd & item.bit() != 0 && e.out.iter().sum::<u16>() < FORWARD_CAP {
+            if fwd & item.bit() != 0
+                && held(e, line) < FORWARD_CAP
+                && (!turret || e.pass[line] >= 1.0)
+            {
                 e.out[k] += 1;
+                if turret {
+                    e.pass[line] -= 1.0;
+                }
                 true
             } else {
                 false
@@ -1030,22 +1203,18 @@ impl World {
         }
     }
 
-    /// Item bits any of a node's outgoing belts wants.
-    fn forward_bits(&self, id: u32) -> u8 {
-        self.eco(id).map_or(0, |e| {
-            e.outs
-                .iter()
-                .filter_map(|&o| self.eco(o))
-                .fold(0, |m, b| m | b.wants)
-        })
+    /// Item bits any of the lines leaving a node wants.
+    pub(crate) fn forward_bits(&self, id: u32) -> u8 {
+        self.node_lines(id)
+            .filter(|&(_, _, leaves)| leaves)
+            .fold(0, |m, (c, line, _)| {
+                m | (self.eco(c).map_or(0, |b| b.wants) & LINE_BITS[line])
+            })
     }
 
     /// Serial economy work after combat: construction, production, belts,
     /// factories, statuses.
     pub fn economy_step(&mut self) {
-        if self.links_dirty {
-            self.recompute_links();
-        }
         if self.debug {
             self.bank.ore = self.bank.ore.max(1_000_000.0);
             self.bank.crystals = self.bank.crystals.max(1_000_000.0);
@@ -1066,10 +1235,18 @@ impl World {
                     s.eco.hungry = h;
                     hungry_changed = true;
                 }
+                let target = s.eco.target[Item::Ore as usize] as f32;
+                let low = s.eco.ore < target * 0.5 || (s.eco.low && s.eco.ore < target);
+                if low != s.eco.low && s.eco.built {
+                    s.eco.low = low;
+                    self.links_dirty = true;
+                }
             }
         }
-        if hungry_changed {
+        if self.links_dirty {
             self.recompute_links();
+        } else if hungry_changed {
+            self.recompute_wants();
         }
         self.construct();
         self.produce();
@@ -1357,6 +1534,10 @@ impl World {
                             d.amount -= 1.0;
                             mined[k] += 1.0;
                         }
+                        // A spent drill no longer needs the way to the Core.
+                        if d.amount < 1.0 {
+                            self.links_dirty = true;
+                        }
                     }
                 }
                 StructKind::MunitionsPlant => {
@@ -1385,6 +1566,14 @@ impl World {
     fn move_belts(&mut self) {
         // Rates update once a second.
         let second = self.tick.is_multiple_of(crate::TICK_HZ as u64);
+        for s in self.structures.iter_mut().flatten() {
+            if s.kind.weapon().is_some() && s.eco.built {
+                let add = s.kind.line_rate() * TICK_DT;
+                for p in &mut s.eco.pass {
+                    *p = (*p + add).min(1.0 + add);
+                }
+            }
+        }
         for id in 0..self.structures.len() {
             let belt = match self.structures[id].as_mut() {
                 Some(s) if s.eco.built && s.eco.belt.is_some() => s.eco.belt.take(),
@@ -1394,28 +1583,32 @@ impl World {
             let len = belt.len;
             let step = belt.speed * TICK_DT;
             let gap = belt.gap;
-            let mut limit = len;
-            for it in belt.items.iter_mut() {
-                it.prev = it.pos;
-                it.pos = (it.pos + step).min(limit).max(it.pos);
-                limit = it.pos - gap;
-            }
-            belt.stalled = false;
-            if let Some(front) = belt.items.front().copied() {
-                if front.pos >= len - 1e-3 {
-                    if self.deliver(belt.to, front.kind) {
-                        belt.items.pop_front();
-                        belt.moved = belt.moved.saturating_add(1);
-                    } else {
-                        belt.stalled = true;
+            for k in 0..LINES {
+                let to = belt.ends(k).map_or(Link::None, |(_, to)| to);
+                let line = &mut belt.lines[k];
+                let mut limit = len;
+                for it in line.items.iter_mut() {
+                    it.prev = it.pos;
+                    it.pos = (it.pos + step).min(limit).max(it.pos);
+                    limit = it.pos - gap;
+                }
+                line.stalled = false;
+                if let Some(front) = line.items.front().copied() {
+                    if front.pos >= len - 1e-3 {
+                        if self.deliver(to, front.kind) {
+                            line.items.pop_front();
+                            line.moved = line.moved.saturating_add(1);
+                        } else {
+                            line.stalled = true;
+                        }
                     }
                 }
-            }
-            let stalled = if belt.stalled { 1.0 } else { 0.0 };
-            belt.stall += (stalled - belt.stall) * (TICK_DT / 5.0);
-            if second {
-                belt.rate += (belt.moved as f32 * 60.0 - belt.rate) * 0.2;
-                belt.moved = 0;
+                let stalled = if line.stalled { 1.0 } else { 0.0 };
+                line.stall += (stalled - line.stall) * (TICK_DT / 5.0);
+                if second {
+                    line.rate += (line.moved as f32 * 60.0 - line.rate) * 0.2;
+                    line.moved = 0;
+                }
             }
             if let Some(s) = self.structures[id].as_mut() {
                 s.eco.belt = Some(belt);
@@ -1423,60 +1616,75 @@ impl World {
         }
     }
 
-    /// Nodes put items onto their outgoing belts, round robin.
+    /// Nodes put items onto the lines leaving them, round robin.
     fn emit(&mut self) {
         for id in 0..self.structures.len() as u32 {
-            let (outs, rr, kind) = match self.structure(id) {
-                Some(s) if s.eco.built && !s.eco.outs.is_empty() => {
-                    // Priority: always offer to the first output first.
-                    let rr = if s.eco.priority { 0 } else { s.eco.rr };
-                    (s.eco.outs.clone(), rr, s.kind)
-                }
+            let kind = match self.structure(id) {
+                Some(s) if s.eco.built && s.eco.belt.is_none() => s.kind,
                 _ => continue,
             };
-            let n = outs.len();
-            for k in 0..n {
-                let bid = outs[(rr as usize + k) % n];
-                let Some(b) = self.structure(bid) else {
-                    continue;
-                };
-                let ready =
-                    b.eco.built && b.eco.belt.as_ref().is_some_and(|belt| belt.can_insert());
-                if !ready {
-                    continue;
-                }
-                let wants = b.eco.wants;
-                let s = self.structure(id).expect("listed node exists");
-                // Stock first (products and items passing through), then
-                // ore from the Core's store.
-                let mut pick = Item::ALL
-                    .into_iter()
-                    .find(|it| s.eco.out[*it as usize] > 0 && wants & it.bit() != 0);
-                let from_bank = pick.is_none()
-                    && kind == StructKind::Core
-                    && wants & ORE != 0
-                    && self.bank.ore >= 1.0;
-                if from_bank {
-                    pick = Some(Item::Ore);
-                }
-                let Some(item) = pick else {
-                    continue;
-                };
-                if from_bank {
-                    self.bank.ore -= 1.0;
-                } else if let Some(e) = self.eco_mut(id) {
-                    e.out[item as usize] -= 1;
-                }
-                if let Some(belt) = self.eco_mut(bid).and_then(|e| e.belt.as_mut()) {
-                    belt.items.push_back(BeltItem {
-                        kind: item,
-                        pos: 0.0,
-                        prev: 0.0,
-                    });
-                }
-                if let Some(e) = self.eco_mut(id) {
-                    e.rr = e.rr.wrapping_add(1);
-                }
+            let leaving: Vec<(u32, usize)> = self
+                .node_lines(id)
+                .filter(|&(_, _, leaves)| leaves)
+                .map(|(c, line, _)| (c, line))
+                .collect();
+            for line in 0..LINES {
+                let outs: Vec<u32> = leaving
+                    .iter()
+                    .filter(|&&(_, l)| l == line)
+                    .map(|&(c, _)| c)
+                    .collect();
+                self.emit_line(id, kind, line, &outs);
+            }
+        }
+    }
+
+    /// Offers a node's items for one line to the conveyors in `outs`.
+    fn emit_line(&mut self, id: u32, kind: StructKind, line: usize, outs: &[u32]) {
+        let n = outs.len();
+        // Priority: always offer to the first output first.
+        let rr = self
+            .eco(id)
+            .map_or(0, |e| if e.priority { 0 } else { e.rr[line] });
+        for k in 0..n {
+            let bid = outs[(rr as usize + k) % n];
+            let Some(b) = self.eco(bid) else {
+                continue;
+            };
+            let ready = b.built
+                && b.belt
+                    .as_ref()
+                    .is_some_and(|belt| belt.lines[line].can_insert(belt.gap));
+            if !ready {
+                continue;
+            }
+            let (wants, draws) = (b.wants & LINE_BITS[line], b.draws);
+            let e = self.eco(id).expect("listed node exists");
+            // Stock first (products and items passing through), then ore
+            // from the Core's store.
+            let mut pick = Item::ALL
+                .into_iter()
+                .find(|it| e.out[*it as usize] > 0 && wants & it.bit() != 0);
+            let from_bank = pick.is_none()
+                && kind == StructKind::Core
+                && wants & draws & ORE != 0
+                && self.bank.ore >= 1.0;
+            if from_bank {
+                pick = Some(Item::Ore);
+            }
+            let Some(item) = pick else {
+                continue;
+            };
+            if from_bank {
+                self.bank.ore -= 1.0;
+            } else if let Some(e) = self.eco_mut(id) {
+                e.out[item as usize] -= 1;
+            }
+            if let Some(belt) = self.eco_mut(bid).and_then(|e| e.belt.as_mut()) {
+                belt.lines[line].push(item);
+            }
+            if let Some(e) = self.eco_mut(id) {
+                e.rr[line] = e.rr[line].wrapping_add(1);
             }
         }
     }
@@ -1537,9 +1745,13 @@ impl World {
             e.status = match s.kind {
                 StructKind::Conveyor => {
                     let b = e.belt.as_ref().expect("conveyor has a belt");
-                    if b.to == Link::None {
+                    if b.to == Link::None || b.from == Link::None {
                         Status::Unlinked
-                    } else if b.stalled && b.items.len() + 1 >= b.capacity() {
+                    } else if b
+                        .lines
+                        .iter()
+                        .any(|l| l.stalled && l.items.len() + 1 >= b.capacity())
+                    {
                         Status::BackedUp
                     } else {
                         Status::Ok
@@ -1553,7 +1765,7 @@ impl World {
                     } as usize;
                     if e.deposit.is_some_and(|d| self.deposits[d].amount < 1.0) {
                         Status::Depleted
-                    } else if e.outs.is_empty() {
+                    } else if e.outs.is_empty() && e.ins.is_empty() {
                         Status::Unlinked
                     } else if e.out[k] >= OUT_CAP {
                         Status::Blocked
@@ -1588,7 +1800,7 @@ impl World {
                     }
                 }
                 StructKind::Hub => {
-                    if e.out.iter().sum::<u16>() >= FORWARD_CAP {
+                    if (0..LINES).any(|l| held(e, l) >= FORWARD_CAP) {
                         Status::Blocked
                     } else {
                         Status::Ok
@@ -1939,7 +2151,7 @@ mod tests {
             .iter()
             .flatten()
             .filter_map(|s| s.eco.belt.as_ref())
-            .map(|b| (b.rate, b.max_rate(), b.stall))
+            .flat_map(|b| b.lines.iter().map(|l| (l.rate, b.max_rate(), l.stall)))
             .fold(
                 (0.0f32, 0.0f32, 0.0f32),
                 |m, v| if v.0 > m.0 { v } else { m },
@@ -2002,7 +2214,7 @@ mod tests {
             .iter()
             .flatten()
             .filter_map(|s| s.eco.belt.as_ref())
-            .map(|b| b.items.len())
+            .flat_map(|b| b.lines.iter().map(|l| l.items.len()))
             .sum();
         assert!(items > 0, "nothing on the belts");
         for id in &mg {
@@ -2129,7 +2341,7 @@ mod tests {
             0.0,
         );
         assert_eq!(r, Err(PlaceError::NoStart));
-        // A drill has no inputs: a line cannot end there.
+        // A large drill takes two conveyors; one leads to the Core already.
         let drill = ids(&w, StructKind::DrillLarge)[0];
         let dp = w.structure(drill).unwrap().pos;
         let mid = cp + V2::new(-20.0, 10.0);
@@ -2141,11 +2353,15 @@ mod tests {
         let b1 = w.structure(first).unwrap().eco.belt.as_ref().unwrap();
         assert_eq!(b1.to, Link::Belt(second));
         let r = w.place(StructKind::Conveyor, mid + V2::new(0.0, 12.0), dp, 0.0);
-        assert_eq!(r, Err(PlaceError::NoPort), "a drill takes no input");
-        // A machine gun has two inputs; the plant feeds one already.
+        assert!(r.is_ok(), "a line may be drawn to a drill: {r:?}");
+        let r = w.place(StructKind::Conveyor, dp + V2::new(0.0, 12.0), dp, 0.0);
+        assert_eq!(r, Err(PlaceError::NoPort));
+        // A machine gun takes four; one leads to the other gun already.
         let mg = ids(&w, StructKind::MachineGun)[1];
         let gp = w.structure(mg).unwrap().pos;
-        assert!(w.place(StructKind::Conveyor, cp, gp, 0.0).is_ok());
+        for _ in 0..3 {
+            assert!(w.place(StructKind::Conveyor, cp, gp, 0.0).is_ok());
+        }
         let r = w.place(StructKind::Conveyor, cp + V2::new(0.0, -3.0), gp, 0.0);
         assert_eq!(r, Err(PlaceError::NoPort));
     }
@@ -2454,7 +2670,7 @@ mod tests {
     }
 
     #[test]
-    fn crossing_lines_of_one_cargo_join_through_a_hub() {
+    fn crossing_conveyors_join_through_a_hub() {
         let mut w = landed();
         w.apply(&Command::SetSpawning(false));
         w.apply(&Command::Debug(true));
@@ -2496,7 +2712,7 @@ mod tests {
     }
 
     #[test]
-    fn crossing_lines_of_different_cargo_bridge() {
+    fn a_conveyor_with_a_filter_is_bridged_over() {
         let mut w = landed();
         w.apply(&Command::SetSpawning(false));
         w.apply(&Command::Debug(true));
@@ -2522,14 +2738,16 @@ mod tests {
         let (pa, pb) = (w.structure(da).unwrap().pos, w.structure(db).unwrap().pos);
         let down = put(&mut w, StructKind::Conveyor, h1, pa);
         run(&mut w, 1.0);
-        // The crossed line carries something else.
-        w.structures[down as usize].as_mut().unwrap().eco.provides = AMMO;
+        w.apply(&Command::BeltFilter {
+            id: down,
+            filter: AMMO,
+        });
         let hubs = ids(&w, StructKind::Hub).len();
         let across = put(&mut w, StructKind::Conveyor, h2, pb);
         assert_eq!(
             ids(&w, StructKind::Hub).len(),
             hubs,
-            "joined lines of different cargo"
+            "joined a filtered conveyor"
         );
         assert!(w.structure(down).is_some() && w.structure(across).is_some());
     }
