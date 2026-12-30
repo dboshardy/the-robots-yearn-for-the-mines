@@ -22,10 +22,22 @@ mine_ore = 10
 laser_mine_ore = 30
 arc_mine_ore = 20
 # Items a second a turret passes on, on its ammunition line and on its
-# resource line, by turret size. A plain conveyor line carries 4.
+# resource line, by turret size. A plain conveyor line carries 4,
+# 7.5 with full power.
 small_turret_rate = 4
 medium_turret_rate = 8
 large_turret_rate = 16
+
+# Power, in megawatts (MW). MW per meter of conveyor line and of electrified
+# wall, MW per energy mine. conveyor_speed and conveyor_gap: factors on belt
+# speed and on the gap between items with full power (gap 0.2 to 1).
+[power]
+conveyor_mw_per_m = 0.05
+electric_wall_mw_per_m = 0.2
+laser_mine_mw = 0.5
+arc_mine_mw = 0.25
+conveyor_speed = 1.5
+conveyor_gap = 0.8
 
 # Combat robotics research at the Core. Level 1 unlocks scouts and
 # anti-swarm units, level 2 walkers, level 3 heavy walkers.
@@ -445,12 +457,14 @@ turn_rate = 0
 sweep = 0
 
 # Structures. hp, ore and crystals to build. Walls, conveyors, trenches and
-# mine fields cost by length or mine count ([lines]).
+# mine fields cost by length or mine count ([lines]). mw: power it uses;
+# mw_out: power a generator supplies.
 
 [structure.core]
 hp = 20000
 ore = 0
 crystals = 0
+mw = 0
 
 [structure.wall]
 hp = 1500
@@ -459,31 +473,37 @@ hp = 1500
 hp = 700
 ore = 120
 crystals = 0
+mw = 1
 
 [structure.autocannon]
 hp = 900
 ore = 220
 crystals = 0
+mw = 2
 
 [structure.mortar]
 hp = 600
 ore = 180
 crystals = 0
+mw = 1
 
 [structure.drill_large]
 hp = 1200
 ore = 260
 crystals = 0
+mw = 6
 
 [structure.munitions_plant]
 hp = 1200
 ore = 300
 crystals = 0
+mw = 5
 
 [structure.factory_small]
 hp = 1400
 ore = 350
 crystals = 0
+mw = 4
 
 [structure.conveyor]
 hp = 150
@@ -492,36 +512,43 @@ hp = 150
 hp = 500
 ore = 60
 crystals = 0
+mw = 1
 
 [structure.drill_small]
 hp = 500
 ore = 90
 crystals = 0
+mw = 2
 
 [structure.crystal_drill]
 hp = 700
 ore = 200
 crystals = 0
+mw = 4
 
 [structure.depot]
 hp = 1000
 ore = 150
 crystals = 0
+mw = 1
 
 [structure.factory_medium]
 hp = 2200
 ore = 900
 crystals = 0
+mw = 8
 
 [structure.factory_large]
 hp = 3200
 ore = 1600
 crystals = 200
+mw = 14
 
 [structure.seismic_sensor]
 hp = 400
 ore = 100
 crystals = 0
+mw = 1
 
 [structure.trench]
 hp = 800
@@ -533,16 +560,19 @@ hp = 300
 hp = 800
 ore = 260
 crystals = 60
+mw = 8
 
 [structure.arc_projector]
 hp = 700
 ore = 220
 crystals = 40
+mw = 6
 
 [structure.heavy_cannon]
 hp = 1400
 ore = 450
 crystals = 0
+mw = 3
 
 [structure.laser_field]
 hp = 300
@@ -554,8 +584,28 @@ hp = 300
 hp = 800
 ore = 280
 crystals = 0
+mw = 2
 
 [structure.flamethrower]
 hp = 900
 ore = 240
 crystals = 0
+mw = 1
+
+[structure.reactor]
+hp = 2500
+ore = 1000
+crystals = 0
+mw_out = 50
+
+[structure.solar_array]
+hp = 400
+ore = 150
+crystals = 0
+mw_out = 10
+
+[structure.wind_turbine]
+hp = 600
+ore = 220
+crystals = 0
+mw_out = 15

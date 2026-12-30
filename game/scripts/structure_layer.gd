@@ -28,12 +28,13 @@ var battle: Battle
 ## queue, queue_t, start_free, end_free, fire, site, filter, priority, stock_ore,
 ## stock_ammo, target_ore, target_ammo, level, speed_level, addon,
 ## mines_armed, mines, upgrading, up_addon, up_progress, up_kit, ability_cd,
-## barrage, spacing}.
+## barrage, spacing, ammo, ammo_rate, max_rate, ammo_stall, res_stall, mw}.
 var records := {}
 var _built := {}  # id -> look the node was made for (built, level, add-on)
 static var _blueprint: StandardMaterial3D
 var _nodes := {}  # id -> Node3D
 var _guns := {}  # id -> Node3D that turns
+var _rotors := {}  # id -> Node3D of a built wind turbine's blades
 
 
 func reset() -> void:
@@ -41,6 +42,7 @@ func reset() -> void:
 		n.queue_free()
 	_nodes.clear()
 	_guns.clear()
+	_rotors.clear()
 	_built.clear()
 	records.clear()
 
@@ -100,6 +102,7 @@ func upload(battle: Battle) -> void:
 			"max_rate": f[i + 46],
 			"ammo_stall": f[i + 47],
 			"res_stall": f[i + 48],
+			"mw": f[i + 49],
 		}
 		records[id] = r
 		seen[id] = true
@@ -108,6 +111,7 @@ func upload(battle: Battle) -> void:
 			_nodes[id].queue_free()
 			_nodes.erase(id)
 			_guns.erase(id)
+			_rotors.erase(id)
 		if not _nodes.has(id):
 			_create(id, r, battle)
 			_built[id] = look
@@ -119,11 +123,15 @@ func upload(battle: Battle) -> void:
 			_nodes[id].queue_free()
 			_nodes.erase(id)
 			_guns.erase(id)
+			_rotors.erase(id)
 			_built.erase(id)
 			records.erase(id)
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	if battle and not battle.is_paused():
+		for id in _rotors:
+			(_rotors[id] as Node3D).rotate_object_local(Vector3.FORWARD, delta * 1.6)
 	var alpha := battle.tick_alpha() if battle else 1.0
 	for id in _guns:
 		var r: Dictionary = records[id]
@@ -201,6 +209,12 @@ func _create(id: int, r: Dictionary, battle: Battle) -> void:
 				model = "autocannon_double"
 			var mi := _mesh(model, mat)
 			root.add_child(mi)
+			if r.kind == "wind_turbine":
+				var rotor := _mesh("wind_rotor", mat)
+				rotor.position = Models.ROTOR_AT
+				mi.add_child(rotor)
+				if r.built:
+					_rotors[id] = rotor
 			# The conveyor bed turrets pass items on with, wider on larger
 			# ones. It stands still while the gun turns.
 			var bed := M.turret_bed_of(r.kind)

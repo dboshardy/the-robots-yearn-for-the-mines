@@ -8,6 +8,7 @@
 use crate::biome::{Biome, Craters};
 use crate::flow::FlowField;
 use crate::math::{mix64, Rng, V2};
+use crate::structures::StructKind;
 use crate::terrain::{RockArc, Terrain, TerrainPlan, BASE_CLEAR};
 
 /// What a deposit holds.
@@ -51,6 +52,17 @@ impl SiteStyle {
             SiteStyle::Plain => "Open plain",
             SiteStyle::Ridge => "Ridge",
             SiteStyle::Broken => "Broken ground",
+        }
+    }
+
+    /// The generator that can be built here: wind funnels through canyons
+    /// and over ridges, open plains get the most sun, and broken ground
+    /// holds reactor fuel.
+    pub fn generator(self) -> StructKind {
+        match self {
+            SiteStyle::Canyon | SiteStyle::Ridge => StructKind::WindTurbine,
+            SiteStyle::Plain => StructKind::SolarArray,
+            SiteStyle::Broken => StructKind::Reactor,
         }
     }
 

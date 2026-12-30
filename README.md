@@ -75,14 +75,16 @@ rebuild (`crates/core/src/tuning.rs`):
   Stability.
 - `[lines]`: ore per meter of walls, conveyors and trenches; ore per mine;
   items per second small, medium and large turrets pass on.
+- `[power]`: MW per meter of conveyor and electrified wall, MW per energy
+  mine; conveyor speed and item gap factors with full power.
 - `[unit.<kind>]`: speed, radius (at most 2.2), turn rate, hit points; for
   built units also ore, crystals, build time and magazine.
 - `[weapon.<kind>]`: range, minimum range, rate, damage, splash, projectile
   speed or flight time, turn rate, sweep.
 - `[research.robotics_N]`: ore, crystals and seconds of combat robotics
   level N (1 to 3).
-- `[structure.<kind>]`: hit points; ore and crystals for those not built by
-  length.
+- `[structure.<kind>]`: hit points; ore, crystals and MW (`mw`) for those not
+  built by length; MW supplied (`mw_out`) for generators.
 
 The game reads the file at start and checks it once a second; a change
 applies without a restart and a panel at the top says "Tuning reloaded".
@@ -104,8 +106,8 @@ menu, Quit. Any launch argument skips the title menu.
 The Tutorial plays `game/data/missions/tutorial.toml`: the first mission's
 map, landing at the canyon site, 2,500 ore, two nests, 8 minutes to the first
 wave and small waves. The wave editor's saved curve, difficulty and
-escalation do not apply (escalation x1.25 every 10 minutes). An 11-step guide
-covers the camera, drill, hub, gun, wall, unit orders, threats, trenches and
+escalation do not apply (escalation x1.25 every 10 minutes). A 12-step guide
+covers the camera, drill, hub, gun, wall, unit orders, threats, power, trenches and
 mine fields, seismic sensors, the three goals and the battle report; steps
 that ask for a structure end when it is built.
 
@@ -339,6 +341,32 @@ battle starts from a random seed and a panel at the top lists the errors.
   is dim, and only ground in sight now is lit. Hive units outside sight are
   not drawn. Colony units, structures and flares give sight; guns see as
   far as they shoot. Fog is off in debug mode (F8).
+- Power, in megawatts (MW; `crates/core/src/power.rs`). The top-left panel
+  shows MW used and supplied.
+  - The colony lands with a nuclear reactor (50 MW). More comes from the
+    generator the landing site suits (V, G): solar array on the open plain
+    (10 MW, 150 ore), wind turbine at the canyon and the ridge (15 MW, 220
+    ore), reactor on broken ground (50 MW, 1,000 ore). The site picker names
+    it. Generators need no conveyor.
+  - Everything placed has a load that counts from placement: machine gun,
+    mortar, flamethrower, hub, depot, seismic sensor 1; autocannon, Gatling
+    gun, small drill 2; heavy cannon 3; crystal drill, small factory 4;
+    munitions plant 5; large drill, arc projector 6; lancer, medium factory
+    8; large factory 14; conveyor 0.05 per meter and line; electrified wall
+    0.2 per meter; laser mine 0.5, electric mine 0.25. Walls, trenches and
+    explosive mines use none.
+  - Something whose load does not fit the unused supply cannot be placed or
+    upgraded. Conveyors always can: they also run without power.
+  - Conveyors with full power move items 1.5x as fast and pack them 1.25x as
+    close.
+  - Short of power (a generator was lost, or many conveyors were laid):
+    defenses get power first, then production, then conveyors. Energy weapons
+    fire slower and energy mines and electrified walls hit weaker in
+    proportion, seismic sensors stop below half; guns that fire ammunition
+    are not affected. Drills, plants and factories slow in proportion.
+    Conveyors drop toward their unpowered speed. Affected structures show
+    LOW POWER.
+  - Debug mode and the console's test bases have unlimited power.
 - Supply reach: a site builds from the Core's store when the conveyor
   network joins it to the Core (a wall: when an end is within 4 m of a gun or
   building on the network), within 64 m of the Core, or from a built depot's
@@ -402,7 +430,7 @@ battle starts from a random seed and a panel at the top lists the errors.
   nothing yet.
 - Conveyor lines (`crates/core/src/lines.rs`): every conveyor has two lines
   side by side, one for ammunition and one for ore and crystals. Each
-  carries 4 items/s and backs up on its own. Each line runs whichever way
+  carries 4 items/s (7.5 with full power) and backs up on its own. Each line runs whichever way
   the network needs, so one chain of conveyors takes ammunition out and
   brings ore back, and it does not matter which end was drawn first or where
   the chain was started.
@@ -501,7 +529,7 @@ Past about 200 m of camera distance, flat icons fade in over the models
 | Esc | clear the selection, or cancel an order waiting for a click |
 | 1-4 or click a marker (before landing) | land at that site |
 | B | defense and logistics menu: W wall, G machine gun, A autocannon, M mortar, L lancer, P arc projector, K heavy cannon, Y Gatling gun, F flamethrower, C conveyor, H hub, D depot, E seismic sensor, T trench, N mine field, Z laser mine field, Q electric mine field |
-| V | mining and production menu: S small drill, L large drill, C crystal drill, P munitions plant, F small robotics factory, M medium, H heavy (large, also 200 crystals) |
+| V | mining and production menu: S small drill, L large drill, C crystal drill, P munitions plant, F small robotics factory, M medium, H heavy (large, also 200 crystals), G generator (solar array, wind turbine or reactor, by site) |
 | | Both menus show as buttons on the command card (bottom right) with key and cost; unaffordable ones are grey with the reason in the tooltip. With nothing selected the card has B, V and X buttons. B or V while placing returns to that menu. |
 | X | demolish mode (half the ore spent comes back) |
 | Ctrl+C then left drag | copy the structures in the rectangle as a blueprint, then stamp it |

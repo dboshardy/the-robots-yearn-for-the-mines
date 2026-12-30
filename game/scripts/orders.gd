@@ -195,6 +195,19 @@ func _unit_locked(kind: String) -> String:
 	return "Needs robotics %d (at the Core)" % need
 
 
+## ", 1.5 MW more" for an upgrade that adds load, and whether that fits.
+func _more_power(id: int, what: String) -> String:
+	var more := battle.upgrade_power(id, what)
+	if more <= 0.0:
+		return ""
+	var out := ", %s MW more" % Hud.mw(more)
+	var st := battle.stats()
+	var free := float(st.get("power_supply", 0.0)) - float(st.get("power_used", 0.0))
+	if bool(st.get("power_metered", false)) and more > free + 0.001 and hud.structures.records[id].kind != "conveyor":
+		out += " (not enough power: %s MW free)" % Hud.mw(maxf(free, 0.0))
+	return out
+
+
 static func _price(ore: float, crystals: float) -> String:
 	if crystals <= 0.0:
 		return "%d ore" % int(ore)
@@ -290,11 +303,11 @@ func _upgrade_card(r: Dictionary, out: Array) -> void:
 		var c := battle.upgrade_cost(id, "level")
 		if c.x >= 0.0:
 			var label := "Add line" if r.kind == "conveyor" else "Upgrade"
-			out.append(["U", label, "%s %s. A builder carries the kit in." % [level_tip, _price(c.x, c.y)], "up:level"])
+			out.append(["U", label, "%s %s. A builder carries the kit in." % [level_tip, _price(c.x, c.y) + _more_power(id, "level")], "up:level"])
 	if r.kind == "machine_gun":
 		var c := battle.upgrade_cost(id, "tier")
 		if c.x >= 0.0:
-			out.append(["Y", "Gatling gun", "Rebuild as a Gatling gun where it stands, keeping its level, orders and ammunition: twice the rate. %s. A builder carries the kit in; it fires until the kit is fitted." % _price(c.x, c.y), "up:tier"])
+			out.append(["Y", "Gatling gun", "Rebuild as a Gatling gun where it stands, keeping its level, orders and ammunition: twice the rate. %s. A builder carries the kit in; it fires until the kit is fitted." % (_price(c.x, c.y) + _more_power(id, "tier")), "up:tier"])
 	if r.kind == "autocannon":
 		var c := battle.upgrade_cost(id, "speed")
 		if c.x >= 0.0:
@@ -307,7 +320,7 @@ func _upgrade_card(r: Dictionary, out: Array) -> void:
 		for a in ADDONS:
 			var c := battle.upgrade_cost(id, a[2])
 			if c.x >= 0.0:
-				out.append([a[1], a[3], "%s %s per wall. Replaces any add-on it has." % [a[4], _price(c.x, c.y)], "up:%s" % a[2]])
+				out.append([a[1], a[3], "%s %s per wall. Replaces any add-on it has." % [a[4], _price(c.x, c.y) + _more_power(id, a[2])], "up:%s" % a[2]])
 
 
 ## Research buttons on the Core panel.

@@ -15,10 +15,11 @@ use game_core::economy::{
 use game_core::kinds::{Team, UnitKind};
 use game_core::map::Resource;
 use game_core::math::V2;
+use game_core::power::{load_of, upgrade_load_for};
 use game_core::runner::{default_threads, Control, Runner};
 use game_core::snapshot::{Snapshot, INSTANCE_FLOATS, ITEM_FLOATS};
 use game_core::structures::{
-    field_mines, field_rect, FireOrder, StructKind, MINE_SPACING, MINE_SPACING_MAX,
+    field_mines, field_rect, FireOrder, PlaceError, StructKind, MINE_SPACING, MINE_SPACING_MAX,
     MINE_SPACING_MIN,
 };
 use game_core::units::{Order, UnitId};
@@ -56,7 +57,7 @@ impl Battle {
     const INSTANCE_FLOATS: i64 = INSTANCE_FLOATS as i64;
     /// Floats per structure in `structures`.
     #[constant]
-    const STRUCT_FLOATS: i64 = 49;
+    const STRUCT_FLOATS: i64 = 50;
     /// Floats per blueprint piece (see `copy_blueprint`).
     #[constant]
     const PIECE_FLOATS: i64 = game_core::blueprint::PIECE_FLOATS as i64;
@@ -630,6 +631,26 @@ impl Battle {
         }
     }
 
+    /// Why the power supply (or the site) does not allow placing `kind` with
+    /// `mines` mines; `None` when it does.
+    fn power_reason(s: &Snapshot, kind: StructKind, mines: usize) -> Option<String> {
+        if !s.power.metered {
+            return None;
+        }
+        if kind.is_generator() && s.generator.is_some_and(|g| g != kind) {
+            return Some(PlaceError::WrongSite.as_str().into());
+        }
+        let mw = load_of(kind, 0.0, 1, Addon::None, mines);
+        if s.power.fits(mw) {
+            return None;
+        }
+        let free = (s.power.supply - s.power.used).max(0.0);
+        Some(format!(
+            "{}: needs {mw:.1} MW, {free:.1} MW free",
+            PlaceError::NoPower.as_str()
+        ))
+    }
+
     fn up_kind(what: &str) -> Option<UpKind> {
         match what {
             "level" => Some(UpKind::Level),
@@ -850,7 +871,7 @@ impl Battle {
 
     /// Landing sites: per site a dictionary with `x`, `z`, `style`, `blurb`,
     /// `approaches`, `open` (0..1), `hive_path` (m), `crystal_dist` (m),
-    /// `ore_near`, `richness`, `deposit_x`, `deposit_z`.
+    /// `ore_near`, `generator` (kind that can be built there), `richness`, `deposit_x`, `deposit_z`.
     #[func]
     fn sites(&self) -> VarArray {
         let mut out = VarArray::new();
@@ -872,6 +893,7 @@ impl Battle {
                 "blurb" => st.style.blurb(),
                 "approaches" => st.approaches as i64,
                 "open" => st.open,
+                "generator" => st.style.generator().name(),
                 "hive_path" => st.hive_path,
                 "crystal_dist" => crystal,
                 "ore_near" => st.ore_near as i64,
@@ -937,6 +959,32 @@ impl Battle {
             }
             Err(e) => e.iter().map(|l| GString::from(l.as_str())).collect(),
         }
+    }
+
+    /// MW one of a kind uses (conveyors: per meter; energy mine fields:
+    /// per mine).
+    #[func]
+    fn power_load(kind: GString) -> f32 {
+        StructKind::from_name(&kind.to_string()).map_or(0.0, |k| load_of(k, 1.0, 1, Addon::None, 1))
+    }
+
+    /// MW a built generator supplies (0 for other kinds).
+    #[func]
+    fn power_output(kind: GString) -> f32 {
+        StructKind::from_name(&kind.to_string()).map_or(0.0, |k| k.power_output())
+    }
+
+    /// MW an upgrade adds to a structure's load (`what` as for `upgrade`).
+    #[func]
+    fn upgrade_power(&self, id: i64, what: GString) -> f32 {
+        let (Some(s), Some(up)) = (&self.snap, Self::up_kind(&what.to_string())) else {
+            return 0.0;
+        };
+        let Some(v) = s.structures.iter().find(|v| v.id as i64 == id) else {
+            return 0.0;
+        };
+        let len = V2::new(v.a[0], v.a[1]).dist(V2::new(v.b[0], v.b[1]));
+        upgrade_load_for(v.kind, len, v.level, v.addon, up)
     }
 
     /// Ore to build one of a kind (walls and conveyors: per meter).
@@ -1095,8 +1143,9 @@ impl Battle {
     /// it fits, its progress, 1 if its kit is in place, seconds until its
     /// ability is ready, 1 while a barrage fires, mine field spacing,
     /// loaded ammunition, items per minute on a conveyor's ammunition
-    /// line, the most one line can carry, and the share of time the
-    /// ammunition line and the resource line were backed up.
+    /// line, the most one line can carry, the share of time the
+    /// ammunition line and the resource line were backed up,
+    /// and the MW it uses.
     #[func]
     fn structures(&self) -> PackedFloat32Array {
         let Some(s) = &self.snap else {
@@ -1156,6 +1205,7 @@ impl Battle {
                 v.max_rate,
                 v.stall[LINE_AMMO],
                 v.stall[LINE_RES],
+                v.mw,
             ]);
         }
         PackedFloat32Array::from(&out[..])
@@ -1387,6 +1437,9 @@ impl Battle {
             b,
         ) {
             Ok((c, cells)) => {
+                if let Some(why) = Self::power_reason(s, kind, 0) {
+                    return vdict! { "ok" => false, "reason" => &GString::from(why.as_str()), "x" => c.x, "z" => c.y };
+                }
                 let wall = StructKind::Wall as u8;
                 let on_wall = cells.iter().any(|&k| s.cell_kind[k] == wall);
                 vdict! { "ok" => true, "reason" => "", "x" => c.x, "z" => c.y, "on_wall" => on_wall, "cost" => cost }
@@ -1437,12 +1490,13 @@ impl Battle {
             a,
             b,
         );
-        let (ok, reason) = match res {
-            Ok(_) => (true, ""),
-            Err(e) => (false, e.as_str()),
+        let reason = match res {
+            Ok(_) => Self::power_reason(s, kind, spots.len()).unwrap_or_default(),
+            Err(e) => e.as_str().to_string(),
         };
+        let mw = load_of(kind, 0.0, 1, Addon::None, spots.len());
         vdict! {
-            "ok" => ok, "reason" => reason,
+            "ok" => reason.is_empty(), "reason" => &GString::from(reason.as_str()), "mw" => mw,
             "lo" => Vector2::new(lo.x, lo.y), "hi" => Vector2::new(hi.x, hi.y),
             "spacing" => sp, "mines" => &mines, "cost" => cost,
         }
@@ -1794,6 +1848,11 @@ impl Battle {
             "sentry_score" => s.sentry_score.unwrap_or(-1.0),
             "ore" => s.ore,
             "crystals" => s.crystals,
+            "power_metered" => s.power.metered,
+            "power_supply" => s.power.supply,
+            "power_used" => s.power.used,
+            "power_share" => &PackedFloat32Array::from(&s.power.share[..]).to_variant(),
+            "generator" => s.generator.map_or("", |k| k.name()),
             "ammo" => s.ammo,
             "ammo_cap" => s.ammo_cap,
             "landed" => s.landed.map_or(-1, |l| l as i64),
@@ -2069,6 +2128,7 @@ impl Battle {
             10 => "depleted",
             11 => "not connected",
             12 => "out of supply reach",
+            13 => "short of power",
             _ => "",
         }
         .into()

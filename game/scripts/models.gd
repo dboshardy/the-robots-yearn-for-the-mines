@@ -82,6 +82,11 @@ static func parts_of(name: String) -> Array:
 		"crystal_deposit": return crystal_deposit()
 		"rock": return rock()
 		"nest": return nest()
+		"reactor": return reactor()
+		"solar_array": return solar_array()
+		"wind_turbine": return wind_turbine()
+		"wind_rotor": return wind_rotor()
+		"wind_turbine_full": return wind_turbine() + _moved(wind_rotor(), ROTOR_AT)
 		"nest_ruin": return nest_ruin()
 	push_error("Models: unknown model %s" % name)
 	return []
@@ -772,6 +777,80 @@ static func seismic_sensor() -> Array:
 		parts.append(K.box(Vector3(0.16, 1.5, 0.16), d * 1.2 + Vector3(0, 0.6, 0), P.GUNMETAL_DARK,
 			Vector3(rad_to_deg(d.z) * 0.5, 0, -rad_to_deg(d.x) * 0.5)))
 		parts.append(K.box(Vector3(0.45, 0.1, 0.45), d * 1.55 + Vector3(0, 0.05, 0), P.GUNMETAL))
+	return parts
+
+
+## Nuclear reactor: a containment dome beside a flared cooling tower, with a
+## turbine hall across the front.
+static func reactor() -> Array:
+	var parts := [
+		K.box(Vector3(7.6, 0.6, 7.6), Vector3(0, 0.3, 0), P.CONCRETE),
+		K.cyl(1.9, 1.9, 2.4, Vector3(-1.6, 1.8, 1.4), P.CONCRETE, 20),
+		K.ball(1.9, Vector3(-1.6, 3.0, 1.4), P.CONCRETE, Vector3.ONE, 20, 10),
+		K.cyl(1.93, 1.93, 0.25, Vector3(-1.6, 2.6, 1.4), P.ACCENT, 20),
+		K.cyl(1.1, 1.7, 3.2, Vector3(2.0, 2.2, 1.6), P.CONCRETE, 20),
+		K.cyl(1.4, 1.1, 1.8, Vector3(2.0, 4.7, 1.6), P.CONCRETE, 20),
+		K.cyl(1.15, 1.15, 0.05, Vector3(2.0, 5.62, 1.6), P.GUNMETAL_DARK, 20),
+		K.cyl(1.42, 1.42, 0.2, Vector3(2.0, 5.4, 1.6), P.HAZARD, 20),
+		K.box(Vector3(6.4, 1.8, 2.2), Vector3(0, 1.5, -2.2), P.OLIVE),
+		K.box(Vector3(6.5, 0.2, 2.3), Vector3(0, 2.0, -2.2), P.HAZARD),
+		K.box(Vector3(5.6, 0.4, 1.2), Vector3(0, 2.6, -2.2), P.GUNMETAL),
+		K.ball(0.16, Vector3(-1.6, 5.0, 1.4), P.LAMP),
+	]
+	for k in 4:
+		parts.append(K.box(Vector3(0.7, 0.5, 0.08), Vector3(-2.1 + k * 1.4, 1.35, -3.33), P.ACCENT))
+	return parts
+
+
+## Solar array: two tilted rows of blue panels on posts.
+static func solar_array() -> Array:
+	var cell := Color(0.10, 0.20, 0.48)
+	var parts := [K.box(Vector3(5.6, 0.25, 5.6), Vector3(0, 0.12, 0), P.GUNMETAL_DARK)]
+	for row in 2:
+		var z := -1.35 + row * 2.7
+		for sx in [-1.0, 1.0]:
+			parts.append(K.cyl(0.12, 0.14, 1.5, Vector3(sx * 1.8, 0.9, z), P.GUNMETAL, 8))
+		var tilt := Vector3(28, 0, 0)
+		var b := Basis.from_euler(tilt * (PI / 180.0))
+		var c := Vector3(0, 1.75, z)
+		parts.append(K.box(Vector3(5.5, 0.14, 2.5), c, P.GUNMETAL, tilt))
+		for i in 4:
+			for j in 2:
+				var off := Vector3(-2.02 + i * 1.35, 0.1, -0.6 + j * 1.2)
+				parts.append(K.box(Vector3(1.25, 0.08, 1.1), c + b * off, cell, tilt))
+	parts.append(K.box(Vector3(0.7, 0.7, 0.5), Vector3(2.2, 0.6, 0), P.ACCENT))
+	return parts
+
+
+## Hub of the wind turbine's blades, in the model's space.
+const ROTOR_AT := Vector3(0, 10.0, -1.35)
+
+
+## Wind turbine without its blades (they turn: see `wind_rotor`).
+static func wind_turbine() -> Array:
+	return [
+		K.box(Vector3(3.4, 0.6, 3.4), Vector3(0, 0.3, 0), P.CONCRETE),
+		K.cyl(0.28, 0.6, 9.6, Vector3(0, 5.2, 0), P.HELMET, 14),
+		K.cyl(0.62, 0.62, 0.3, Vector3(0, 1.0, 0), P.HAZARD, 14),
+		K.box(Vector3(0.9, 0.9, 2.2), Vector3(0, 10.0, 0), P.OLIVE),
+		K.box(Vector3(0.8, 0.9, 0.7), Vector3(1.1, 1.0, 0.9), P.GUNMETAL),
+		K.ball(0.12, Vector3(0, 10.55, 0.7), P.LAMP),
+	]
+
+
+static func wind_rotor() -> Array:
+	var parts := [K.cyl(0.18, 0.38, 0.6, Vector3(0, 0, -0.1), P.GUNMETAL, 12, Vector3(-90, 0, 0))]
+	for k in 3:
+		var a := 120.0 * k
+		var d := Vector3(-sin(deg_to_rad(a)), cos(deg_to_rad(a)), 0)
+		parts.append(K.box(Vector3(0.42, 3.8, 0.1), d * 2.1, P.HELMET, Vector3(0, 0, a)))
+		parts.append(K.box(Vector3(0.44, 0.35, 0.11), d * 3.7, P.HAZARD, Vector3(0, 0, a)))
+	return parts
+
+
+static func _moved(parts: Array, by: Vector3) -> Array:
+	for p: Dictionary in parts:
+		p.xform = (p.xform as Transform3D).translated(by)
 	return parts
 
 

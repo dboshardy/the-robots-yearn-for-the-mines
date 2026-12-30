@@ -8,7 +8,8 @@ extends Node3D
 ## D depot, E seismic sensor, T trench, N mine field, Z laser mine field,
 ## Q electric mine field. V, mining and production: S small
 ## drill, L large drill, C crystal drill, P munitions plant, F small
-## robotics factory, M medium factory, H heavy (large) factory. X demolish.
+## robotics factory, M medium factory, H heavy (large) factory, G the generator
+## the landing site suits (solar array, wind turbine or reactor). X demolish.
 ## While placing, B or V goes back to that menu; Esc or right click leaves.
 ## Sites build from the Core's store when the conveyor network joins them
 ## to the Core (walls: when an end meets a gun or building on it), within
@@ -45,7 +46,7 @@ const FIELDS := ["mine_field", "laser_field", "arc_field"]
 const FIELD_MINE := {"mine_field": "field_mine", "laser_field": "field_mine_laser", "arc_field": "field_mine_arc"}
 const MENU_V := {
 	KEY_S: "drill_small", KEY_L: "drill_large", KEY_C: "crystal_drill", KEY_P: "munitions_plant",
-	KEY_F: "factory_small", KEY_M: "factory_medium", KEY_H: "factory_large",
+	KEY_F: "factory_small", KEY_M: "factory_medium", KEY_H: "factory_large", KEY_G: "generator",
 }
 ## One line per kind for the menu button tooltips.
 const TIPS := {
@@ -66,6 +67,9 @@ const TIPS := {
 	"mine_field": "Drag a rectangle. Buried mines go off under the Hive (150 damage, 4 m splash). Builders rearm spent mines for 5 ore each. Mouse wheel: spacing.",
 	"laser_field": "Drag a rectangle. Each mine fires a beam up into the one that sets it off (400 energy damage). Breaks Ascendant shields. Rearm: half the mine's ore. Mouse wheel: spacing.",
 	"arc_field": "Drag a rectangle. Each mine discharges over 6 m (90 energy damage to everything in it). Rearm: half the mine's ore. Mouse wheel: spacing.",
+	"reactor": "Supplies power. This site holds reactor fuel.",
+	"solar_array": "Supplies power. This site gets the most sun.",
+	"wind_turbine": "Supplies power. This site is windy.",
 	"drill_small": "Mines ore from a deposit.",
 	"drill_large": "Mines ore faster from a deposit.",
 	"crystal_drill": "Mines crystals from a crystal deposit.",
@@ -80,7 +84,7 @@ const SHORT := {
 	"factory_large": "Heavy factory", "munitions_plant": "Munitions plant",
 	"seismic_sensor": "Seismic sensor", "mine_field": "Mine field",
 	"laser_field": "Laser mines", "arc_field": "Electric mines", "arc_projector": "Arc projector",
-	"heavy_cannon": "Heavy cannon",
+	"heavy_cannon": "Heavy cannon", "reactor": "Reactor",
 }
 const MENU_NAMES := {"menu_b": "Defense and logistics", "menu_v": "Mining and production"}
 const LABELS := {
@@ -108,6 +112,9 @@ const LABELS := {
 	"flamethrower": "Flamethrower",
 	"arc_projector": "Arc projector",
 	"heavy_cannon": "Heavy cannon",
+	"reactor": "Nuclear reactor",
+	"solar_array": "Solar array",
+	"wind_turbine": "Wind turbine",
 	"menu_b": "Defense and logistics",
 	"menu_v": "Mining and production",
 	"demolish": "Demolish",
@@ -208,7 +215,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 		if in_menu():
-			var menu: Dictionary = MENU_B if mode == "menu_b" else MENU_V
+			var menu := _menu()
 			if menu.has(k):
 				choose(menu[k])
 				get_viewport().set_input_as_handled()
@@ -308,6 +315,19 @@ func in_menu() -> bool:
 	return mode == "menu_b" or mode == "menu_v"
 
 
+## The open menu: key -> kind, with the generator the landing site suits.
+func _menu() -> Dictionary:
+	if mode == "menu_b":
+		return MENU_B
+	var menu := MENU_V.duplicate()
+	var gen := String(battle.stats().get("generator", ""))
+	if gen == "":
+		menu.erase(KEY_G)
+	else:
+		menu[KEY_G] = gen
+	return menu
+
+
 ## Starts placing `kind` from a menu, if it can be afforded.
 func choose(kind: String) -> void:
 	if unavailable(kind) == "":
@@ -323,13 +343,31 @@ func unavailable(kind: String) -> String:
 		return "Not enough ore (%d needed)" % int(Battle.ore_cost(kind))
 	if float(st.get("crystals", 0.0)) < Battle.crystal_cost(kind):
 		return "Not enough crystals (%d needed)" % int(Battle.crystal_cost(kind))
+	var load := Battle.power_load(kind)
+	var free := float(st.get("power_supply", 0.0)) - float(st.get("power_used", 0.0))
+	if bool(st.get("power_metered", false)) and kind != "conveyor" and load > 0.0 and load > free + 0.001:
+		return "Not enough power (%s MW needed, %s free): build a generator (V, G)" % [Hud.mw(load), Hud.mw(maxf(free, 0.0))]
 	return ""
+
+
+## Power part of a price: what `kind` uses or supplies, or "".
+static func power_text(kind: String) -> String:
+	if Battle.power_output(kind) > 0.0:
+		return "+%s MW" % Hud.mw(Battle.power_output(kind))
+	var load := Battle.power_load(kind)
+	if load <= 0.0:
+		return ""
+	if kind == "conveyor":
+		return "%.2f MW/m" % load
+	if kind in FIELDS:
+		return "%.2f MW/mine" % load
+	return "%s MW" % Hud.mw(load)
 
 
 ## Buttons for the open menu: [key, label, tooltip, action, disabled reason].
 func menu_buttons() -> Array:
 	var out := []
-	var menu: Dictionary = MENU_B if mode == "menu_b" else MENU_V
+	var menu := _menu()
 	for k in menu:
 		var kind: String = menu[k]
 		var cost := "%d ore" % int(Battle.ore_cost(kind))
@@ -339,6 +377,9 @@ func menu_buttons() -> Array:
 			cost = "%d ore/mine" % int(Battle.ore_cost(kind))
 		if Battle.crystal_cost(kind) > 0.0:
 			cost += " %d cr" % int(Battle.crystal_cost(kind))
+		var power := power_text(kind)
+		if power != "":
+			cost += "   " + power
 		var why := unavailable(kind)
 		out.append([OS.get_keycode_string(k), SHORT.get(kind, LABELS[kind]), TIPS.get(kind, ""),
 			"build:%s" % kind, why, cost])
@@ -550,6 +591,8 @@ func _field_ghost(a: Vector2, p: Vector2) -> void:
 		_label.text = "%s: drag a rectangle, spacing %.1f m (mouse wheel)" % [LABELS[mode], mine_spacing]
 	elif c.ok:
 		_label.text = LABELS[mode] + " %s: %d mines %.1f m apart, %d ore" % [size, c.mines.size(), float(c.spacing), int(c.cost)]
+		if float(c.mw) > 0.0:
+			_label.text += ", %s MW" % Hud.mw(c.mw)
 	else:
 		_label.text = "%s: %s" % [size, c.reason]
 	_label.modulate = Color(0.6, 1, 0.6) if ok else Color(1, 0.5, 0.4)
@@ -565,7 +608,7 @@ func _belt_ghost(plan: Dictionary) -> void:
 	var mid := a.lerp(b, 0.5)
 	_label.position = Vector3(mid.x, battle.height_at(mid.x, mid.y) + 4.0, mid.y)
 	if plan.ok:
-		_label.text = "%.0f m, %d ore%s" % [plan.len, int(plan.cost), "" if plan.linked else ", continue from its end"]
+		_label.text = "%.0f m, %d ore, %.1f MW%s" % [plan.len, int(plan.cost), float(plan.len) * Battle.power_load("conveyor"), "" if plan.linked else ", continue from its end"]
 	else:
 		_label.text = "%.0f m: %s" % [plan.len, plan.reason]
 	_label.modulate = Color(0.6, 1, 0.6) if plan.ok else Color(1, 0.5, 0.4)
@@ -612,12 +655,14 @@ func _node_ghost(p: Vector2) -> void:
 		if link.ok:
 			_add_belt(Vector2(link.ax, link.az), Vector2(link.bx, link.bz), _link_mat if auto else _manual_mat)
 			link_text = " + %d conveyor" % int(link.cost) if auto else " (conveyor ~%d, lay it yourself)" % int(link.cost)
-		elif not mode.begins_with("factory"):
+		elif not mode.begins_with("factory") and Battle.power_output(mode) <= 0.0:
 			link_text = ", no conveyor in reach"
 	_label.position = Vector3(at.x, y + 7.0, at.y)
 	if c.ok:
 		var crystals := int(Battle.crystal_cost(mode))
 		var price := "%d ore" % cost if crystals == 0 else "%d ore, %d crystals" % [cost, crystals]
+		if power_text(mode) != "":
+			price += ", " + power_text(mode)
 		_label.text = "%s%s: %s%s" % [LABELS[mode], " on wall" if on_wall else "", price, link_text]
 	else:
 		_label.text = c.reason

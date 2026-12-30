@@ -12,6 +12,7 @@ const MODELS := [
 	"core", "wall", "machine_gun", "autocannon", "mortar", "conveyor", "hub", "depot",
 	"drill_small", "drill_large", "crystal_drill", "munitions_plant",
 	"factory_small", "factory_medium", "factory_large", "seismic_sensor", "trench", "mine_field",
+	"reactor", "solar_array", "wind_turbine_full",
 	"laser_field", "arc_field", "lancer", "arc_projector", "heavy_cannon", "gatling", "flamethrower",
 	"autocannon_double",
 	"walker", "crew", "builder_bot", "scout", "anti_swarm", "heavy_walker", "drone",
@@ -77,6 +78,8 @@ static func for_action(action: String) -> Texture2D:
 		name = action.substr(6)
 	elif action.begins_with("unit:"):
 		name = action.substr(5)
+	if name == "wind_turbine":
+		name = "wind_turbine_full"
 	elif action == "menu_b":
 		name = "machine_gun"
 	elif action == "menu_v":

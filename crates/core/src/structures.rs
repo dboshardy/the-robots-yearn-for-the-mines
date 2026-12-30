@@ -52,10 +52,14 @@ pub enum StructKind {
     /// Short-range burning stream that sets the swarm alight; fuel comes as
     /// ammunition.
     Flamethrower = 24,
+    /// Generators (see `power`): the kind a landing site suits.
+    Reactor = 25,
+    SolarArray = 26,
+    WindTurbine = 27,
 }
 
 impl StructKind {
-    pub const ALL: [StructKind; 25] = [
+    pub const ALL: [StructKind; 28] = [
         StructKind::Core,
         StructKind::Wall,
         StructKind::MachineGun,
@@ -81,6 +85,9 @@ impl StructKind {
         StructKind::ArcField,
         StructKind::Gatling,
         StructKind::Flamethrower,
+        StructKind::Reactor,
+        StructKind::SolarArray,
+        StructKind::WindTurbine,
     ];
 
     pub fn from_u8(v: u8) -> Option<StructKind> {
@@ -118,6 +125,9 @@ impl StructKind {
             StructKind::ArcField => "arc_field",
             StructKind::Gatling => "gatling",
             StructKind::Flamethrower => "flamethrower",
+            StructKind::Reactor => "reactor",
+            StructKind::SolarArray => "solar_array",
+            StructKind::WindTurbine => "wind_turbine",
         }
     }
 
@@ -193,6 +203,9 @@ impl StructKind {
             StructKind::HeavyCannon => 1400.0,
             StructKind::Gatling => 800.0,
             StructKind::Flamethrower => 900.0,
+            StructKind::Reactor => 2500.0,
+            StructKind::SolarArray => 400.0,
+            StructKind::WindTurbine => 600.0,
         }
     }
 
@@ -240,6 +253,9 @@ impl StructKind {
             StructKind::HeavyCannon => 450.0,
             StructKind::Gatling => 280.0,
             StructKind::Flamethrower => 240.0,
+            StructKind::Reactor => 1000.0,
+            StructKind::SolarArray => 150.0,
+            StructKind::WindTurbine => 220.0,
         }
     }
 
@@ -279,10 +295,14 @@ impl StructKind {
             | StructKind::MunitionsPlant
             | StructKind::CrystalDrill
             | StructKind::Depot => 3,
-            StructKind::Factory => 4,
+            StructKind::Factory | StructKind::Reactor => 4,
+            StructKind::SolarArray => 3,
             StructKind::FactoryMedium => 5,
             StructKind::FactoryLarge => 6,
-            StructKind::Hub | StructKind::DrillSmall | StructKind::Seismic => 2,
+            StructKind::Hub
+            | StructKind::DrillSmall
+            | StructKind::Seismic
+            | StructKind::WindTurbine => 2,
         }
     }
 
@@ -334,7 +354,10 @@ impl StructKind {
             | StructKind::Trench
             | StructKind::MineField
             | StructKind::LaserField
-            | StructKind::ArcField => 0,
+            | StructKind::ArcField
+            | StructKind::Reactor
+            | StructKind::SolarArray
+            | StructKind::WindTurbine => 0,
         }
     }
 
@@ -349,6 +372,49 @@ impl StructKind {
             StructKind::FactoryLarge => 200.0,
             StructKind::Lancer => 60.0,
             StructKind::ArcProjector => 40.0,
+            _ => 0.0,
+        }
+    }
+
+    /// Generators: they add to the power supply instead of using it.
+    pub fn is_generator(self) -> bool {
+        matches!(
+            self,
+            StructKind::Reactor | StructKind::SolarArray | StructKind::WindTurbine
+        )
+    }
+
+    /// MW a built generator supplies (0 for other kinds).
+    pub fn power_output(self) -> f32 {
+        crate::tuning::get().struct_mw_out[self as usize]
+    }
+
+    pub(crate) fn default_power_output(self) -> f32 {
+        match self {
+            StructKind::Reactor => 50.0,
+            StructKind::SolarArray => 10.0,
+            StructKind::WindTurbine => 15.0,
+            _ => 0.0,
+        }
+    }
+
+    /// MW one uses. Conveyors, electrified walls and energy mines use power
+    /// by length or mine count (see `power::load_of`).
+    pub(crate) fn default_power_load(self) -> f32 {
+        match self {
+            StructKind::MachineGun
+            | StructKind::Mortar
+            | StructKind::Flamethrower
+            | StructKind::Hub
+            | StructKind::Depot
+            | StructKind::Seismic => 1.0,
+            StructKind::Autocannon | StructKind::Gatling | StructKind::DrillSmall => 2.0,
+            StructKind::HeavyCannon => 3.0,
+            StructKind::CrystalDrill | StructKind::Factory => 4.0,
+            StructKind::MunitionsPlant => 5.0,
+            StructKind::DrillLarge | StructKind::ArcProjector => 6.0,
+            StructKind::Lancer | StructKind::FactoryMedium => 8.0,
+            StructKind::FactoryLarge => 14.0,
             _ => 0.0,
         }
     }
@@ -384,7 +450,8 @@ impl StructKind {
 }
 
 /// Conveyors a small, medium and large turret takes, and the items a second
-/// it passes on per line. A plain conveyor line carries 4 a second.
+/// it passes on per line. A plain conveyor line carries 4 a second,
+/// 7.5 with full power.
 pub const TURRET_PORTS: [usize; 3] = [4, 6, 8];
 pub const TURRET_LINE_RATE: [f32; 3] = [4.0, 8.0, 16.0];
 
@@ -645,6 +712,10 @@ pub enum PlaceError {
     NoPort,
     /// Not enough crystals in the Core's store.
     NoCrystals,
+    /// Its load does not fit the power supply.
+    NoPower,
+    /// Another kind of generator belongs at this landing site.
+    WrongSite,
     /// Nothing but conveyors stands on water or ice.
     Water,
     /// A conveyor crosses more water than it can bridge.
@@ -665,6 +736,8 @@ impl PlaceError {
             PlaceError::NoStart => "one end must be on a building or a conveyor end",
             PlaceError::NoPort => "no free port",
             PlaceError::NoCrystals => "not enough crystals",
+            PlaceError::NoPower => "not enough power",
+            PlaceError::WrongSite => "this generator does not suit the site",
             PlaceError::Water => "on water",
             PlaceError::WaterTooWide => "too much water to bridge",
         }

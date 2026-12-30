@@ -94,7 +94,11 @@ impl World {
         self.unlink(&o);
         let (oa, ob) = (o.a, o.b);
         // The interleaver: a hub, built at once, paid from the store.
-        let hub = match self.place(StructKind::Hub, p, p, 0.0) {
+        // Joining lines never fails for lack of power.
+        let metered = std::mem::replace(&mut self.power.metered, false);
+        let placed = self.place(StructKind::Hub, p, p, 0.0);
+        self.power.metered = metered;
+        let hub = match placed {
             Ok(h) => h,
             Err(_) => {
                 // Put the line back as it was, and bridge instead.
