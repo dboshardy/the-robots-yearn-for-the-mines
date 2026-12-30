@@ -22,6 +22,8 @@ use rayon::prelude::*;
 
 /// Within this distance of a target a unit seeks it in a straight line
 /// instead of following the flow field.
+/// Speed multiplier for units moving through forest.
+pub const FOREST_SLOW: f32 = 0.7;
 const DIRECT_SEEK: f32 = 3.0;
 /// A Move order counts as arrived within this distance.
 const ARRIVE: f32 = 1.0;
@@ -557,6 +559,11 @@ pub fn step(world: &mut World) -> StageTimes {
                     slow
                 } else {
                     crate::abilities::unit_speed(w, i)
+                };
+                // Forest slows everyone.
+                let slow = match terrain.cell_of(p) {
+                    Some(c) if w.trees[c] => slow * FOREST_SLOW,
+                    _ => slow,
                 };
                 desired = desired * slow;
                 // A Warrior's horde keeps its pace.

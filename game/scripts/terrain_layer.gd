@@ -8,6 +8,17 @@ const M := preload("res://scripts/models.gd")
 const K := preload("res://scripts/model_kit.gd")
 
 var _mat: ShaderMaterial
+var _trees := PackedByteArray()
+## Per cell: instance index * 2 + multimesh (0 or 1), or -1.
+var _tree_slot := PackedInt32Array()
+var _tree_mm: Array[MultiMesh] = []
+
+## Tree models per biome: [model 0, model 1, share of model 0, scale].
+const TREE_KINDS := {
+	"temperate_forest": ["conifer", "broadleaf", 0.45, 1.0],
+	"rainforest": ["jungle", "broadleaf", 0.6, 1.15],
+	"tundra": ["conifer_small", "conifer", 0.7, 0.7],
+}
 
 ## Ground shader colors per biome (the core's mission-file keys).
 const PALETTES := {
@@ -212,6 +223,120 @@ func build(battle: Battle, seed: int) -> void:
 	if not is_nan(level) and not battle.water_frozen():
 		_build_water(level, h, n, cell, half)
 	_scatter_boulders(battle, n, cell, half, blocked, seed)
+	_build_trees(battle, n, cell, half, seed)
+
+
+## Hides trees the core has cleared (building clears them). Cheap when
+## nothing changed: the cover array is compared first.
+func update_trees(battle: Battle) -> void:
+	if _tree_mm.is_empty():
+		return
+	var now := battle.trees()
+	if now.size() != _trees.size() or now == _trees:
+		return
+	for c in now.size():
+		if _trees[c] != 0 and now[c] == 0:
+			var k: int = _tree_slot[c]
+			if k >= 0:
+				var mm: MultiMesh = _tree_mm[k & 1]
+				var t := mm.get_instance_transform(k >> 1)
+				mm.set_instance_transform(k >> 1, Transform3D(Basis().scaled(Vector3.ZERO), t.origin))
+	_trees = now
+
+
+## One tree per forest cell, jittered, turned and sized at random: two
+## models per biome (conifer and broadleaf mixes), drawn as two multimeshes.
+func _build_trees(battle: Battle, n: int, cell: float, half: float, seed: int) -> void:
+	_trees = battle.terrain_trees()
+	if _trees.size() != n * n:
+		return
+	var kinds: Array = TREE_KINDS.get(battle.biome(), [])
+	if kinds.is_empty():
+		return
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed + 31
+	_tree_slot.resize(n * n)
+	_tree_slot.fill(-1)
+	var xforms: Array = [[], []]
+	for c in n * n:
+		if _trees[c] == 0:
+			continue
+		var m := 0 if rng.randf() < float(kinds[2]) else 1
+		var px := -half + (c % n + 0.5) * cell + rng.randf_range(-0.6, 0.6)
+		var pz := -half + (c / n + 0.5) * cell + rng.randf_range(-0.6, 0.6)
+		var sc := rng.randf_range(0.75, 1.3) * float(kinds[3])
+		var b := Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(sc, sc * rng.randf_range(0.9, 1.2), sc))
+		_tree_slot[c] = xforms[m].size() * 2 + m
+		xforms[m].append(Transform3D(b, Vector3(px, battle.height_at(px, pz) - 0.1, pz)))
+	_tree_mm.clear()
+	for m in 2:
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = _tree_mesh(String(kinds[m]))
+		mm.instance_count = xforms[m].size()
+		for k in xforms[m].size():
+			mm.set_instance_transform(k, xforms[m][k])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "Trees%d" % m
+		mmi.multimesh = mm
+		add_child(mmi)
+		_tree_mm.append(mm)
+
+
+## Tree models: a trunk surface and a foliage surface, about 1 m wide at
+## scale 1. Conifers: stacked cones; broadleaf: clustered round crowns;
+## palm-like rainforest trees: tall trunk, flat wide crown.
+static func _tree_mesh(kind: String) -> ArrayMesh:
+	var trunk := SurfaceTool.new()
+	trunk.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var leaf := SurfaceTool.new()
+	leaf.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var bark := Color(0.30, 0.22, 0.15)
+	var green := Color(0.16, 0.30, 0.14)
+	match kind:
+		"conifer", "conifer_small":
+			green = Color(0.12, 0.24, 0.15) if kind == "conifer" else Color(0.20, 0.28, 0.20)
+			trunk.append_from(_cyl(0.14, 0.18, 1.4, 6), 0, Transform3D(Basis(), Vector3(0, 0.7, 0)))
+			var r := 1.25
+			var y := 1.0
+			for i in 3:
+				leaf.append_from(_cyl(0.0, r, 1.7, 7), 0, Transform3D(Basis(), Vector3(0, y + 0.85, 0)))
+				y += 1.0
+				r *= 0.72
+		"broadleaf", "jungle":
+			var tall := 2.2 if kind == "broadleaf" else 4.2
+			green = Color(0.20, 0.34, 0.13) if kind == "broadleaf" else Color(0.10, 0.26, 0.09)
+			trunk.append_from(_cyl(0.14, 0.24, tall, 6), 0, Transform3D(Basis(), Vector3(0, tall * 0.5, 0)))
+			for off in [Vector3(0, 0.4, 0), Vector3(0.6, 0.0, 0.3), Vector3(-0.5, 0.1, -0.4), Vector3(0.1, -0.1, 0.7)]:
+				var sp := SphereMesh.new()
+				sp.radius = 1.0 if kind == "broadleaf" else 1.3
+				sp.height = sp.radius * (1.6 if kind == "broadleaf" else 1.0)
+				sp.radial_segments = 8
+				sp.rings = 4
+				leaf.append_from(sp, 0, Transform3D(Basis(), Vector3(0, tall + 0.6, 0) + off))
+	trunk.generate_normals()
+	leaf.generate_normals()
+	var mesh := trunk.commit()
+	leaf.commit(mesh)
+	var mt := StandardMaterial3D.new()
+	mt.albedo_color = bark
+	mt.roughness = 0.95
+	var ml := StandardMaterial3D.new()
+	ml.albedo_color = green
+	ml.roughness = 0.9
+	mesh.surface_set_material(0, mt)
+	mesh.surface_set_material(1, ml)
+	return mesh
+
+
+static func _cyl(top: float, bottom: float, height: float, sides: int) -> CylinderMesh:
+	var c := CylinderMesh.new()
+	c.top_radius = top
+	c.bottom_radius = bottom
+	c.height = height
+	c.radial_segments = sides
+	c.rings = 1
+	return c
 
 
 ## Open water: one surface at the water level. The shader reads the ground

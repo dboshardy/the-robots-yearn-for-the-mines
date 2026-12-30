@@ -237,6 +237,8 @@ pub struct Snapshot {
     pub events: Vec<Event>,
     /// Structure kind per navigation cell (see `World::cell_kind`).
     pub cell_kind: Arc<Vec<u8>>,
+    /// Cells with trees (see `World::trees`).
+    pub trees: Arc<Vec<bool>>,
     /// Core HP fraction; 0 once destroyed.
     pub core_hp: f32,
     pub defeated: bool,
@@ -413,6 +415,7 @@ impl Snapshot {
                 .collect(),
             events: world.events.clone(),
             cell_kind: world.cell_kind.clone(),
+            trees: world.trees.clone(),
             core_hp: world
                 .core_id
                 .and_then(|id| world.structure(id))

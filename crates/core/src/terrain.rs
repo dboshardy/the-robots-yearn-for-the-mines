@@ -97,6 +97,9 @@ pub struct Terrain {
     pub water_level: Option<f32>,
     /// The water is frozen: flat ice, walkable.
     pub frozen: bool,
+    /// Cells with trees at the start, `n * n` (the world keeps the current
+    /// cover: building clears trees).
+    pub trees: Vec<bool>,
 }
 
 /// Box blur of an `n x n` grid with radius `r` cells, rows then columns.
@@ -471,6 +474,7 @@ impl Terrain {
             wet: vec![false; n * n],
             water_level: None,
             frozen: false,
+            trees: vec![false; n * n],
         }
     }
 
@@ -628,6 +632,7 @@ impl Terrain {
         t.fill_unreachable(plan.anchor);
         t.shape_ground(&raw, plan);
         t.flood(plan);
+        t.grow_forest(plan, mix64(seed ^ 0xf0e5));
         t.render = t.ground.clone();
 
         // Render height: lift corners inside rock. A corner shared with open
@@ -778,6 +783,71 @@ impl Terrain {
             self.clear_line(c, plan.anchor, 3.0);
         }
         self.fill_unreachable(plan.anchor);
+    }
+
+    /// Trees on the wettest share of open ground: a moisture noise, wetter
+    /// in low ground and near water, decides; steep ground, rock, water and
+    /// the clear areas (with a 6 m margin) stay bare.
+    fn grow_forest(&mut self, plan: &TerrainPlan, seed: u64) {
+        let share = plan.biome.forest();
+        if share <= 0.0 {
+            return;
+        }
+        let n = self.n;
+        let w = n + 1;
+        let lo = self.ground.iter().copied().fold(f32::MAX, f32::min);
+        let hi = self.ground.iter().copied().fold(f32::MIN, f32::max);
+        let near_water = {
+            let m: Vec<f32> = self
+                .wet
+                .iter()
+                .map(|&v| if v { 1.0 } else { 0.0 })
+                .collect();
+            box_blur(&m, n, 6)
+        };
+        let mut wetness: Vec<(usize, f32)> = Vec::new();
+        for (c, &wet_near) in near_water.iter().enumerate() {
+            if self.blocked[c] || self.wet[c] {
+                continue;
+            }
+            let p = self.cell_center(c);
+            if plan
+                .clear
+                .iter()
+                .any(|&(q, r)| q.dist(p) < r.min(BASE_CLEAR) + 6.0)
+            {
+                continue;
+            }
+            let (x, z) = (c % n, c / n);
+            let h = [
+                z * w + x,
+                z * w + x + 1,
+                (z + 1) * w + x,
+                (z + 1) * w + x + 1,
+            ]
+            .map(|i| self.ground[i]);
+            let rise = h.iter().copied().fold(f32::MIN, f32::max)
+                - h.iter().copied().fold(f32::MAX, f32::min);
+            if rise / self.cell > 0.5 {
+                continue;
+            }
+            let low = 1.0 - (h[0] - lo) / (hi - lo).max(1.0);
+            let m = value_noise(seed, p, 140.0) * 0.55
+                + value_noise(seed ^ 1, p, 40.0) * 0.3
+                + value_noise(seed ^ 2, p, 12.0) * 0.15
+                + low * 0.25
+                + wet_near * 0.4;
+            wetness.push((c, m));
+        }
+        if wetness.is_empty() {
+            return;
+        }
+        let mut ms: Vec<f32> = wetness.iter().map(|e| e.1).collect();
+        ms.sort_by(f32::total_cmp);
+        let cut = ms[((ms.len() - 1) as f32 * (1.0 - share)) as usize];
+        for (c, m) in wetness {
+            self.trees[c] = m > cut;
+        }
     }
 
     /// Whether `p` is on water or ice.
