@@ -167,6 +167,40 @@ impl Battle {
             })
     }
 
+    /// Crater ejecta of every cell corner, 0 to 1, (n + 1)^2 values.
+    #[func]
+    fn terrain_tint(&self) -> PackedFloat32Array {
+        self.runner
+            .as_ref()
+            .map_or_else(PackedFloat32Array::new, |r| {
+                PackedFloat32Array::from(&r.terrain().tint[..])
+            })
+    }
+
+    /// The map's biome as its mission-file key ("cratered", "desert", ...).
+    #[func]
+    fn biome(&self) -> GString {
+        self.runner
+            .as_ref()
+            .map_or_else(GString::new, |r| GString::from(r.map().biome.key()))
+    }
+
+    /// The map's biome as shown to the player ("Cratered plain", ...).
+    #[func]
+    fn biome_name(&self) -> GString {
+        self.runner
+            .as_ref()
+            .map_or_else(GString::new, |r| GString::from(r.map().biome.name()))
+    }
+
+    /// Crater intensity: "none", "light", "medium" or "heavy".
+    #[func]
+    fn craters(&self) -> GString {
+        self.runner
+            .as_ref()
+            .map_or_else(GString::new, |r| GString::from(r.map().craters.key()))
+    }
+
     /// 1 for each rock cell, 0 for open ground, n^2 values, row by row in z.
     #[func]
     fn terrain_blocked(&self) -> PackedByteArray {

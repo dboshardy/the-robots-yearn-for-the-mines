@@ -203,7 +203,7 @@ impl World {
 
     /// The battle a mission file describes (see [`crate::mission`]).
     pub fn from_mission(m: &crate::mission::Mission) -> World {
-        let (map, terrain) = MapInfo::generate(m.seed, MAP_HALF);
+        let (map, terrain) = MapInfo::generate_with(m.seed, MAP_HALF, m.biome, m.craters);
         let mut w = World::with_map(m.seed, terrain, map);
         w.spawner = Spawner::generate(
             m.seed,

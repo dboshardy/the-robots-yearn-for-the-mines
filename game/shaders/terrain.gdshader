@@ -11,6 +11,11 @@ uniform vec3 mid : source_color = vec3(0.42, 0.37, 0.32);
 uniform vec3 light_tone : source_color = vec3(0.53, 0.47, 0.40);
 uniform vec3 rock_dark : source_color = vec3(0.22, 0.21, 0.21);
 uniform vec3 rock_light : source_color = vec3(0.40, 0.38, 0.36);
+// Level ground takes on this tone (grass, sand, frost, snow) by flat_mix.
+uniform vec3 flat_tone : source_color = vec3(0.5, 0.45, 0.4);
+uniform float flat_mix = 0.0;
+// Crater ejecta (COLOR.g) lightens the ground toward this.
+uniform vec3 ejecta : source_color = vec3(0.62, 0.58, 0.52);
 uniform float scale = 0.012;
 uniform float bump = 0.3;
 // Fog of war: one texel per fog cell holding 0 unexplored, 1 explored,
@@ -22,11 +27,13 @@ uniform float fog_size = 512.0;
 varying vec3 world_pos;
 varying vec3 world_n;
 varying float rock;
+varying float tint;
 
 void vertex() {
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	world_n = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	rock = COLOR.r;
+	tint = COLOR.g;
 }
 
 float n2(vec2 p) {
@@ -56,6 +63,10 @@ void fragment() {
 	stone *= 1.0 - crack * 0.35;
 
 	float slope = 1.0 - clamp(world_n.y, 0.0, 1.0);
+	// Biome cover on level ground, broken up by the noise.
+	float cover = flat_mix * smoothstep(0.12, 0.03, slope) * smoothstep(0.2, 0.55, n2(p * 0.03 + 3.0) + g * 0.4);
+	ground = mix(ground, flat_tone * (0.9 + 0.2 * grit), cover);
+	ground = mix(ground, ejecta * (0.92 + 0.16 * grit), tint * 0.5);
 	// Relief cues: valleys darker, high ground paler, hillsides a shade
 	// darker than level ground, so hills read from far away.
 	ground *= mix(0.8, 1.12, smoothstep(-35.0, 25.0, world_pos.y));

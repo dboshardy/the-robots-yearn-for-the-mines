@@ -183,6 +183,10 @@ func _draw_top(font: Font, s: Dictionary) -> void:
 	draw_rect(Rect2(top.position, Vector2(w * hp, top.size.y)), _hp_color(hp))
 	draw_string(font, top.position + Vector2(0, 32), "Core %d%%" % roundi(hp * 100.0),
 		HORIZONTAL_ALIGNMENT_CENTER, w, 14)
+	draw_string_outline(font, top.position + Vector2(0, 50), _biome_text(),
+		HORIZONTAL_ALIGNMENT_CENTER, w, 13, 4, Color(0, 0, 0, 0.85))
+	draw_string(font, top.position + Vector2(0, 50), _biome_text(),
+		HORIZONTAL_ALIGNMENT_CENTER, w, 13, Color(0.85, 0.9, 0.95))
 	# Resources, top left.
 	var ammo_cap: float = maxf(float(s.ammo_cap), 1.0)
 	var line := "Ore %d / %d    Crystals %d    Ammunition %d%%" % [
@@ -227,6 +231,12 @@ func _draw_top(font: Font, s: Dictionary) -> void:
 		Color(1, 0.4, 0.35) if urgent else Color(0.85, 0.85, 0.9))
 
 
+## The map's biome and crater intensity, e.g. "Desert, light craters".
+func _biome_text() -> String:
+	var c := battle.craters()
+	return battle.biome_name() if c == "none" else "%s, %s craters" % [battle.biome_name(), c]
+
+
 func _draw_site_picker(font: Font) -> void:
 	var w := 560.0
 	var h := 64.0 + sites.size() * 58.0
@@ -235,7 +245,7 @@ func _draw_site_picker(font: Font) -> void:
 	draw_string(font, r.position + Vector2(16, 28), "Choose a landing site: click a marker or press 1-%d" % sites.size(),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(0.6, 1.0, 0.7))
 	var mission := battle.mission_name()
-	var hint := "The red area is where the Hive comes from."
+	var hint := "%s.  The red area is where the Hive comes from." % _biome_text()
 	if mission != "":
 		hint = "%s.  %s" % [mission, hint]
 	draw_string(font, r.position + Vector2(16, 48), hint,

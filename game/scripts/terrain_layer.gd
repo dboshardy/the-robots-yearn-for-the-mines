@@ -8,6 +8,33 @@ const M := preload("res://scripts/models.gd")
 const K := preload("res://scripts/model_kit.gd")
 
 var _mat: ShaderMaterial
+
+## Ground shader colors per biome (the core's mission-file keys).
+const PALETTES := {
+	"cratered": {"dark": Color(0.29, 0.28, 0.27), "mid": Color(0.42, 0.40, 0.38),
+		"light_tone": Color(0.55, 0.53, 0.50), "rock_dark": Color(0.20, 0.20, 0.21),
+		"rock_light": Color(0.40, 0.39, 0.38), "flat_mix": 0.0, "ejecta": Color(0.68, 0.66, 0.62)},
+	"temperate_forest": {"dark": Color(0.22, 0.20, 0.15), "mid": Color(0.33, 0.30, 0.21),
+		"light_tone": Color(0.42, 0.38, 0.27), "rock_dark": Color(0.24, 0.24, 0.23),
+		"rock_light": Color(0.45, 0.44, 0.42), "flat_tone": Color(0.26, 0.34, 0.16), "flat_mix": 0.65,
+		"ejecta": Color(0.45, 0.40, 0.30)},
+	"rainforest": {"dark": Color(0.14, 0.12, 0.09), "mid": Color(0.24, 0.20, 0.14),
+		"light_tone": Color(0.30, 0.26, 0.18), "rock_dark": Color(0.18, 0.19, 0.18),
+		"rock_light": Color(0.36, 0.38, 0.34), "flat_tone": Color(0.16, 0.28, 0.11), "flat_mix": 0.8,
+		"ejecta": Color(0.34, 0.28, 0.20)},
+	"desert": {"dark": Color(0.55, 0.40, 0.26), "mid": Color(0.70, 0.54, 0.36),
+		"light_tone": Color(0.80, 0.66, 0.46), "rock_dark": Color(0.42, 0.28, 0.20),
+		"rock_light": Color(0.66, 0.46, 0.32), "flat_tone": Color(0.82, 0.68, 0.48), "flat_mix": 0.3,
+		"ejecta": Color(0.86, 0.74, 0.55)},
+	"tundra": {"dark": Color(0.25, 0.28, 0.22), "mid": Color(0.35, 0.39, 0.30),
+		"light_tone": Color(0.44, 0.48, 0.38), "rock_dark": Color(0.26, 0.27, 0.28),
+		"rock_light": Color(0.46, 0.47, 0.48), "flat_tone": Color(0.70, 0.73, 0.74), "flat_mix": 0.25,
+		"ejecta": Color(0.58, 0.58, 0.55)},
+	"glacier": {"dark": Color(0.62, 0.70, 0.78), "mid": Color(0.78, 0.85, 0.90),
+		"light_tone": Color(0.90, 0.94, 0.97), "rock_dark": Color(0.10, 0.16, 0.24),
+		"rock_light": Color(0.30, 0.38, 0.46), "flat_tone": Color(0.95, 0.97, 1.0), "flat_mix": 0.5,
+		"ejecta": Color(0.92, 0.95, 0.98)},
+}
 var _fog_img: Image
 var _fog_tex: ImageTexture
 
@@ -52,7 +79,11 @@ func build(battle: Battle, seed: int) -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/terrain.gdshader")
 	mat.set_shader_parameter("noise", tex)
+	var pal: Dictionary = PALETTES.get(battle.biome(), PALETTES["cratered"])
+	for key in pal:
+		mat.set_shader_parameter(key, pal[key])
 	_mat = mat
+	var tint := battle.terrain_tint()
 
 	# Shared corners with smooth normals. Rock corners (lifted by the core)
 	# are softened with their neighbors and roughened with noise so cliffs
@@ -102,7 +133,7 @@ func build(battle: Battle, seed: int) -> void:
 	for z in w:
 		for x in w:
 			verts[z * w + x] = Vector3(-half + x * cell, hs[z * w + x], -half + z * cell)
-			colors[z * w + x] = Color(rockf[z * w + x], 0, 0)
+			colors[z * w + x] = Color(rockf[z * w + x], tint[z * w + x] if tint.size() == w * w else 0.0, 0)
 	var idx := PackedInt32Array()
 	idx.resize(n * n * 6)
 	var t := 0

@@ -5,6 +5,7 @@
 //! passes, a ridge on the Hive side, scattered outcrops, or open ground), so
 //! the choice of site is a choice of how the defense will have to be built.
 
+use crate::biome::{Biome, Craters};
 use crate::flow::FlowField;
 use crate::math::{mix64, Rng, V2};
 use crate::terrain::{RockArc, Terrain, TerrainPlan, BASE_CLEAR};
@@ -89,6 +90,8 @@ pub struct MapInfo {
     /// Center and radius of the area Hive spawn nodes stand in.
     pub hive_center: V2,
     pub hive_radius: f32,
+    pub biome: Biome,
+    pub craters: Craters,
 }
 
 /// Win condition: ore held in the Core's store at once.
@@ -102,8 +105,22 @@ pub const DEPOSIT_OFFSET: f32 = 24.0;
 const SITES: usize = 4;
 
 impl MapInfo {
-    /// Generates the map plan and the terrain that goes with it.
+    /// Generates the map plan and the terrain that goes with it; the biome
+    /// and crater intensity come from the seed.
     pub fn generate(seed: u64, half: f32) -> (MapInfo, Terrain) {
+        MapInfo::generate_with(seed, half, None, None)
+    }
+
+    /// As [`MapInfo::generate`], with the biome and crater intensity given
+    /// (`None`: from the seed, and the biome's default intensity).
+    pub fn generate_with(
+        seed: u64,
+        half: f32,
+        biome: Option<Biome>,
+        craters: Option<Craters>,
+    ) -> (MapInfo, Terrain) {
+        let biome = biome.unwrap_or_else(|| Biome::from_seed(seed));
+        let craters = craters.unwrap_or_else(|| biome.default_craters());
         let mut rng = Rng::new(mix64(seed ^ 0x3a9b));
         let tau = std::f32::consts::TAU;
         // The Hive comes from one side of the map.
@@ -147,6 +164,8 @@ impl MapInfo {
         let mut plan = TerrainPlan {
             anchor: hive_center,
             ridges: 6,
+            biome,
+            craters,
             ..TerrainPlan::default()
         };
         plan.clear.push((hive_center, hive_radius + 8.0));
@@ -335,6 +354,8 @@ impl MapInfo {
                 deposits,
                 hive_center,
                 hive_radius,
+                biome,
+                craters,
             },
             terrain,
         )
@@ -363,6 +384,8 @@ impl MapInfo {
             }],
             hive_center: V2::new(half - 40.0, 0.0),
             hive_radius: 36.0,
+            biome: Biome::Cratered,
+            craters: Craters::None,
         }
     }
 
@@ -377,27 +400,71 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mission_maps_keep_their_hills() {
-        // Levelled building sites must not flatten the whole map.
-        for seed in [1u64, 2, 3, 42, 777] {
-            let (_, t) = MapInfo::generate(seed, 256.0);
-            let lo = t.ground.iter().copied().fold(f32::MAX, f32::min);
-            let hi = t.ground.iter().copied().fold(f32::MIN, f32::max);
-            let w = t.n + 1;
-            let mut sloped = 0;
-            for z in 0..t.n {
-                for x in 0..t.n {
-                    let d = (t.ground[z * w + x + 1] - t.ground[z * w + x]).abs();
-                    if d / t.cell > 0.04 {
-                        sloped += 1;
+    fn every_biome_keeps_its_hills_level_sites_and_walkable_slopes() {
+        // Levelled building sites must not flatten the whole map; each site
+        // stays level, open and reachable; no slope is too steep to walk.
+        for biome in crate::biome::BIOMES {
+            let min_relief = match biome {
+                Biome::TemperateForest | Biome::Rainforest => 30.0,
+                Biome::Tundra => 6.0,
+                _ => 10.0,
+            };
+            for seed in [1u64, 2, 42] {
+                let (m, t) = MapInfo::generate_with(seed, 256.0, Some(biome), None);
+                assert_eq!(m.biome, biome);
+                let lo = t.ground.iter().copied().fold(f32::MAX, f32::min);
+                let hi = t.ground.iter().copied().fold(f32::MIN, f32::max);
+                let w = t.n + 1;
+                let mut sloped = 0;
+                for z in 0..t.n {
+                    for x in 0..t.n {
+                        let d = (t.ground[z * w + x + 1] - t.ground[z * w + x]).abs() / t.cell;
+                        assert!(d < 0.76, "{biome:?} seed {seed}: slope {d}");
+                        if d > 0.04 {
+                            sloped += 1;
+                        }
                     }
                 }
+                let share = sloped as f32 / (t.n * t.n) as f32;
+                println!("{biome:?} seed {seed}: relief {} sloped {share}", hi - lo);
+                assert!(
+                    hi - lo > min_relief,
+                    "{biome:?} seed {seed}: relief {}",
+                    hi - lo
+                );
+                assert!(share > 0.25, "{biome:?} seed {seed}: sloped share {share}");
+                let reach = t.reachable_from(m.hive_center);
+                for s in &m.sites {
+                    let c = t.height_at(s.pos);
+                    for a in 0..16 {
+                        let p = s.pos + V2::from_angle(a as f32 * 0.4) * (BASE_CLEAR - 4.0);
+                        assert!(!t.is_blocked(p), "{biome:?} seed {seed}: site blocked");
+                        assert!(
+                            (t.height_at(p) - c).abs() < 0.5,
+                            "{biome:?} seed {seed}: site not level"
+                        );
+                    }
+                    assert!(
+                        reach[t.cell_of(s.pos).unwrap()],
+                        "{biome:?} seed {seed}: unreachable"
+                    );
+                }
             }
-            let share = sloped as f32 / (t.n * t.n) as f32;
-            println!("seed {seed}: relief {} sloped {share}", hi - lo);
-            assert!(hi - lo > 30.0, "seed {seed}: relief {}", hi - lo);
-            assert!(share > 0.4, "seed {seed}: sloped share {share}");
         }
+    }
+
+    #[test]
+    fn crater_intensity_sets_how_much_ground_is_cratered() {
+        // Share of corners under crater ejecta grows with the intensity;
+        // none leaves no craters.
+        let share = |c: Craters| {
+            let (_, t) = MapInfo::generate_with(5, 256.0, Some(Biome::Cratered), Some(c));
+            t.tint.iter().filter(|&&v| v > 0.1).count() as f32 / t.tint.len() as f32
+        };
+        let s: Vec<f32> = crate::biome::CRATERS.iter().map(|&c| share(c)).collect();
+        println!("crater shares {s:?}");
+        assert_eq!(s[0], 0.0);
+        assert!(s[1] > 0.0 && s[1] < s[2] && s[2] < s[3], "{s:?}");
     }
 
     #[test]

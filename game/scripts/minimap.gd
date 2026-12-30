@@ -41,13 +41,20 @@ func build() -> void:
 		lo = minf(lo, h)
 		hi = maxf(hi, h)
 	var img := Image.create(n, n, false, Image.FORMAT_RGB8)
+	# Ground from the biome's palette, low to high; rock in its rock tone.
+	var pal: Dictionary = TerrainLayer.PALETTES.get(battle.biome(), TerrainLayer.PALETTES["cratered"])
+	var low: Color = pal.dark
+	var high: Color = pal.light_tone
+	var rock: Color = pal.rock_light
+	var cover: Color = pal.get("flat_tone", low)
+	var cover_mix: float = pal.get("flat_mix", 0.0)
 	for z in n:
 		for x in n:
-			var c := Color(0.42, 0.42, 0.45)
+			var c := rock
 			if blocked[z * n + x] == 0:
 				var h := heights[z * (n + 1) + x]
 				var t := clampf((h - lo) / maxf(hi - lo, 0.01), 0.0, 1.0)
-				c = Color(0.55, 0.45, 0.35).lerp(Color(0.78, 0.7, 0.58), t)
+				c = low.lerp(high, t).lerp(cover, cover_mix * 0.8).lightened(0.15)
 			img.set_pixel(x, z, c)
 	_terrain_tex = ImageTexture.create_from_image(img)
 

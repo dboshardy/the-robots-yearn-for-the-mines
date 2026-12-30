@@ -10,6 +10,7 @@
 
 pub mod abilities;
 pub mod ascendant;
+pub mod biome;
 pub mod blueprint;
 pub mod command;
 pub mod crossings;
