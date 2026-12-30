@@ -117,7 +117,7 @@ func ground_hit(screen: Vector2):
 	if d.y >= -1e-3:
 		return null
 	# March from where the ray is above any ground, then bisect.
-	var t := maxf(0.0, (o.y - 12.0) / -d.y)
+	var t := maxf(0.0, (o.y - 45.0) / -d.y)
 	var step := 2.0
 	var prev := t
 	for _i in 2000:

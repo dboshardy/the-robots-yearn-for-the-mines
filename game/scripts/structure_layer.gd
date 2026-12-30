@@ -233,18 +233,76 @@ func _belt_run(root: Node3D, a: Vector2, b: Vector2, steps: int, mat: Material, 
 		speed: int, over: Array = []) -> void:
 	var d := b - a
 	var length := d.length()
-	for k in steps:
-		var p0 := a + d * (float(k) / steps)
-		var p1 := a + d * (float(k + 1) / steps)
-		var c := (p0 + p1) * 0.5
-		var y0 := battle.height_at(p0.x, p0.y) + _lift(over, length * float(k) / steps)
-		var y1 := battle.height_at(p1.x, p1.y) + _lift(over, length * float(k + 1) / steps)
+	if length < 0.01:
+		return
+	var dir := d / length
+	var side := Vector2(-dir.y, dir.x)
+	# The deck lies on the ground, at most 35 degrees up or down; down
+	# steeper ground it zigzags sideways (see the core's deck_path).
+	var poly := battle.deck_path(a.x, a.y, b.x, b.y)
+	var ss: Array[float] = []
+	for k in range(0, poly.size(), 3):
+		ss.append(poly[k])
+	for k in range(1, steps):
+		ss.append(length * k / steps)
+	ss.sort()
+	var pts: Array[Vector3] = []
+	for s in ss:
+		if not pts.is_empty() and s - _along(pts[-1], a, dir) < 0.05:
+			continue
+		var q := _deck_at(poly, s)
+		var g := a + dir * s + side * q.x
+		pts.append(Vector3(g.x, q.y + _lift(over, s), g.y))
+	for k in pts.size() - 1:
+		var p0 := pts[k]
+		var p1 := pts[k + 1]
+		var flat := Vector2(p1.x - p0.x, p1.z - p0.z)
 		# Faster belts carry a chevron stripe per speed level.
 		var mi := _mesh("belt" if speed == 0 else "belt_fast", mat)
-		mi.position = Vector3(c.x, (y0 + y1) * 0.5, c.y)
-		mi.rotation = Vector3(0, -atan2(d.y, d.x), atan2(y1 - y0, length / steps))
-		mi.scale = Vector3(length / steps + 0.05, 1, 1)
+		mi.position = (p0 + p1) * 0.5
+		mi.rotation = Vector3(0, -atan2(flat.y, flat.x), atan2(p1.y - p0.y, flat.length()))
+		mi.scale = Vector3((p1 - p0).length() + 0.05, 1, 1)
 		root.add_child(mi)
+	# Trestles about 4 m apart where the deck stands clear of the ground.
+	var yaw := -atan2(d.y, d.x)
+	var next := 0.0
+	for p in pts:
+		var s := _along(p, a, dir)
+		if s < next:
+			continue
+		var ground := battle.height_at(p.x, p.z)
+		var clear := p.y - ground
+		if clear < TRESTLE_MIN:
+			continue
+		next = s + 4.0
+		var tr := _mesh("trestle", mat)
+		tr.position = Vector3(p.x, ground, p.z)
+		tr.rotation = Vector3(0, yaw, 0)
+		tr.scale = Vector3(1, clear, 1)
+		root.add_child(tr)
+
+
+static func _along(p: Vector3, a: Vector2, dir: Vector2) -> float:
+	return (Vector2(p.x, p.z) - a).dot(dir)
+
+
+## Sideways offset (x) and height (y) of a deck path `s` meters along its
+## straight line; `poly` holds (s, side, height) triples in order.
+static func _deck_at(poly: PackedFloat32Array, s: float) -> Vector2:
+	if poly.size() < 3:
+		return Vector2.ZERO
+	if s <= poly[0]:
+		return Vector2(poly[1], poly[2])
+	for k in range(3, poly.size(), 3):
+		if s <= poly[k]:
+			var t := (s - poly[k - 3]) / maxf(poly[k] - poly[k - 3], 1e-4)
+			return Vector2(lerpf(poly[k - 2], poly[k + 1], t), lerpf(poly[k - 1], poly[k + 2], t))
+	var n := poly.size()
+	return Vector2(poly[n - 2], poly[n - 1])
+
+
+## Deck clearance below which a conveyor lies on the ground, meters.
+const TRESTLE_MIN := 0.35
 
 
 const BRIDGE_HEIGHT := 1.4

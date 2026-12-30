@@ -501,17 +501,13 @@ fn belt_items(world: &World) -> Vec<f32> {
             continue;
         }
         let d = (s.b - s.a).norm();
+        let side = d.perp();
         for it in &b.items {
-            let p = s.a + d * it.pos;
-            let pp = s.a + d * it.prev;
-            out.extend_from_slice(&[
-                p.x,
-                world.terrain.height_at(p),
-                p.y,
-                pp.x - p.x,
-                pp.y - p.y,
-                it.kind as u8 as f32,
-            ]);
+            let (y, off) = b.deck.point(it.pos);
+            let (_, poff) = b.deck.point(it.prev);
+            let p = s.a + d * it.pos + side * off;
+            let pp = s.a + d * it.prev + side * poff;
+            out.extend_from_slice(&[p.x, y, p.y, pp.x - p.x, pp.y - p.y, it.kind as u8 as f32]);
         }
     }
     out

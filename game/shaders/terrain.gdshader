@@ -56,6 +56,10 @@ void fragment() {
 	stone *= 1.0 - crack * 0.35;
 
 	float slope = 1.0 - clamp(world_n.y, 0.0, 1.0);
+	// Relief cues: valleys darker, high ground paler, hillsides a shade
+	// darker than level ground, so hills read from far away.
+	ground *= mix(0.8, 1.12, smoothstep(-35.0, 25.0, world_pos.y));
+	ground *= 1.0 - smoothstep(0.01, 0.2, slope) * 0.22;
 	float r = clamp(smoothstep(0.35, 0.75, rock) + smoothstep(0.35, 0.6, slope), 0.0, 1.0);
 	// Dust settles on flat rock tops.
 	stone = mix(stone, ground * 0.9, smoothstep(0.85, 0.98, world_n.y) * 0.5);

@@ -365,6 +365,18 @@ battle starts from a random seed and a panel at the top lists the errors.
   building on the network), within 64 m of the Core, or from a built depot's
   ore stock within 32 m of the depot. Conveyors and depots build from the
   Core's store anywhere. Other sites show "not supplied" and the reach rings.
+- Terrain: hills, ridges and basins about 40 to 65 m from lowest to highest,
+  with ground raised toward rock (talus) and no slope above 37 degrees
+  (0.75 m rise per meter). Each landing site, deposit and the Hive area is
+  levelled out to 52 m, blending into the hills over 45 m. The map edge
+  settles to 2 m below zero to meet the backdrop.
+- Conveyor decks lie on the ground and climb or fall at most 35 degrees
+  (0.7 m per meter). Where the ground along the line is steeper, the
+  conveyor zigzags sideways (turns up to 2.5 m off the line) so each leg
+  keeps to 35 degrees; items follow the zigzag. Trestles are drawn where
+  the deck is 0.35 m or more above the ground. The extra length of the
+  zigzags (`zigzag` in the placement check, meters) is computed but costs
+  nothing yet.
 - Conveyor crossings: a new conveyor that crosses a built one carrying the
   same items joins it through an interleaver, a hub placed at the crossing
   (paid from the store, built at once) that splits both lines so items pass

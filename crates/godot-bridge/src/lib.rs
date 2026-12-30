@@ -184,6 +184,28 @@ impl Battle {
             .map_or(0.0, |r| r.terrain().height_at(V2::new(x, z)))
     }
 
+    /// Conveyor deck from (ax, az) to (bx, bz) as points where it bends:
+    /// 3 floats each (meters along the straight line, sideways offset to the
+    /// left of the direction of travel, height). The deck lies on the
+    /// ground and zigzags where the ground is steeper than 35 degrees.
+    #[func]
+    fn deck_path(&self, ax: f32, az: f32, bx: f32, bz: f32) -> PackedFloat32Array {
+        self.runner
+            .as_ref()
+            .map_or_else(PackedFloat32Array::new, |r| {
+                let p = r
+                    .terrain()
+                    .deck_path(V2::new(ax, az), V2::new(bx, bz))
+                    .polyline();
+                p.iter()
+                    .flatten()
+                    .copied()
+                    .collect::<Vec<f32>>()
+                    .as_slice()
+                    .into()
+            })
+    }
+
     /// Enemy spawn node positions as (x, z).
     #[func]
     fn spawn_nodes(&self) -> PackedVector2Array {
@@ -922,6 +944,7 @@ impl Battle {
                 "ok" => true, "reason" => "",
                 "ax" => p.a.x, "az" => p.a.y, "bx" => p.b.x, "bz" => p.b.y,
                 "len" => p.len, "cost" => p.cost, "linked" => p.to != Link::None,
+                "zigzag" => r.terrain().deck_path(p.a, p.b).extra_length(),
             },
             Err(e) => vdict! {
                 "ok" => false, "reason" => e.as_str(),
