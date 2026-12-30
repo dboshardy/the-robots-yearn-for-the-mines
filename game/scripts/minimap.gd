@@ -35,6 +35,8 @@ func build() -> void:
 		return
 	var heights := battle.terrain_heights()
 	var blocked := battle.terrain_blocked()
+	var wet := battle.terrain_wet()
+	var water := Color(0.75, 0.85, 0.92) if battle.water_frozen() else Color(0.2, 0.38, 0.5)
 	var lo := INF
 	var hi := -INF
 	for h in heights:
@@ -51,7 +53,9 @@ func build() -> void:
 	for z in n:
 		for x in n:
 			var c := rock
-			if blocked[z * n + x] == 0:
+			if wet.size() == n * n and wet[z * n + x] != 0:
+				c = water
+			elif blocked[z * n + x] == 0:
 				var h := heights[z * (n + 1) + x]
 				var t := clampf((h - lo) / maxf(hi - lo, 0.01), 0.0, 1.0)
 				c = low.lerp(high, t).lerp(cover, cover_mix * 0.8).lightened(0.15)

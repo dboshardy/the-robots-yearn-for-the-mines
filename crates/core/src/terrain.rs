@@ -30,6 +30,12 @@ pub const MAX_SLOPE: f32 = 0.75;
 pub const DECK_STEP: f32 = 2.0;
 pub const DECK_GRADE: f32 = 0.7;
 pub const ZIGZAG_WIDTH: f32 = 2.5;
+/// Water stays this far below clear areas and the map edge, meters.
+pub const WATER_CLEARANCE: f32 = 1.5;
+/// Conveyor decks over open water stand this high above it, meters.
+pub const WATER_DECK: f32 = 1.0;
+/// Water no deeper than this over a whole cell is walkable, meters.
+pub const SHALLOW: f32 = 0.6;
 /// How far glacier crevasses drop below the ice, meters (render only).
 pub const CREVASSE_DEPTH: f32 = 5.0;
 /// Crater radius range, meters.
@@ -66,6 +72,9 @@ pub struct TerrainPlan {
     pub ridges: u32,
     pub biome: Biome,
     pub craters: Craters,
+    /// Share of the map's ground below the water level, 0 to 1 (capped so
+    /// clear areas and the map edge stay dry).
+    pub water: f32,
 }
 
 pub struct Terrain {
@@ -81,6 +90,13 @@ pub struct Terrain {
     pub blocked: Vec<bool>,
     /// Crater ejecta per corner, 0 to 1 (render only: lighter ground).
     pub tint: Vec<f32>,
+    /// Cells under water or ice, `n * n`. Nothing is built on them; deep
+    /// water is also `blocked`.
+    pub wet: Vec<bool>,
+    /// Water surface height, if the map has water.
+    pub water_level: Option<f32>,
+    /// The water is frozen: flat ice, walkable.
+    pub frozen: bool,
 }
 
 /// Box blur of an `n x n` grid with radius `r` cells, rows then columns.
@@ -163,6 +179,18 @@ fn relief(biome: Biome, seed: u64, p: V2) -> f32 {
             broad * 0.4 + smooth(0.0, 1.0, dune) * amp + bumps * 0.4 - 18.0
         }
     }
+}
+
+/// Water level that puts `share` of the corners in `ground` under water,
+/// kept [`WATER_CLEARANCE`] below the map edge; `None` without water.
+fn water_level_for(ground: &[f32], share: f32) -> Option<f32> {
+    if share <= 0.0 {
+        return None;
+    }
+    let mut hs = ground.to_vec();
+    hs.sort_by(f32::total_cmp);
+    let level = hs[((hs.len() - 1) as f32 * share.min(0.6)) as usize];
+    Some(level.min(EDGE_HEIGHT - WATER_CLEARANCE))
 }
 
 /// Crater height profile at distance `d` from the center of a crater of
@@ -279,8 +307,8 @@ impl DeckPath {
 }
 
 impl Terrain {
-    /// Deck of a conveyor from `a` to `b`: it lies on the ground, sampled
-    /// every [`DECK_STEP`] meters. Where the ground along the line is
+    /// Deck of a conveyor from `a` to `b`: it lies on the ground (or
+    /// [`WATER_DECK`] above open water), sampled every [`DECK_STEP`] meters. Where the ground along the line is
     /// steeper than [`DECK_GRADE`], the deck runs straight down (or up) that
     /// stretch and zigzags sideways, with turns at most [`ZIGZAG_WIDTH`]
     /// meters off the line, so every leg keeps to the grade.
@@ -289,7 +317,15 @@ impl Terrain {
         let steps = ((len / DECK_STEP).ceil() as usize).max(1);
         let ds = len / steps as f32;
         let mut h: Vec<f32> = (0..=steps)
-            .map(|i| self.height_at(a.lerp(b, i as f32 / steps as f32)))
+            .map(|i| {
+                let p = a.lerp(b, i as f32 / steps as f32);
+                let g = self.height_at(p);
+                // Over open water the deck stands on trestles above it.
+                match self.water_level {
+                    Some(l) if !self.frozen && self.is_wet(p) => g.max(l + WATER_DECK),
+                    _ => g,
+                }
+            })
             .collect();
         let steep = |h: &[f32], i: usize| (h[i + 1] - h[i]).abs() > DECK_GRADE * ds + 1e-4;
         let mut zigzags = Vec::new();
@@ -371,8 +407,11 @@ impl Terrain {
         // tilted by the blend of a deposit near it.
         let mut clear = plan.clear.clone();
         clear.sort_by(|a, b| a.1.total_cmp(&b.1));
+        // With water, clear areas are levelled at least WATER_CLEARANCE
+        // above the level it will have, so they stay dry.
+        let dry = water_level_for(&self.ground, plan.water).map(|l| l + WATER_CLEARANCE);
         for &(c, r) in &clear {
-            let target = self.height_at(c);
+            let target = dry.map_or(self.height_at(c), |d| self.height_at(c).max(d));
             // Only the building area is levelled; a wide clear area (an open
             // plain) keeps its hills past it.
             let flat = r.min(BASE_CLEAR);
@@ -429,6 +468,9 @@ impl Terrain {
             render: vec![0.0; (n + 1) * (n + 1)],
             blocked: vec![false; n * n],
             tint: vec![0.0; (n + 1) * (n + 1)],
+            wet: vec![false; n * n],
+            water_level: None,
+            frozen: false,
         }
     }
 
@@ -447,6 +489,7 @@ impl Terrain {
                 ridges: 3,
                 biome: Biome::TemperateForest,
                 craters: Craters::None,
+                water: 0.0,
             },
         )
     }
@@ -584,6 +627,7 @@ impl Terrain {
         }
         t.fill_unreachable(plan.anchor);
         t.shape_ground(&raw, plan);
+        t.flood(plan);
         t.render = t.ground.clone();
 
         // Render height: lift corners inside rock. A corner shared with open
@@ -600,6 +644,7 @@ impl Terrain {
                         && (cx as usize) < n
                         && (cz as usize) < n
                         && t.blocked[cz as usize * n + cx as usize]
+                        && !t.wet[cz as usize * n + cx as usize]
                     {
                         rock += 1;
                         if crevasse[cz as usize * n + cx as usize] {
@@ -666,6 +711,78 @@ impl Terrain {
                 }
             }
         }
+    }
+
+    /// Fills the lowest `plan.water` share of the ground with water. The
+    /// level stays [`WATER_CLEARANCE`] below every clear area's height and
+    /// below the map edge. Cells whose whole surface is more than
+    /// [`SHALLOW`] under water are impassable; any clear area the water
+    /// cuts off from the anchor gets a ford (walkable shallow water) on a
+    /// straight line to it. Frozen water (glacier) is filled flat to the
+    /// level and stays walkable.
+    fn flood(&mut self, plan: &TerrainPlan) {
+        if plan.water <= 0.0 {
+            return;
+        }
+        let n = self.n;
+        let w = n + 1;
+        let Some(mut level) = water_level_for(&self.ground, plan.water) else {
+            return;
+        };
+        for &(c, _) in &plan.clear {
+            level = level.min(self.height_at(c) - WATER_CLEARANCE);
+        }
+        let lowest = self.ground.iter().copied().fold(f32::MAX, f32::min);
+        if level <= lowest {
+            return;
+        }
+        self.water_level = Some(level);
+        self.frozen = plan.biome == Biome::Glacier;
+        let corners = |t: &Terrain, c: usize| {
+            let (x, z) = (c % n, c / n);
+            [
+                z * w + x,
+                z * w + x + 1,
+                (z + 1) * w + x,
+                (z + 1) * w + x + 1,
+            ]
+            .map(|i| t.ground[i])
+        };
+        for c in 0..n * n {
+            let h = corners(self, c);
+            let lo = h.iter().copied().fold(f32::MAX, f32::min);
+            let hi = h.iter().copied().fold(f32::MIN, f32::max);
+            if lo < level && !self.blocked[c] {
+                self.wet[c] = true;
+                if !self.frozen && level - hi > SHALLOW {
+                    self.blocked[c] = true;
+                }
+            }
+        }
+        if self.frozen {
+            // Ice fills every hollow flat to the level.
+            for g in &mut self.ground {
+                *g = g.max(level);
+            }
+            return;
+        }
+        // Fords where the water cuts a clear area off.
+        let reach = self.reachable_from(plan.anchor);
+        let cut: Vec<V2> = plan
+            .clear
+            .iter()
+            .filter(|(c, _)| self.cell_of(*c).is_some_and(|i| !reach[i]))
+            .map(|(c, _)| *c)
+            .collect();
+        for c in cut {
+            self.clear_line(c, plan.anchor, 3.0);
+        }
+        self.fill_unreachable(plan.anchor);
+    }
+
+    /// Whether `p` is on water or ice.
+    pub fn is_wet(&self, p: V2) -> bool {
+        self.cell_of(p).is_some_and(|c| self.wet[c])
     }
 
     fn mark_disc(&mut self, c: V2, r: f32) {

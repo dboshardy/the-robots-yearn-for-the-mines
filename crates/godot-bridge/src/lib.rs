@@ -177,6 +177,29 @@ impl Battle {
             })
     }
 
+    /// 1 for each cell under water or ice, n^2 values, row by row in z.
+    #[func]
+    fn terrain_wet(&self) -> PackedByteArray {
+        self.runner.as_ref().map_or_else(PackedByteArray::new, |r| {
+            r.terrain().wet.iter().map(|b| u8::from(*b)).collect()
+        })
+    }
+
+    /// Water surface height; NaN when the map has no water.
+    #[func]
+    fn water_level(&self) -> f32 {
+        self.runner
+            .as_ref()
+            .and_then(|r| r.terrain().water_level)
+            .unwrap_or(f32::NAN)
+    }
+
+    /// True when the map's water is frozen (flat ice, walkable).
+    #[func]
+    fn water_frozen(&self) -> bool {
+        self.runner.as_ref().is_some_and(|r| r.terrain().frozen)
+    }
+
     /// The map's biome as its mission-file key ("cratered", "desert", ...).
     #[func]
     fn biome(&self) -> GString {

@@ -30,6 +30,9 @@ pub struct Mission {
     pub biome: Option<crate::biome::Biome>,
     /// `None`: the biome's default.
     pub craters: Option<crate::biome::Craters>,
+    /// Share of the ground under water, 0 to 0.4; `None`: the biome's
+    /// default.
+    pub water: Option<f32>,
     pub start_ore: f32,
     pub start_crew: u32,
     pub start_walkers: u32,
@@ -48,6 +51,7 @@ impl Mission {
             site: 0,
             biome: None,
             craters: None,
+            water: None,
             start_ore: crate::economy::START_ORE,
             start_crew: 6,
             start_walkers: 4,
@@ -218,6 +222,13 @@ fn set(
                 }
                 _ => return Err("expected a quoted crater intensity".into()),
             },
+            "water" => {
+                let w = num(&v)?;
+                if !(0.0..=40.0).contains(&w) {
+                    return Err("percent of the map under water, 0 to 40".into());
+                }
+                m.water = Some(w as f32 / 100.0);
+            }
             _ => return unknown(),
         },
         "start" => match key {
@@ -333,6 +344,8 @@ mod tests {
         assert_eq!(b.biome, Some(crate::biome::Biome::Glacier));
         assert_eq!(b.craters, Some(crate::biome::Craters::Heavy));
         assert!(parse("[mission]\nbiome = \"swamp\"\n").is_err());
+        assert_eq!(parse("[mission]\nwater = 20\n").unwrap().water, Some(0.2));
+        assert!(parse("[mission]\nwater = 60\n").is_err());
         assert_eq!((m.start_ore, m.start_walkers, m.start_crew), (900.0, 2, 6));
         assert_eq!(m.hive.first_wave_s, 120.0);
         assert_eq!(m.hive.wave_sizes, vec![3, 6, 12]);

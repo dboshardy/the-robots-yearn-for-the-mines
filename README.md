@@ -126,8 +126,9 @@ restart; it is not reloaded while playing.
   player picks; 1 to 4: land there at once), `biome` (`cratered`,
   `temperate_forest`, `rainforest`, `desert`, `tundra` or `glacier`;
   missing: from the seed), `craters` (`none`, `light`, `medium` or `heavy`;
-  missing: the biome's default). The tutorial and the first mission are
-  `cratered`.
+  missing: the biome's default), `water` (percent of the ground under
+  water, 0 to 40; missing: the biome's default). The tutorial and the first
+  mission are `cratered`.
 - `[start]`: ore in the Core's store, crew and walkers that land.
 - `[hive]`: seconds to the first wave and between waves, jitter; wave sizes
   and when breachers, warriors and tunnelers join (these two apply only
@@ -356,6 +357,24 @@ battle starts from a random seed and a panel at the top lists the errors.
   few large), with pale ejecta around the rim. Light, medium and heavy are
   45, 130 and 340 per square kilometer (12, 34 and 89 on a 512 m map).
   They keep clear of landing sites, deposits and the Hive area.
+- Water: the forests and tundra have lakes, the glacier frozen lakes
+  (defaults: 12% temperate forest, 18% rainforest, 10% tundra and glacier,
+  none in the cratered plain and desert). The level is set from that share
+  of the ground, then kept 1.5 m below the map edge, so the actual share is
+  about 1 to 9%. Landing sites, deposits and the Hive area are levelled at
+  least 1.5 m above the water.
+  - Open water: cells more than 0.6 m under water are impassable; shallower
+    water is walkable. Where water would cut a site off from the Hive area,
+    a straight walkable ford is cut through it; land the water cuts off
+    entirely becomes rock.
+  - Ice (glacier): the lake is filled flat to the level, walkable.
+  - Nothing is built on water or ice ("on water") except conveyors, which
+    cross up to 24 m of water with the deck 1 m above the surface on
+    trestles ("too much water to bridge" past that). Over ice they lie on
+    the ice.
+  - Drawn as a surface tinted by depth (the shader reads the ground
+    heights), with foam at the shore; lake beds are darker; ice is pale
+    blue. The minimap shows water blue and ice pale blue.
 - Terrain: hills, ridges and basins about 40 to 65 m from lowest to highest
   in the forests (about 12 to 30 m in the other biomes),
   with ground raised toward rock (talus) and no slope above 37 degrees

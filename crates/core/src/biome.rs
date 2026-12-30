@@ -74,6 +74,17 @@ impl Biome {
         }
     }
 
+    /// Share of the ground under water when the mission names none: lakes
+    /// in the forests and tundra, frozen lakes on the glacier.
+    pub fn default_water(self) -> f32 {
+        match self {
+            Biome::TemperateForest => 0.12,
+            Biome::Rainforest => 0.18,
+            Biome::Tundra | Biome::Glacier => 0.1,
+            Biome::Cratered | Biome::Desert => 0.0,
+        }
+    }
+
     /// Rock-field threshold on the rock noise (0 to 1): lower means more rock.
     pub fn rock_threshold(self) -> f32 {
         match self {

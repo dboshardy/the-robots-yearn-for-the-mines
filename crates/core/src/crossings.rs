@@ -84,6 +84,7 @@ impl World {
         let free = cells.iter().all(|&c| {
             c != usize::MAX
                 && !self.terrain.blocked[c]
+                && !self.terrain.wet[c]
                 && self.cell_kind[c] == NO_STRUCT
                 && (self.belt_occ[c] == 0 || self.belt_occ[c] == id + 1)
         });
