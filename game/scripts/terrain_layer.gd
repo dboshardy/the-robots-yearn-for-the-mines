@@ -146,15 +146,22 @@ func build(battle: Battle, seed: int) -> void:
 	mi.material_override = mat
 	add_child(mi)
 
-	# Backdrop past the map edge, below the lowest ground.
-	var plane := PlaneMesh.new()
-	plane.size = Vector2(900, 900)
-	var back := MeshInstance3D.new()
-	back.name = "Backdrop"
-	back.mesh = plane
-	back.position.y = -2.6
-	back.material_override = mat
-	add_child(back)
+	# Backdrop past the map edge: a frame of four strips just below the edge
+	# height, so it never covers valleys inside the map.
+	var outer := maxf(450.0, half + 200.0)
+	var depth := outer - half
+	for k in 4:
+		var plane := PlaneMesh.new()
+		var along := 2.0 * outer if k < 2 else 2.0 * half
+		plane.size = Vector2(along, depth) if k < 2 else Vector2(depth, along)
+		var back := MeshInstance3D.new()
+		back.name = "Backdrop%d" % k
+		back.mesh = plane
+		var off := half + depth * 0.5
+		back.position = [Vector3(0, -2.6, -off), Vector3(0, -2.6, off),
+				Vector3(-off, -2.6, 0), Vector3(off, -2.6, 0)][k]
+		back.material_override = mat
+		add_child(back)
 
 	_scatter_boulders(battle, n, cell, half, blocked, seed)
 

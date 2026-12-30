@@ -377,6 +377,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn mission_maps_keep_their_hills() {
+        // Levelled building sites must not flatten the whole map.
+        for seed in [1u64, 2, 3, 42, 777] {
+            let (_, t) = MapInfo::generate(seed, 256.0);
+            let lo = t.ground.iter().copied().fold(f32::MAX, f32::min);
+            let hi = t.ground.iter().copied().fold(f32::MIN, f32::max);
+            let w = t.n + 1;
+            let mut sloped = 0;
+            for z in 0..t.n {
+                for x in 0..t.n {
+                    let d = (t.ground[z * w + x + 1] - t.ground[z * w + x]).abs();
+                    if d / t.cell > 0.04 {
+                        sloped += 1;
+                    }
+                }
+            }
+            let share = sloped as f32 / (t.n * t.n) as f32;
+            println!("seed {seed}: relief {} sloped {share}", hi - lo);
+            assert!(hi - lo > 30.0, "seed {seed}: relief {}", hi - lo);
+            assert!(share > 0.4, "seed {seed}: sloped share {share}");
+        }
+    }
+
+    #[test]
     fn sites_are_clear_reachable_and_far_from_the_hive() {
         for seed in [1u64, 2, 3, 42, 777] {
             let (m, t) = MapInfo::generate(seed, 256.0);

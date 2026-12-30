@@ -11,8 +11,24 @@ use crate::math::{mix64, V2};
 pub const NAV_CELL: f32 = 2.0;
 /// No rock within this radius of the Core: room for the starting base.
 pub const BASE_CLEAR: f32 = 52.0;
-/// How much rock cells are raised above the ground, meters (render only).
-pub const ROCK_LIFT: f32 = 4.0;
+/// How much rock cells are raised above the ground, meters (render only);
+/// scaled by noise between about 0.35 and 1.5 times.
+pub const ROCK_LIFT: f32 = 7.0;
+/// Extra width over which a levelled clear area blends into the hills,
+/// meters; keeps the slope around it walkable.
+pub const CLEAR_BLEND: f32 = 45.0;
+/// Ground height at the map edge, meters.
+pub const EDGE_HEIGHT: f32 = -2.0;
+/// Rocky ground rises toward rock: talus height at the rock's foot, meters.
+pub const TALUS: f32 = 4.0;
+/// Steepest ground slope, rise per meter (about 37 degrees).
+pub const MAX_SLOPE: f32 = 0.75;
+/// Conveyor decks are sampled every `DECK_STEP` meters and climb or fall
+/// at most `DECK_GRADE` meters per meter (35 degrees); where the ground is
+/// steeper they zigzag, turning up to `ZIGZAG_WIDTH` meters off the line.
+pub const DECK_STEP: f32 = 2.0;
+pub const DECK_GRADE: f32 = 0.7;
+pub const ZIGZAG_WIDTH: f32 = 2.5;
 
 /// A ring segment of rock around a point, with passes cut through it.
 #[derive(Clone, Debug)]
@@ -57,6 +73,35 @@ pub struct Terrain {
     pub blocked: Vec<bool>,
 }
 
+/// Box blur of an `n x n` grid with radius `r` cells, rows then columns.
+fn box_blur(src: &[f32], n: usize, r: usize) -> Vec<f32> {
+    let pass = |src: &[f32], horizontal: bool| -> Vec<f32> {
+        let mut out = vec![0.0; n * n];
+        for a in 0..n {
+            for b in 0..n {
+                let lo = b.saturating_sub(r);
+                let hi = (b + r).min(n - 1);
+                let mut s = 0.0;
+                for k in lo..=hi {
+                    s += if horizontal {
+                        src[a * n + k]
+                    } else {
+                        src[k * n + a]
+                    };
+                }
+                let v = s / (hi - lo + 1) as f32;
+                if horizontal {
+                    out[a * n + b] = v;
+                } else {
+                    out[b * n + a] = v;
+                }
+            }
+        }
+        out
+    };
+    pass(&pass(src, true), false)
+}
+
 /// Value noise in [0, 1] on a lattice of `scale` meters.
 fn value_noise(seed: u64, p: V2, scale: f32) -> f32 {
     let x = p.x / scale;
@@ -74,7 +119,256 @@ fn value_noise(seed: u64, p: V2, scale: f32) -> f32 {
     a + (b - a) * sy
 }
 
+/// Ground height before rock and clear areas: broad highlands and basins,
+/// ridged hills with valleys between them, rolling ground and small bumps.
+/// About 90 m from lowest to highest.
+fn relief(seed: u64, p: V2) -> f32 {
+    let broad = value_noise(seed, p, 200.0) * 46.0;
+    // Ridged noise: peaks where the noise crosses its middle. The abs is
+    // softened so ridge crests are rounded, not knife edges.
+    let v = value_noise(seed ^ 1, p, 110.0) * 2.0 - 1.0;
+    let r = 1.0 - ((v * v + 0.03).sqrt() - 0.17);
+    let ridges = r * r * 24.0;
+    let hills = value_noise(seed ^ 4, p, 55.0) * 18.0;
+    let roll = value_noise(seed ^ 2, p, 18.0) * 3.0;
+    let bumps = value_noise(seed ^ 3, p, 7.0) * 0.5;
+    broad + ridges + hills + roll + bumps - 48.0
+}
+
+/// Smooth step from 0 at `e0` to 1 at `e1`.
+fn smooth(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// A conveyor's deck: heights along the straight line from its start to its
+/// end, and the stretches where it zigzags sideways to keep its grade.
+#[derive(Clone, Debug, Default)]
+pub struct DeckPath {
+    /// Straight-line length, meters.
+    pub len: f32,
+    /// Deck heights every `len / (n - 1)` meters, both ends included.
+    pub heights: Vec<f32>,
+    pub zigzags: Vec<Zigzag>,
+}
+
+/// A stretch of conveyor that tacks from side to side: `legs` turns, each
+/// `width` meters to the side of the straight line, alternating.
+#[derive(Clone, Copy, Debug)]
+pub struct Zigzag {
+    /// Start and end, meters along the straight line.
+    pub s0: f32,
+    pub s1: f32,
+    pub legs: u32,
+    pub width: f32,
+}
+
+impl DeckPath {
+    /// Height and sideways offset (along `dir.perp()`) of the deck `s`
+    /// meters along the straight line.
+    pub fn point(&self, s: f32) -> (f32, f32) {
+        let h = &self.heights;
+        let y = if h.len() < 2 || self.len <= 0.0 {
+            h.first().copied().unwrap_or(0.0)
+        } else {
+            let f = (s / self.len).clamp(0.0, 1.0) * (h.len() - 1) as f32;
+            let i = (f as usize).min(h.len() - 2);
+            h[i] + (h[i + 1] - h[i]) * (f - i as f32)
+        };
+        let mut side = 0.0;
+        for z in &self.zigzags {
+            if s > z.s0 && s < z.s1 {
+                // Triangle wave: 0 at both ends, +-width at each turn.
+                let u = (s - z.s0) / (z.s1 - z.s0) * z.legs as f32;
+                let k = u.floor();
+                let f = u - k;
+                let sign = if (k as u32).is_multiple_of(2) {
+                    1.0
+                } else {
+                    -1.0
+                };
+                side = sign * z.width * (1.0 - (2.0 * f - 1.0).abs());
+            }
+        }
+        (y, side)
+    }
+
+    /// Points (s, side, y) where the deck bends: every height sample and
+    /// every zigzag turn, in order along the line.
+    pub fn polyline(&self) -> Vec<[f32; 3]> {
+        let n = self.heights.len().max(2) - 1;
+        let mut ss: Vec<f32> = (0..=n).map(|i| self.len * i as f32 / n as f32).collect();
+        for z in &self.zigzags {
+            for j in 0..z.legs {
+                ss.push(z.s0 + (z.s1 - z.s0) * (j as f32 + 0.5) / z.legs as f32);
+            }
+        }
+        ss.sort_by(f32::total_cmp);
+        ss.iter()
+            .map(|&s| {
+                let (y, side) = self.point(s);
+                [s, side, y]
+            })
+            .collect()
+    }
+
+    /// Meters the zigzags add to the conveyor over its straight length.
+    pub fn extra_length(&self) -> f32 {
+        let p = self.polyline();
+        let path: f32 = p
+            .windows(2)
+            .map(|w| {
+                let (ds, dl, dy) = (w[1][0] - w[0][0], w[1][1] - w[0][1], w[1][2] - w[0][2]);
+                (ds * ds + dl * dl + dy * dy).sqrt()
+            })
+            .sum();
+        let straight: f32 = p
+            .windows(2)
+            .map(|w| {
+                let (ds, dy) = (w[1][0] - w[0][0], w[1][2] - w[0][2]);
+                (ds * ds + dy * dy).sqrt()
+            })
+            .sum();
+        (path - straight).max(0.0)
+    }
+}
+
 impl Terrain {
+    /// Deck of a conveyor from `a` to `b`: it lies on the ground, sampled
+    /// every [`DECK_STEP`] meters. Where the ground along the line is
+    /// steeper than [`DECK_GRADE`], the deck runs straight down (or up) that
+    /// stretch and zigzags sideways, with turns at most [`ZIGZAG_WIDTH`]
+    /// meters off the line, so every leg keeps to the grade.
+    pub fn deck_path(&self, a: V2, b: V2) -> DeckPath {
+        let len = a.dist(b);
+        let steps = ((len / DECK_STEP).ceil() as usize).max(1);
+        let ds = len / steps as f32;
+        let mut h: Vec<f32> = (0..=steps)
+            .map(|i| self.height_at(a.lerp(b, i as f32 / steps as f32)))
+            .collect();
+        let steep = |h: &[f32], i: usize| (h[i + 1] - h[i]).abs() > DECK_GRADE * ds + 1e-4;
+        let mut zigzags = Vec::new();
+        let mut i = 0;
+        while i < steps {
+            if !steep(&h, i) {
+                i += 1;
+                continue;
+            }
+            // A run of steep steps in one direction.
+            let up = h[i + 1] > h[i];
+            let mut j = i + 1;
+            while j < steps && steep(&h, j) && (h[j + 1] > h[j]) == up {
+                j += 1;
+            }
+            let d = (j - i) as f32 * ds;
+            let rise = (h[j] - h[i]).abs();
+            // Horizontal path the legs need, then turns to fit it.
+            let path = rise / DECK_GRADE;
+            let side = (path * path - d * d).max(0.0).sqrt();
+            let legs = ((side / (2.0 * ZIGZAG_WIDTH)).ceil() as u32).max(1);
+            zigzags.push(Zigzag {
+                s0: i as f32 * ds,
+                s1: j as f32 * ds,
+                legs,
+                width: side / (2.0 * legs as f32),
+            });
+            // An even climb or fall over the run.
+            for k in i + 1..j {
+                h[k] = h[i] + (h[j] - h[i]) * (k - i) as f32 / (j - i) as f32;
+            }
+            i = j;
+        }
+        DeckPath {
+            len,
+            heights: h,
+            zigzags,
+        }
+    }
+
+    /// Final ground from the raw relief: rises toward rock (talus), then
+    /// each clear area is levelled to the height at its center, blending
+    /// back into the hills over the next 80% of its radius plus
+    /// [`CLEAR_BLEND`] meters.
+    fn shape_ground(&mut self, raw: &[f32], plan: &TerrainPlan) {
+        let n = self.n;
+        // Rock mask blurred over about 8 m: 1 inside wide rock, falling off
+        // outside it.
+        let mut m: Vec<f32> = self
+            .blocked
+            .iter()
+            .map(|&b| if b { 1.0 } else { 0.0 })
+            .collect();
+        for _ in 0..2 {
+            m = box_blur(&m, n, 4);
+        }
+        let w = n + 1;
+        for z in 0..=n {
+            for x in 0..=n {
+                let mut acc = 0.0;
+                let mut cnt = 0.0;
+                for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let (cx, cz) = (x as i32 - dx, z as i32 - dz);
+                    if cx >= 0 && cz >= 0 && (cx as usize) < n && (cz as usize) < n {
+                        acc += m[cz as usize * n + cx as usize];
+                        cnt += 1.0;
+                    }
+                }
+                let talus = if cnt > 0.0 { acc / cnt } else { 0.0 };
+                let h = raw[z * w + x] + TALUS * smooth(0.0, 0.8, talus);
+                // Toward the map edge the ground settles to EDGE_HEIGHT, so
+                // it meets the backdrop the front end draws past the edge.
+                let p = self.corner_pos(x, z);
+                let e = smooth(self.half - 80.0, self.half - 4.0, p.x.abs().max(p.y.abs()));
+                self.ground[z * w + x] = h + (EDGE_HEIGHT - h) * e;
+            }
+        }
+        for &(c, r) in &plan.clear {
+            let target = self.height_at(c);
+            // Only the building area is levelled; a wide clear area (an open
+            // plain) keeps its hills past it.
+            let flat = r.min(BASE_CLEAR);
+            for z in 0..=n {
+                for x in 0..=n {
+                    let d = self.corner_pos(x, z).dist(c);
+                    let outer = flat + CLEAR_BLEND;
+                    if d > outer {
+                        continue;
+                    }
+                    let k = smooth(flat, outer, d);
+                    let g = &mut self.ground[z * w + x];
+                    *g = target + (*g - target) * k;
+                }
+            }
+        }
+        // Slump: where neighbouring corners differ by more than MAX_SLOPE
+        // per cell, both move toward each other, so no slope is steeper than
+        // units can climb. Level areas are untouched.
+        let lim = MAX_SLOPE * self.cell;
+        for _ in 0..200 {
+            let mut moved = false;
+            for z in 0..=n {
+                for x in 0..=n {
+                    let i = z * w + x;
+                    for j in [i + 1, i + w] {
+                        if (j == i + 1 && x == n) || j >= w * w {
+                            continue;
+                        }
+                        let d = self.ground[j] - self.ground[i];
+                        if d.abs() > lim {
+                            let e = (d.abs() - lim) * 0.5 * d.signum();
+                            self.ground[i] += e;
+                            self.ground[j] -= e;
+                            moved = true;
+                        }
+                    }
+                }
+            }
+            if !moved {
+                break;
+            }
+        }
+    }
+
     /// Flat, open ground; used by tests that do not care about terrain.
     pub fn flat(half: f32) -> Terrain {
         let n = (2.0 * half / NAV_CELL).round() as usize;
@@ -115,21 +409,11 @@ impl Terrain {
         let s_rock = mix64(seed ^ 0x40c4);
         let s_ridge = mix64(seed ^ 0x51d9);
 
-        // Ground: two octaves, a few meters of relief, flattened in the
-        // clear areas.
-        for z in 0..=n {
-            for x in 0..=n {
-                let p = t.corner_pos(x, z);
-                let h =
-                    value_noise(s_height, p, 70.0) * 3.5 + value_noise(s_height ^ 1, p, 22.0) * 1.0;
-                let near = plan
-                    .clear
-                    .iter()
-                    .map(|(c, r)| (p.dist(*c) / (r * 1.3)).min(1.0))
-                    .fold(1.0f32, f32::min);
-                t.ground[z * (n + 1) + x] = (h - 2.2) * near;
-            }
-        }
+        // Ground: raw relief now; rock talus and flattened clear areas are
+        // applied once the rock is final (below).
+        let raw: Vec<f32> = (0..(n + 1) * (n + 1))
+            .map(|i| relief(s_height, t.corner_pos(i % (n + 1), i / (n + 1))))
+            .collect();
 
         // Rock fields: high spots of a coarse noise.
         for z in 0..n {
@@ -227,6 +511,7 @@ impl Terrain {
             }
         }
         t.fill_unreachable(plan.anchor);
+        t.shape_ground(&raw, plan);
         t.render = t.ground.clone();
 
         // Render height: lift corners inside rock. A corner shared with open
@@ -253,8 +538,9 @@ impl Terrain {
                 };
                 if lift > 0.0 {
                     let p = t.corner_pos(x, z);
-                    let jag = 0.6 + 0.4 * value_noise(s_rock ^ 7, p, 3.0);
-                    t.render[z * (n + 1) + x] += ROCK_LIFT * jag * lift;
+                    let jag = 0.55 + 0.45 * value_noise(s_rock ^ 7, p, 3.0);
+                    let mass = 0.6 + 0.9 * value_noise(s_rock ^ 11, p, 18.0);
+                    t.render[z * (n + 1) + x] += ROCK_LIFT * jag * mass * lift;
                 }
             }
         }
@@ -456,6 +742,76 @@ mod tests {
             let rock = t.blocked.iter().filter(|b| **b).count() as f32 / t.blocked.len() as f32;
             assert!(rock > 0.03 && rock < 0.4, "seed {seed}: rock share {rock}");
         }
+    }
+
+    #[test]
+    fn ground_has_hills_and_the_base_is_level() {
+        for seed in [3, 7, 11, 19, 23] {
+            check_hills(&Terrain::generate(seed, 300.0, V2::ZERO));
+        }
+    }
+
+    fn check_hills(t: &Terrain) {
+        let lo = t.ground.iter().copied().fold(f32::MAX, f32::min);
+        let hi = t.ground.iter().copied().fold(f32::MIN, f32::max);
+        assert!(hi - lo > 12.0, "relief {}", hi - lo);
+        // The Core's clear area is level within half a meter.
+        let c = t.height_at(V2::ZERO);
+        for k in 0..16 {
+            let p = V2::from_angle(k as f32 * 0.4) * (BASE_CLEAR * 0.9);
+            assert!((t.height_at(p) - c).abs() < 0.5);
+        }
+        // Slopes stay walkable: no corner-to-corner rise above 40 degrees.
+        let w = t.n + 1;
+        for z in 0..t.n {
+            for x in 0..t.n {
+                let d = (t.ground[z * w + x + 1] - t.ground[z * w + x]).abs();
+                assert!(
+                    d / t.cell < 0.84,
+                    "slope {} at {:?}",
+                    d / t.cell,
+                    t.corner_pos(x, z)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn conveyor_deck_keeps_to_35_degrees_and_zigzags_down_steep_ground() {
+        // Every leg of the deck, sideways turns included, keeps to the grade,
+        // and both ends sit on the ground.
+        let check = |t: &Terrain, a: V2, b: V2| {
+            let deck = t.deck_path(a, b);
+            let p = deck.polyline();
+            assert!((p[0][2] - t.height_at(a)).abs() < 1e-3);
+            assert!((p[p.len() - 1][2] - t.height_at(b)).abs() < 1e-3);
+            for w in p.windows(2) {
+                let (ds, dl, dy) = (w[1][0] - w[0][0], w[1][1] - w[0][1], w[1][2] - w[0][2]);
+                let run = (ds * ds + dl * dl).sqrt();
+                assert!(dy.abs() <= DECK_GRADE * run + 1e-3, "{w:?}");
+                assert!(w[1][1].abs() <= ZIGZAG_WIDTH + 1e-3);
+            }
+            deck
+        };
+        let t = Terrain::generate(3, 300.0, V2::ZERO);
+        check(&t, V2::new(-200.0, 80.0), V2::new(150.0, -120.0));
+        // A 20 m wall at 0.75 m per meter: the conveyor down it zigzags.
+        let mut wall = Terrain::flat(100.0);
+        let w = wall.n + 1;
+        for z in 0..w {
+            for x in 0..w {
+                let px = wall.corner_pos(x, z).x;
+                wall.ground[z * w + x] = -(px.clamp(0.0, 20.0)) * 0.75;
+            }
+        }
+        let deck = check(&wall, V2::new(-20.0, 0.0), V2::new(40.0, 0.0));
+        assert_eq!(deck.zigzags.len(), 1);
+        assert!(deck.extra_length() > 0.0);
+        // Flat ground: a straight deck on the ground.
+        let flat = Terrain::flat(100.0);
+        let d = check(&flat, V2::new(-50.0, 0.0), V2::new(50.0, 0.0));
+        assert!(d.zigzags.is_empty());
+        assert_eq!(d.point(37.0), (0.0, 0.0));
     }
 
     #[test]
