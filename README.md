@@ -123,7 +123,12 @@ restart; it is not reloaded while playing.
 
 - `[mission]`: `name` (shown on the site picker), `seed` (terrain, deposits,
   the four landing sites and the Hive area all come from it), `site` (0: the
-  player picks; 1 to 4: land there at once).
+  player picks; 1 to 4: land there at once), `biome` (`cratered`,
+  `temperate_forest`, `rainforest`, `desert`, `tundra` or `glacier`;
+  missing: from the seed), `craters` (`none`, `light`, `medium` or `heavy`;
+  missing: the biome's default), `water` (percent of the ground under
+  water, 0 to 40; missing: the biome's default). The tutorial and the first
+  mission are `cratered`.
 - `[start]`: ore in the Core's store, crew and walkers that land.
 - `[hive]`: seconds to the first wave and between waves, jitter; wave sizes
   and when breachers, warriors and tunnelers join (these two apply only
@@ -337,7 +342,41 @@ battle starts from a random seed and a panel at the top lists the errors.
   building on the network), within 64 m of the Core, or from a built depot's
   ore stock within 32 m of the depot. Conveyors and depots build from the
   Core's store anywhere. Other sites show "not supplied" and the reach rings.
-- Terrain: hills, ridges and basins about 40 to 65 m from lowest to highest,
+- Biomes (`crates/core/src/biome.rs`): each map has one, shown under the
+  Core bar and on the site picker. It sets the ground shape, how much rock
+  there is, the ground colors and the default craters:
+  | Biome | Ground | Rock | Default craters |
+  |---|---|---|---|
+  | Cratered plain | low rolling, grey regolith | normal | medium |
+  | Temperate forest | hills and valleys, grass on level ground | slightly less | none |
+  | Rainforest | steeper hills, dark soil, dense grass | slightly less | none |
+  | Desert | dunes across one wind direction, sand; red rock mesas | more | light |
+  | Tundra | low rolling, grey-green with frost | slightly less | light |
+  | Glacier | smooth ice; crevasses (impassable cracks, drawn 5 m deep) | much less | none |
+- Craters: bowls 0.3 radius deep with a rim, radius 4 to 42 m (many small,
+  few large), with pale ejecta around the rim. Light, medium and heavy are
+  45, 130 and 340 per square kilometer (12, 34 and 89 on a 512 m map).
+  They keep clear of landing sites, deposits and the Hive area.
+- Water: the forests and tundra have lakes, the glacier frozen lakes
+  (defaults: 12% temperate forest, 18% rainforest, 10% tundra and glacier,
+  none in the cratered plain and desert). The level is set from that share
+  of the ground, then kept 1.5 m below the map edge, so the actual share is
+  about 1 to 9%. Landing sites, deposits and the Hive area are levelled at
+  least 1.5 m above the water.
+  - Open water: cells more than 0.6 m under water are impassable; shallower
+    water is walkable. Where water would cut a site off from the Hive area,
+    a straight walkable ford is cut through it; land the water cuts off
+    entirely becomes rock.
+  - Ice (glacier): the lake is filled flat to the level, walkable.
+  - Nothing is built on water or ice ("on water") except conveyors, which
+    cross up to 24 m of water with the deck 1 m above the surface on
+    trestles ("too much water to bridge" past that). Over ice they lie on
+    the ice.
+  - Drawn as a surface tinted by depth (the shader reads the ground
+    heights), with foam at the shore; lake beds are darker; ice is pale
+    blue. The minimap shows water blue and ice pale blue.
+- Terrain: hills, ridges and basins about 40 to 65 m from lowest to highest
+  in the forests (about 12 to 30 m in the other biomes),
   with ground raised toward rock (talus) and no slope above 37 degrees
   (0.75 m rise per meter). Each landing site, deposit and the Hive area is
   levelled out to 52 m, blending into the hills over 45 m. The map edge

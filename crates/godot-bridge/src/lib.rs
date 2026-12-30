@@ -167,6 +167,63 @@ impl Battle {
             })
     }
 
+    /// Crater ejecta of every cell corner, 0 to 1, (n + 1)^2 values.
+    #[func]
+    fn terrain_tint(&self) -> PackedFloat32Array {
+        self.runner
+            .as_ref()
+            .map_or_else(PackedFloat32Array::new, |r| {
+                PackedFloat32Array::from(&r.terrain().tint[..])
+            })
+    }
+
+    /// 1 for each cell under water or ice, n^2 values, row by row in z.
+    #[func]
+    fn terrain_wet(&self) -> PackedByteArray {
+        self.runner.as_ref().map_or_else(PackedByteArray::new, |r| {
+            r.terrain().wet.iter().map(|b| u8::from(*b)).collect()
+        })
+    }
+
+    /// Water surface height; NaN when the map has no water.
+    #[func]
+    fn water_level(&self) -> f32 {
+        self.runner
+            .as_ref()
+            .and_then(|r| r.terrain().water_level)
+            .unwrap_or(f32::NAN)
+    }
+
+    /// True when the map's water is frozen (flat ice, walkable).
+    #[func]
+    fn water_frozen(&self) -> bool {
+        self.runner.as_ref().is_some_and(|r| r.terrain().frozen)
+    }
+
+    /// The map's biome as its mission-file key ("cratered", "desert", ...).
+    #[func]
+    fn biome(&self) -> GString {
+        self.runner
+            .as_ref()
+            .map_or_else(GString::new, |r| GString::from(r.map().biome.key()))
+    }
+
+    /// The map's biome as shown to the player ("Cratered plain", ...).
+    #[func]
+    fn biome_name(&self) -> GString {
+        self.runner
+            .as_ref()
+            .map_or_else(GString::new, |r| GString::from(r.map().biome.name()))
+    }
+
+    /// Crater intensity: "none", "light", "medium" or "heavy".
+    #[func]
+    fn craters(&self) -> GString {
+        self.runner
+            .as_ref()
+            .map_or_else(GString::new, |r| GString::from(r.map().craters.key()))
+    }
+
     /// 1 for each rock cell, 0 for open ground, n^2 values, row by row in z.
     #[func]
     fn terrain_blocked(&self) -> PackedByteArray {
