@@ -108,19 +108,21 @@ impl MapInfo {
     /// Generates the map plan and the terrain that goes with it; the biome
     /// and crater intensity come from the seed.
     pub fn generate(seed: u64, half: f32) -> (MapInfo, Terrain) {
-        MapInfo::generate_with(seed, half, None, None)
+        MapInfo::generate_with(seed, half, None, None, None)
     }
 
-    /// As [`MapInfo::generate`], with the biome and crater intensity given
-    /// (`None`: from the seed, and the biome's default intensity).
+    /// As [`MapInfo::generate`], with the biome, crater intensity and water
+    /// share given (`None`: from the seed, and the biome's defaults).
     pub fn generate_with(
         seed: u64,
         half: f32,
         biome: Option<Biome>,
         craters: Option<Craters>,
+        water: Option<f32>,
     ) -> (MapInfo, Terrain) {
         let biome = biome.unwrap_or_else(|| Biome::from_seed(seed));
         let craters = craters.unwrap_or_else(|| biome.default_craters());
+        let water = water.unwrap_or_else(|| biome.default_water());
         let mut rng = Rng::new(mix64(seed ^ 0x3a9b));
         let tau = std::f32::consts::TAU;
         // The Hive comes from one side of the map.
@@ -166,6 +168,7 @@ impl MapInfo {
             ridges: 6,
             biome,
             craters,
+            water,
             ..TerrainPlan::default()
         };
         plan.clear.push((hive_center, hive_radius + 8.0));
@@ -410,7 +413,7 @@ mod tests {
                 _ => 10.0,
             };
             for seed in [1u64, 2, 42] {
-                let (m, t) = MapInfo::generate_with(seed, 256.0, Some(biome), None);
+                let (m, t) = MapInfo::generate_with(seed, 256.0, Some(biome), None, None);
                 assert_eq!(m.biome, biome);
                 let lo = t.ground.iter().copied().fold(f32::MAX, f32::min);
                 let hi = t.ground.iter().copied().fold(f32::MIN, f32::max);
@@ -454,11 +457,48 @@ mod tests {
     }
 
     #[test]
+    fn lakes_fill_low_ground_but_never_sites_and_glacier_lakes_freeze() {
+        for biome in [
+            Biome::TemperateForest,
+            Biome::Rainforest,
+            Biome::Tundra,
+            Biome::Glacier,
+        ] {
+            for seed in [1u64, 2, 42] {
+                let (m, t) = MapInfo::generate_with(seed, 256.0, Some(biome), None, None);
+                let level = t.water_level.expect("water");
+                let wet = t.wet.iter().filter(|&&v| v).count() as f32 / t.wet.len() as f32;
+                println!("{biome:?} seed {seed}: level {level} wet {wet}");
+                assert!(wet > 0.01 && wet < 0.3, "{biome:?} seed {seed}: wet {wet}");
+                for s in &m.sites {
+                    assert!(!t.is_wet(s.pos) && t.height_at(s.pos) > level);
+                }
+                for d in &m.deposits {
+                    assert!(
+                        !t.is_wet(d.pos),
+                        "{biome:?} seed {seed}: deposit under water"
+                    );
+                }
+                let deep = (0..t.wet.len())
+                    .filter(|&c| t.wet[c] && t.blocked[c])
+                    .count();
+                if biome == Biome::Glacier {
+                    assert!(t.frozen && deep == 0, "ice is walkable");
+                } else {
+                    assert!(deep > 0, "{biome:?} seed {seed}: no deep water");
+                }
+            }
+        }
+        let (_, dry) = MapInfo::generate_with(1, 256.0, Some(Biome::Desert), None, None);
+        assert!(dry.water_level.is_none() && !dry.wet.iter().any(|&v| v));
+    }
+
+    #[test]
     fn crater_intensity_sets_how_much_ground_is_cratered() {
         // Share of corners under crater ejecta grows with the intensity;
         // none leaves no craters.
         let share = |c: Craters| {
-            let (_, t) = MapInfo::generate_with(5, 256.0, Some(Biome::Cratered), Some(c));
+            let (_, t) = MapInfo::generate_with(5, 256.0, Some(Biome::Cratered), Some(c), None);
             t.tint.iter().filter(|&&v| v > 0.1).count() as f32 / t.tint.len() as f32
         };
         let s: Vec<f32> = crate::biome::CRATERS.iter().map(|&c| share(c)).collect();

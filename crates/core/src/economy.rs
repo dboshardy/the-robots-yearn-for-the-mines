@@ -455,6 +455,8 @@ const WALL_NODE_JOIN: f32 = 4.0;
 
 /// Snap distance for conveyor ends to belt ends, meters.
 const BELT_SNAP: f32 = 2.0;
+/// Most water a conveyor can bridge, meters (counted in crossed cells).
+pub const BELT_WATER_SPAN: f32 = 24.0;
 
 fn half_side(kind: StructKind) -> f32 {
     kind.footprint() as f32 * crate::terrain::NAV_CELL * 0.5
@@ -607,7 +609,7 @@ pub fn plan_belt(
         if inside(p, ca, from_kind) || inside(p, cb, to_kind) {
             continue;
         }
-        if t.blocked[c] {
+        if t.blocked[c] && !t.wet[c] {
             return Err(PlaceError::Rock);
         }
         match cell_kind[c] {
@@ -616,6 +618,15 @@ pub fn plan_belt(
             _ => return Err(PlaceError::Occupied),
         }
         cells.push(c);
+    }
+    // Water under the line, sampled every meter.
+    let samples = len.ceil() as usize;
+    let wet = (0..samples)
+        .filter(|&i| t.is_wet(a.lerp(b, (i as f32 + 0.5) / samples as f32)))
+        .count() as f32
+        * (len / samples as f32);
+    if wet > BELT_WATER_SPAN {
+        return Err(PlaceError::WaterTooWide);
     }
     let wall_share = if cells.is_empty() {
         0.0
@@ -2063,6 +2074,46 @@ mod tests {
         assert!(w.structure(mg1).unwrap().eco.mag > 0.0);
         assert!(shots(&mut w, 10.0) > 0, "guns silent after the repair");
         assert!(w.structure(mg2).is_some());
+    }
+
+    #[test]
+    fn conveyors_bridge_narrow_water_and_nothing_else_stands_on_it() {
+        // A pond south of the Core (north is -z), `z0` to `z1` meters out.
+        let flood = |z0: f32, z1: f32| {
+            let mut t = crate::terrain::Terrain::flat(crate::world::MAP_HALF);
+            t.water_level = Some(-1.0);
+            for c in 0..t.n * t.n {
+                let p = t.cell_center(c);
+                let wet = p.y < -z0 && p.y > -z1 && p.x.abs() < 20.0;
+                t.wet[c] = wet;
+                t.blocked[c] = wet;
+            }
+            let mut w = World::with_terrain(5, t);
+            w.apply(&Command::Land(0));
+            let cp = w.structure(w.core_id.unwrap()).unwrap().pos;
+            (w, cp)
+        };
+        // 26 m of water under a 45 m conveyor: too wide.
+        let (mut w, cp) = flood(14.0, 40.0);
+        let r = w.place(StructKind::Conveyor, cp, cp + V2::new(0.0, -45.0), 0.0);
+        assert_eq!(r, Err(PlaceError::WaterTooWide));
+        assert_eq!(
+            w.check_place(
+                StructKind::Wall,
+                cp + V2::new(-10.0, -20.0),
+                cp + V2::new(10.0, -20.0)
+            )
+            .map(|_| ()),
+            Err(PlaceError::Water)
+        );
+        // 14 m: bridged, the deck a meter above the water.
+        let (mut w, cp) = flood(14.0, 28.0);
+        let id = w
+            .place(StructKind::Conveyor, cp, cp + V2::new(0.0, -45.0), 0.0)
+            .unwrap();
+        let deck = &w.structure(id).unwrap().eco.belt.as_ref().unwrap().deck;
+        let (y, _) = deck.point(21.0);
+        assert!(y >= -1.0 + crate::terrain::WATER_DECK - 1e-3, "{y}");
     }
 
     #[test]

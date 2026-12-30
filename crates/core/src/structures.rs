@@ -619,6 +619,10 @@ pub enum PlaceError {
     NoPort,
     /// Not enough crystals in the Core's store.
     NoCrystals,
+    /// Nothing but conveyors stands on water or ice.
+    Water,
+    /// A conveyor crosses more water than it can bridge.
+    WaterTooWide,
 }
 
 impl PlaceError {
@@ -635,6 +639,8 @@ impl PlaceError {
             PlaceError::NoStart => "start at a building or a conveyor end",
             PlaceError::NoPort => "no free port",
             PlaceError::NoCrystals => "not enough crystals",
+            PlaceError::Water => "on water",
+            PlaceError::WaterTooWide => "too much water to bridge",
         }
     }
 }

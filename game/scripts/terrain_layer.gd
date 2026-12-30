@@ -66,6 +66,12 @@ func build(battle: Battle, seed: int) -> void:
 	var half := battle.terrain_half()
 	var h := battle.terrain_heights()
 	var blocked := battle.terrain_blocked()
+	# Deep water is blocked too, but is not rock.
+	var wet := battle.terrain_wet()
+	if wet.size() == blocked.size():
+		for i in blocked.size():
+			if wet[i] != 0:
+				blocked[i] = 0
 	if n == 0:
 		return
 	var noise := FastNoiseLite.new()
@@ -92,10 +98,13 @@ func build(battle: Battle, seed: int) -> void:
 	var w := n + 1
 	var rockf := PackedFloat32Array()
 	rockf.resize(w * w)
+	var wetf := PackedFloat32Array()
+	wetf.resize(w * w)
 	for z in w:
 		for x in w:
 			var k := 0
 			var r := 0
+			var q := 0
 			for dz in [-1, 0]:
 				for dx in [-1, 0]:
 					var cx: int = x + dx
@@ -104,7 +113,10 @@ func build(battle: Battle, seed: int) -> void:
 						continue
 					k += 1
 					r += 1 if blocked[cz * n + cx] else 0
+					if wet.size() == n * n and wet[cz * n + cx] != 0:
+						q += 1
 			rockf[z * w + x] = float(r) / maxf(k, 1)
+			wetf[z * w + x] = float(q) / maxf(k, 1)
 	var hs := h.duplicate()
 	var jag := FastNoiseLite.new()
 	jag.seed = seed + 7
@@ -133,7 +145,8 @@ func build(battle: Battle, seed: int) -> void:
 	for z in w:
 		for x in w:
 			verts[z * w + x] = Vector3(-half + x * cell, hs[z * w + x], -half + z * cell)
-			colors[z * w + x] = Color(rockf[z * w + x], tint[z * w + x] if tint.size() == w * w else 0.0, 0)
+			colors[z * w + x] = Color(rockf[z * w + x], tint[z * w + x] if tint.size() == w * w else 0.0,
+					wetf[z * w + x])
 	var idx := PackedInt32Array()
 	idx.resize(n * n * 6)
 	var t := 0
@@ -194,7 +207,36 @@ func build(battle: Battle, seed: int) -> void:
 		back.material_override = mat
 		add_child(back)
 
+	mat.set_shader_parameter("ice", 1.0 if battle.water_frozen() else 0.0)
+	var level := battle.water_level()
+	if not is_nan(level) and not battle.water_frozen():
+		_build_water(level, h, n, cell, half)
 	_scatter_boulders(battle, n, cell, half, blocked, seed)
+
+
+## Open water: one surface at the water level. The shader reads the ground
+## heights to tint by depth, fade at the shore and draw a foam line.
+func _build_water(level: float, h: PackedFloat32Array, n: int, cell: float, half: float) -> void:
+	var w := n + 1
+	var img := Image.create(w, w, false, Image.FORMAT_RH)
+	for z in w:
+		for x in w:
+			img.set_pixel(x, z, Color(h[z * w + x], 0, 0))
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(2.0 * half, 2.0 * half)
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/water.gdshader")
+	mat.set_shader_parameter("heights", ImageTexture.create_from_image(img))
+	mat.set_shader_parameter("level", level)
+	mat.set_shader_parameter("map_size", 2.0 * half)
+	mat.set_shader_parameter("texel", 1.0 / w)
+	var mi := MeshInstance3D.new()
+	mi.name = "Water"
+	mi.mesh = plane
+	mi.position.y = level
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
 
 
 func _scatter_boulders(battle: Battle, n: int, cell: float, half: float,
