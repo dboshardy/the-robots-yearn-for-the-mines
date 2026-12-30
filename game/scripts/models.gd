@@ -49,6 +49,9 @@ static func parts_of(name: String) -> Array:
 		"betty": return betty()
 		"conveyor": return conveyor()
 		"belt": return belt()
+		"turret_bed_s": return turret_bed(4.0, 0.7)
+		"turret_bed_m": return turret_bed(4.0, 1.0)
+		"turret_bed_l": return turret_bed(6.0, 1.4)
 		"trestle": return trestle()
 		"hub": return hub()
 		"depot": return depot()
@@ -612,10 +615,15 @@ static func conveyor() -> Array:
 	return parts
 
 
-## One meter of conveyor along +X, scaled to length by the structure layer.
+## One meter of conveyor along +X, scaled to length by the structure layer:
+## the ammunition line on the +Z side, the resource line on the other, and a
+## divider between them.
 static func belt() -> Array:
 	return [
 		K.box(Vector3(1.0, 0.3, 1.2), Vector3(0, 0.15, 0), P.GUNMETAL_DARK),
+		K.box(Vector3(1.0, 0.03, 0.12), Vector3(0, 0.31, 0.46), P.AMMO),
+		K.box(Vector3(1.0, 0.03, 0.12), Vector3(0, 0.31, -0.46), P.ORE),
+		K.box(Vector3(1.0, 0.1, 0.06), Vector3(0, 0.34, 0), P.GUNMETAL),
 		K.box(Vector3(1.0, 0.16, 0.1), Vector3(0, 0.36, 0.58), P.HAZARD),
 		K.box(Vector3(1.0, 0.16, 0.1), Vector3(0, 0.36, -0.58), P.HAZARD),
 	]
@@ -632,6 +640,28 @@ static func trestle() -> Array:
 	for side in [-1.0, 1.0]:
 		parts.append(K.box(Vector3(0.12, 1.0, 0.12), Vector3(0, 0.5, side * 0.62), P.GUNMETAL))
 		parts.append(K.box(Vector3(0.35, 0.06, 0.35), Vector3(0, 0.03, side * 0.62), P.CONCRETE))
+	return parts
+
+
+## The conveyor bed of a turret, by its size ("" for anything else).
+static func turret_bed_of(kind: String) -> String:
+	var rate := Battle.turret_line_rate(kind)
+	if rate <= 0.0:
+		return ""
+	return {4: "turret_bed_s", 6: "turret_bed_m"}.get(Battle.ports(kind), "turret_bed_l")
+
+
+## A square ring of conveyor around a turret's base, `side` meters across
+## and `width` wide: the ammunition line outside, the resource line inside.
+static func turret_bed(side: float, width: float) -> Array:
+	var parts := []
+	var mid := (side - width) * 0.5
+	for k in 4:
+		var turn := Vector3(0, k * 90.0, 0)
+		var out := Vector3(0, 0, 1).rotated(Vector3.UP, k * PI / 2.0)
+		parts.append(K.box(Vector3(side, 0.3, width), out * mid + Vector3(0, 0.15, 0), P.GUNMETAL_DARK, turn))
+		parts.append(K.box(Vector3(side - width * 0.5, 0.05, width * 0.22), out * (mid + width * 0.25) + Vector3(0, 0.32, 0), P.AMMO, turn))
+		parts.append(K.box(Vector3(side - width * 1.5, 0.05, width * 0.22), out * (mid - width * 0.25) + Vector3(0, 0.32, 0), P.ORE, turn))
 	return parts
 
 

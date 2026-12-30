@@ -172,6 +172,8 @@ pub struct World {
     pub traps_dirty: bool,
     /// Per navigation cell: 1 wire, 2 obstacles, 0 neither.
     pub slow: Arc<Vec<u8>>,
+    /// Cells with trees now (starts as the terrain's; building clears them).
+    pub trees: Arc<Vec<bool>>,
     pub any_wire: bool,
     pub core_id: Option<u32>,
     /// Ore and crystals in the Core's store.
@@ -292,6 +294,7 @@ impl World {
             mods_dirty: false,
             traps_dirty: false,
             slow: Arc::new(vec![0; cells]),
+            trees: Arc::new(terrain.trees.clone()),
             any_wire: false,
             core_id: None,
             seed,
@@ -469,6 +472,7 @@ impl World {
                     if st.kind == StructKind::Depot {
                         st.eco.target[crate::economy::Item::Ore as usize] = *ore;
                         st.eco.target[crate::economy::Item::Ammo as usize] = *ammo;
+                        self.links_dirty = true;
                     }
                 }
             }
@@ -710,6 +714,26 @@ impl World {
     /// wall cells take those cells over and stand on the wall. Conveyors
     /// link into the network at their ends.
     pub fn place(&mut self, kind: StructKind, a: V2, b: V2, yaw: f32) -> Result<u32, PlaceError> {
+        let id = self.place_site(kind, a, b, yaw)?;
+        // Building clears the trees under it (a conveyor: along its line).
+        if let Some(s) = self.structure(id) {
+            let mut cells = s.cells.clone();
+            if kind == StructKind::Conveyor {
+                cells = crate::structures::wall_cells(&self.terrain, s.a, s.b);
+            }
+            if cells.iter().any(|&c| self.trees.get(c) == Some(&true)) {
+                let t = Arc::make_mut(&mut self.trees);
+                for c in cells {
+                    if let Some(v) = t.get_mut(c) {
+                        *v = false;
+                    }
+                }
+            }
+        }
+        Ok(id)
+    }
+
+    fn place_site(&mut self, kind: StructKind, a: V2, b: V2, yaw: f32) -> Result<u32, PlaceError> {
         if kind == StructKind::Conveyor {
             let plan = plan_belt(&self.terrain, &self.cell_kind, &self.views(), a, b)?;
             return Ok(self.lay_belt(plan));

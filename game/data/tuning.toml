@@ -21,6 +21,12 @@ trench_ore_per_m = 2
 mine_ore = 10
 laser_mine_ore = 30
 arc_mine_ore = 20
+# Items a second a turret passes on, on its ammunition line and on its
+# resource line, by turret size. A plain conveyor line carries 4,
+# 7.5 with full power.
+small_turret_rate = 4
+medium_turret_rate = 8
+large_turret_rate = 16
 
 # Power, in megawatts (MW). MW per meter of conveyor line and of electrified
 # wall, MW per energy mine. conveyor_speed and conveyor_gap: factors on belt

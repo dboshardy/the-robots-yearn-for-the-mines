@@ -306,22 +306,45 @@ impl StructKind {
         }
     }
 
-    /// Conveyor lines that may enter and leave: (in, out). Every turret is
-    /// a 2-in, 2-out node; the Core is the main hub.
-    pub fn ports(self) -> (usize, usize) {
+    /// Size of a turret as a link in the conveyor network: 0 small, 1
+    /// medium, 2 large. None for anything that is not a turret.
+    pub fn turret_size(self) -> Option<usize> {
         match self {
-            StructKind::Core => (8, 8),
+            StructKind::MachineGun | StructKind::Mortar => Some(0),
+            StructKind::Autocannon
+            | StructKind::Gatling
+            | StructKind::Flamethrower
+            | StructKind::Lancer
+            | StructKind::ArcProjector => Some(1),
+            StructKind::HeavyCannon => Some(2),
+            _ => None,
+        }
+    }
+
+    /// Items a second a turret passes on, on each of its two lines.
+    pub fn line_rate(self) -> f32 {
+        self.turret_size()
+            .map_or(0.0, |k| crate::tuning::get().turret_line_rate[k])
+    }
+
+    /// Conveyors that may join it. Their lines run either way, so there are
+    /// no separate inputs and outputs. The Core is the main hub.
+    pub fn ports(self) -> usize {
+        match self {
+            StructKind::Core => 16,
             StructKind::MachineGun
             | StructKind::Autocannon
             | StructKind::Mortar
             | StructKind::HeavyCannon
             | StructKind::Gatling
-            | StructKind::Flamethrower => (2, 2),
-            StructKind::Hub => (3, 3),
-            StructKind::MunitionsPlant => (2, 2),
-            StructKind::Depot => (2, 2),
-            StructKind::DrillLarge => (0, 2),
-            StructKind::DrillSmall | StructKind::CrystalDrill => (0, 1),
+            | StructKind::Flamethrower
+            | StructKind::Lancer
+            | StructKind::ArcProjector => TURRET_PORTS[self.turret_size().unwrap_or(0)],
+            StructKind::Hub => 6,
+            StructKind::MunitionsPlant => 4,
+            StructKind::Depot => 4,
+            StructKind::DrillLarge => 2,
+            StructKind::DrillSmall | StructKind::CrystalDrill => 1,
             StructKind::Wall
             | StructKind::Conveyor
             | StructKind::Factory
@@ -332,11 +355,9 @@ impl StructKind {
             | StructKind::MineField
             | StructKind::LaserField
             | StructKind::ArcField
-            | StructKind::Lancer
-            | StructKind::ArcProjector
             | StructKind::Reactor
             | StructKind::SolarArray
-            | StructKind::WindTurbine => (0, 0),
+            | StructKind::WindTurbine => 0,
         }
     }
 
@@ -427,6 +448,12 @@ impl StructKind {
         20.0 + self.max_hp().min(2000.0) / 10.0
     }
 }
+
+/// Conveyors a small, medium and large turret takes, and the items a second
+/// it passes on per line. A plain conveyor line carries 4 a second,
+/// 7.5 with full power.
+pub const TURRET_PORTS: [usize; 3] = [4, 6, 8];
+pub const TURRET_LINE_RATE: [f32; 3] = [4.0, 8.0, 16.0];
 
 /// Ore per meter of wall.
 pub const WALL_ORE_PER_M: f32 = 4.0;
@@ -636,8 +663,8 @@ impl Structure {
         self.kind.max_hp() * self.mods.hp
     }
 
-    /// Conveyor ports (in, out), with hub levels.
-    pub fn ports(&self) -> (usize, usize) {
+    /// Conveyors that may join it, with hub levels.
+    pub fn ports(&self) -> usize {
         if self.kind == StructKind::Hub {
             crate::upgrades::hub_ports(self.level)
         } else {
@@ -706,7 +733,7 @@ impl PlaceError {
             PlaceError::OnStructure => "guns stand on walls or open ground only",
             PlaceError::OnConveyor => "on a conveyor",
             PlaceError::NoDeposit => "must stand on a deposit",
-            PlaceError::NoStart => "start at a building or a conveyor end",
+            PlaceError::NoStart => "one end must be on a building or a conveyor end",
             PlaceError::NoPort => "no free port",
             PlaceError::NoCrystals => "not enough crystals",
             PlaceError::NoPower => "not enough power",

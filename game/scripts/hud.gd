@@ -314,6 +314,21 @@ func _draw_tags(font: Font) -> void:
 			draw_string(font, box.position + Vector2(5, 12), tag[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, tag[1])
 
 
+## One line of a conveyor for the panel: items per minute, which way on the
+## map it runs, and whether it is backed up
+## (nothing at its end takes items). `key` is "ammo" or "res".
+static func _line_text(title: String, r: Dictionary, key: String) -> String:
+	var flow := int(r[key + "_flow"])
+	if flow == 0:
+		return "%s: idle" % title
+	var d: Vector2 = (r.b - r.a) * flow
+	var way: String = ["E", "SE", "S", "SW", "W", "NW", "N", "NE"][posmod(roundi(d.angle() / (PI / 4.0)), 8)]
+	var text := "%s: %d/min to %s" % [title, int(r[key + "_rate"]), way]
+	if float(r[key + "_stall"]) >= LoadOverlay.BACKED_UP:
+		text += " (full)"
+	return text
+
+
 func _draw_panel(font: Font) -> void:
 	if inspect_id < 0 or not structures.records.has(inspect_id):
 		return
@@ -338,11 +353,13 @@ func _draw_panel(font: Font) -> void:
 	elif Battle.weapon_range(r.kind).y > 0.0:
 		lines.append("Magazine %d%%" % roundi(float(r.mag) * 100.0))
 	if r.kind == "conveyor":
-		lines.append("Load %d%%" % roundi(float(r.load) * 100.0))
-		if r.end_free:
-			lines.append("End leads nowhere")
-	elif int(r.free_in) + int(r.free_out) > 0 or not r.kind in ["wall", "trench", "mine_field", "laser_field", "arc_field", "lancer", "arc_projector", "reactor", "solar_array", "wind_turbine"]:
-		lines.append("Free ports: %d in, %d out" % [r.free_in, r.free_out])
+		if r.end_free or r.start_free:
+			lines.append("One end leads nowhere")
+	elif Battle.ports(r.kind) > 0:
+		lines.append("Free conveyor ports: %d" % int(r.free_ports))
+	var passes := Battle.turret_line_rate(r.kind)
+	if passes > 0.0:
+		lines.append("Passes on %d/min per line" % int(passes))
 	if r.kind.begins_with("factory"):
 		lines.append("Queue %d/5   %d%%" % [r.queue, roundi(float(r.queue_t) * 100.0)])
 	match r.kind:
@@ -400,10 +417,9 @@ func _draw_panel(font: Font) -> void:
 	if r.kind == "conveyor":
 		lines.append("Carries: %s" % OrderTool.FILTER_NAMES.get(int(r.filter), "some items"))
 		if r.built:
-			lines.append("%d items/min of %d (%d%%)" % [int(r.rate), int(r.max_rate),
-				roundi(float(r.rate) / maxf(float(r.max_rate), 1.0) * 100.0)])
-			if float(r.stall) >= LoadOverlay.BACKED_UP:
-				lines.append("Backed up: the end does not take items")
+			lines.append(_line_text("Ammo", r, "ammo"))
+			lines.append(_line_text("Resources", r, "res"))
+			lines.append("Most per line: %d/min" % int(r.max_rate))
 	if r.kind == "depot":
 		lines.append("Ore %d / %d    Crates %d / %d" % [int(r.stock_ore), r.target_ore, r.stock_ammo, r.target_ammo])
 		lines.append("Supplies sites and guns within %d m" % int(Battle.supply_reach().y))

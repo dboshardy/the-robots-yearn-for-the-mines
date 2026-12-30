@@ -85,6 +85,17 @@ impl Biome {
         }
     }
 
+    /// Share of the open, gentle ground (away from sites, deposits and
+    /// water) that is forest.
+    pub fn forest(self) -> f32 {
+        match self {
+            Biome::Rainforest => 0.55,
+            Biome::TemperateForest => 0.32,
+            Biome::Tundra => 0.08,
+            _ => 0.0,
+        }
+    }
+
     /// Rock-field threshold on the rock noise (0 to 1): lower means more rock.
     pub fn rock_threshold(self) -> f32 {
         match self {

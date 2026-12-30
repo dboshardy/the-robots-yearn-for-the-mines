@@ -279,6 +279,46 @@ mod tests {
     }
 
     #[test]
+    fn forest_slows_units_and_building_clears_it() {
+        let mut w = landed();
+        // Forest north of z = -38 (north is -z).
+        let forest: Vec<bool> = (0..w.terrain.n * w.terrain.n)
+            .map(|c| w.terrain.cell_center(c).y < -38.0)
+            .collect();
+        w.trees = std::sync::Arc::new(forest);
+        let a = spawn(&mut w, UnitKind::Scout, V2::new(-30.0, -30.0));
+        let b = spawn(&mut w, UnitKind::Scout, V2::new(-30.0, -50.0));
+        for id in [a, b] {
+            let p = w.units.pos[w.units.index_of(id).unwrap()];
+            w.apply(&Command::Order {
+                units: vec![id],
+                order: Order::Move(p + V2::new(-200.0, 0.0)),
+                queue: false,
+            });
+        }
+        let start_a = w.units.pos[w.units.index_of(a).unwrap()];
+        let start_b = w.units.pos[w.units.index_of(b).unwrap()];
+        run(&mut w, 3.0);
+        let da = start_a.dist(w.units.pos[w.units.index_of(a).unwrap()]);
+        let db = start_b.dist(w.units.pos[w.units.index_of(b).unwrap()]);
+        let k = crate::tick::FOREST_SLOW;
+        assert!((db / da - k).abs() < 0.08, "forest {db} vs open {da}");
+        // A wall in the forest clears the trees under it.
+        let wall = w
+            .place(
+                crate::structures::StructKind::Wall,
+                V2::new(20.0, -60.0),
+                V2::new(40.0, -60.0),
+                0.0,
+            )
+            .unwrap();
+        let cells = w.structure(wall).unwrap().cells.clone();
+        assert!(cells.iter().all(|&c| !w.trees[c]));
+        let c = w.terrain.cell_of(V2::new(20.0, -70.0)).unwrap();
+        assert!(w.trees[c], "trees beside the wall stay");
+    }
+
+    #[test]
     fn sprint_doubles_a_scouts_speed_then_cools_down() {
         let mut w = landed();
         let a = spawn(&mut w, UnitKind::Scout, V2::new(-30.0, -30.0));

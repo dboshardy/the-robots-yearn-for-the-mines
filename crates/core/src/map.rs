@@ -506,6 +506,34 @@ mod tests {
     }
 
     #[test]
+    fn forests_grow_by_biome_and_leave_sites_rock_and_water_bare() {
+        let cover = |b: Biome| {
+            let (m, t) = MapInfo::generate_with(2, 256.0, Some(b), None, None);
+            for c in 0..t.trees.len() {
+                if t.trees[c] {
+                    assert!(!t.blocked[c] && !t.wet[c], "{b:?}: tree on rock or water");
+                    let p = t.cell_center(c);
+                    assert!(
+                        m.sites.iter().all(|s| s.pos.dist(p) > BASE_CLEAR),
+                        "{b:?}: tree on a site"
+                    );
+                }
+            }
+            t.trees.iter().filter(|&&v| v).count() as f32 / t.trees.len() as f32
+        };
+        let (rain, temp, tundra) = (
+            cover(Biome::Rainforest),
+            cover(Biome::TemperateForest),
+            cover(Biome::Tundra),
+        );
+        println!("forest cover: rainforest {rain} temperate {temp} tundra {tundra}");
+        assert!(rain > temp && temp > tundra && tundra > 0.0);
+        for b in [Biome::Cratered, Biome::Desert, Biome::Glacier] {
+            assert_eq!(cover(b), 0.0);
+        }
+    }
+
+    #[test]
     fn crater_intensity_sets_how_much_ground_is_cratered() {
         // Share of corners under crater ejecta grows with the intensity;
         // none leaves no craters.

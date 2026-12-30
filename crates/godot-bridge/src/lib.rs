@@ -9,7 +9,9 @@ use std::time::Instant;
 
 use game_core::abilities::Ability;
 use game_core::command::Command;
-use game_core::economy::{plan_belt, plan_link, Link, SiteStatus, CORE_REACH, DEPOT_REACH};
+use game_core::economy::{
+    plan_belt, plan_link, Link, SiteStatus, CORE_REACH, DEPOT_REACH, LINE_AMMO, LINE_RES,
+};
 use game_core::kinds::{Team, UnitKind};
 use game_core::map::Resource;
 use game_core::math::V2;
@@ -55,7 +57,7 @@ impl Battle {
     const INSTANCE_FLOATS: i64 = INSTANCE_FLOATS as i64;
     /// Floats per structure in `structures`.
     #[constant]
-    const STRUCT_FLOATS: i64 = 49;
+    const STRUCT_FLOATS: i64 = 50;
     /// Floats per blueprint piece (see `copy_blueprint`).
     #[constant]
     const PIECE_FLOATS: i64 = game_core::blueprint::PIECE_FLOATS as i64;
@@ -176,6 +178,22 @@ impl Battle {
             .map_or_else(PackedFloat32Array::new, |r| {
                 PackedFloat32Array::from(&r.terrain().tint[..])
             })
+    }
+
+    /// 1 for each cell with trees when the map was made, n^2 values.
+    #[func]
+    fn terrain_trees(&self) -> PackedByteArray {
+        self.runner.as_ref().map_or_else(PackedByteArray::new, |r| {
+            r.terrain().trees.iter().map(|b| u8::from(*b)).collect()
+        })
+    }
+
+    /// 1 for each cell with trees now, n^2 values, row by row in z.
+    #[func]
+    fn trees(&self) -> PackedByteArray {
+        self.snap.as_ref().map_or_else(PackedByteArray::new, |s| {
+            s.trees.iter().map(|b| u8::from(*b)).collect()
+        })
     }
 
     /// 1 for each cell under water or ice, n^2 values, row by row in z.
@@ -1086,6 +1104,18 @@ impl Battle {
             .map_or(0, |s| (s.items.len() / ITEM_FLOATS) as i64)
     }
 
+    /// Items per minute a turret passes on, per line (0: not a turret).
+    #[func]
+    fn turret_line_rate(kind: GString) -> f32 {
+        StructKind::from_name(&kind.to_string()).map_or(0.0, |k| k.line_rate() * 60.0)
+    }
+
+    /// Conveyors a structure of this kind takes, before upgrades.
+    #[func]
+    fn ports(kind: GString) -> i64 {
+        StructKind::from_name(&kind.to_string()).map_or(0, |k| k.ports() as i64)
+    }
+
     /// Structure kind names, indexed by kind number.
     #[func]
     fn struct_kind_name(kind: i64) -> GString {
@@ -1099,9 +1129,11 @@ impl Battle {
     /// Every structure, `STRUCT_FLOATS` floats each: id, kind, x, y, z,
     /// start x, z, end x, z (walls and conveyors), facing, aim, last tick's
     /// aim, HP fraction, 1 if standing on a wall, 1 if built, construction
-    /// progress, status (see `status_name`), magazine fill, free input
-    /// ports, free output ports, units queued, queue progress, conveyor
-    /// load, conveyor ends (1 nothing feeds the start + 2 the end leads
+    /// progress, status (see `status_name`), magazine fill, conveyors
+    /// that can still join it, which way a conveyor's lines run (ammunition
+    /// + 3 x resources, each 0 back, 1 not in use, 2 from start to end),
+    /// units queued, queue progress, items per minute on a conveyor's
+    /// resource line, conveyor ends (1 nothing feeds the start + 2 the end leads
     /// nowhere), fire order (see `fire_order`), site status (see
     /// `site_name`), item bits let through (1 ore, 2 crystals, 4
     /// ammunition), 1 if a hub fills its outputs in order, depot ore and
@@ -1110,8 +1142,10 @@ impl Battle {
     /// upgrade in progress (0 none, 1 level, 2 speed, 3 add-on), the add-on
     /// it fits, its progress, 1 if its kit is in place, seconds until its
     /// ability is ready, 1 while a barrage fires, mine field spacing,
-    /// loaded ammunition, conveyor items per minute, its most items per
-    /// minute, the share of time it was backed up, and the MW it uses.
+    /// loaded ammunition, items per minute on a conveyor's ammunition
+    /// line, the most one line can carry, the share of time the
+    /// ammunition line and the resource line were backed up,
+    /// and the MW it uses.
     #[func]
     fn structures(&self) -> PackedFloat32Array {
         let Some(s) = &self.snap else {
@@ -1138,11 +1172,13 @@ impl Battle {
                 v.progress,
                 v.status as u8 as f32,
                 v.mag,
-                v.free_in as f32,
-                v.free_out as f32,
+                v.free_ports as f32,
+                // Ammunition line, resource line: 0 back, 1 not in use, 2
+                // from start to end.
+                ((v.flow[LINE_AMMO] + 1) + 3 * (v.flow[LINE_RES] + 1)) as f32,
                 v.queue as f32,
                 v.queue_t,
-                v.load,
+                v.rate[LINE_RES],
                 (u8::from(v.start_free) + 2 * u8::from(v.end_free)) as f32,
                 v.fire as f32,
                 v.site as u8 as f32,
@@ -1165,9 +1201,10 @@ impl Battle {
                 if v.barrage { 1.0 } else { 0.0 },
                 v.spacing,
                 v.ammo as u8 as f32,
-                v.rate,
+                v.rate[LINE_AMMO],
                 v.max_rate,
-                v.stall,
+                v.stall[LINE_AMMO],
+                v.stall[LINE_RES],
                 v.mw,
             ]);
         }

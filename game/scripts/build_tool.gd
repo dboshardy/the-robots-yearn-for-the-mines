@@ -21,9 +21,9 @@ extends Node3D
 ## spacing (2.5 to 8 m) and the ghost shows each mine, the count and cost.
 ## Walls and conveyors: left-drag from start to end. Angles snap to 15
 ## degrees (G toggles snapping, hold Ctrl for a free angle). Wall ends snap
-## to nearby wall ends and guns. Conveyors start on a building with a free
-## output or at the end of a conveyor, and end on a building, the start of
-## a conveyor, or open ground to continue from.
+## to nearby wall ends and guns. Conveyors need one end on a building with a
+## free port or at the end of a conveyor; the other may be open ground to
+## continue from. Which end is drawn first does not matter.
 ## Guns and buildings: left click to place. Tab switches Auto and Manual:
 ## Auto also lays the conveyor that connects the new node to the nearest
 ## one that can feed it (drills: that can take their ore); Manual places the
@@ -56,10 +56,10 @@ const TIPS := {
 	"mortar": "Shells an area at long range; has a minimum range.",
 	"gatling": "Rotary barrels: twice the machine gun's rate, a little shorter range. Sweeps across a swarm. Takes chain, exploding or incendiary rounds.",
 	"flamethrower": "A burning stream out to 16 m that hits everything along it and sets the swarm alight. Fuel comes as ammunition by conveyor.",
-	"lancer": "Energy beam at long range. Breaks Ascendant shields. Needs no ammunition or conveyor; costs crystals.",
-	"arc_projector": "Energy arcs over a group at 32 m. Breaks Ascendant shields. Needs no ammunition or conveyor; costs crystals.",
+	"lancer": "Energy beam at long range. Breaks Ascendant shields. Needs no ammunition; costs crystals. Passes conveyor items on.",
+	"arc_projector": "Energy arcs over a group at 32 m. Breaks Ascendant shields. Needs no ammunition; costs crystals. Passes conveyor items on.",
 	"heavy_cannon": "Very heavy shells at 50 m; slow to fire and turn, 6 m minimum range. Breaks Ascendant shields. Fed by conveyor.",
-	"conveyor": "Drag from a port to a port. Carries ore, crystals and shells; joins sites to the Core's store.",
+	"conveyor": "Drag between two buildings or guns, either way. One line carries ammunition, the other ore and crystals; each runs whichever way it is needed. Joins sites to the Core's store.",
 	"hub": "Splits and merges conveyor lines; filter and priority rules.",
 	"depot": "Holds ore far from the Core; sites near it build from it.",
 	"seismic_sensor": "Detects Hive tunnels within 40 m and marks where and when they surface. Shell the mark with mortars to collapse the tunnel.",

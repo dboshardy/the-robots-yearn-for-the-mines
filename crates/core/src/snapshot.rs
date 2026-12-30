@@ -4,7 +4,9 @@
 //! (3D transform, 12 floats, then custom data, 4 floats), so the main thread
 //! only copies one buffer per unit kind to the renderer.
 
-use crate::economy::{magazine, Item, Link, SiteStatus, Status, ALL_ITEMS, PROD_STATS};
+use crate::economy::{
+    magazine, Item, Link, SiteStatus, Status, ALL_ITEMS, LINES, LINE_AMMO, LINE_OFFSET, PROD_STATS,
+};
 use crate::kinds::{Team, UnitKind};
 use crate::structures::FireOrder;
 use crate::structures::{StructKind, Structure};
@@ -63,9 +65,8 @@ pub struct StructView {
     pub status: Status,
     /// Magazine fill, 0 to 1 (guns).
     pub mag: f32,
-    /// Free conveyor ports.
-    pub free_in: u8,
-    pub free_out: u8,
+    /// Conveyors that can still join it.
+    pub free_ports: u8,
     /// Conveyors: nothing feeds the start / the end leads nowhere.
     pub start_free: bool,
     pub end_free: bool,
@@ -73,16 +74,18 @@ pub struct StructView {
     pub on_net: bool,
     pub wants: u8,
     pub provides: u8,
+    /// Item bits that can be had here (see `Eco::reach`).
+    pub reach: u8,
     /// Factories: units queued and progress on the first.
     pub queue: u8,
     pub queue_t: f32,
-    /// Conveyors: share of the belt's capacity in use; items per minute
-    /// delivered, the most it can carry, and the share of time it was
-    /// backed up (see `Belt`).
-    pub load: f32,
-    pub rate: f32,
+    /// Conveyors: the most items per minute one line can carry; per line
+    /// (ammunition, resources) the items per minute delivered, the share of
+    /// time it was backed up, and which way it runs (see `Line`).
     pub max_rate: f32,
-    pub stall: f32,
+    pub rate: [f32; LINES],
+    pub stall: [f32; LINES],
+    pub flow: [i8; LINES],
     /// Guns: fire order code (see `FireOrder::code`).
     pub fire: u8,
     /// Core and depots: the state of their area.
@@ -124,19 +127,12 @@ pub struct StructView {
 impl StructView {
     pub fn of(s: &Structure, t: &crate::terrain::Terrain) -> StructView {
         let e = &s.eco;
-        let (pi, po) = s.ports();
-        let (start_free, end_free, load) = match &e.belt {
-            Some(b) => (
-                b.from == Link::None,
-                b.to == Link::None,
-                b.items.len() as f32 / b.capacity() as f32,
-            ),
-            None => (false, false, 0.0),
+        let belt = e.belt.as_deref();
+        let start_free = belt.is_some_and(|b| b.from == Link::None);
+        let end_free = belt.is_some_and(|b| b.to == Link::None);
+        let lines = |f: fn(&crate::economy::Line) -> f32| {
+            belt.map_or([0.0; LINES], |b| [f(&b.lines[0]), f(&b.lines[1])])
         };
-        let (rate, max_rate, stall) = e
-            .belt
-            .as_ref()
-            .map_or((0.0, 0.0, 0.0), |b| (b.rate, b.max_rate(), b.stall));
         StructView {
             on_net: false,
             id: s.id,
@@ -159,21 +155,21 @@ impl StructView {
                     1.0
                 }
             }),
-            free_in: pi.saturating_sub(e.ins.len()) as u8,
-            free_out: po.saturating_sub(e.outs.len()) as u8,
+            free_ports: s.ports().saturating_sub(e.ins.len() + e.outs.len()) as u8,
             start_free,
             end_free,
             wants: e.wants,
             provides: e.provides,
+            reach: e.reach,
             queue: e.queue.len() as u8,
             queue_t: match e.queue.first() {
                 Some(k) if e.queue_paid => e.queue_t / k.build_cost().2.max(0.1),
                 _ => 0.0,
             },
-            load,
-            rate,
-            max_rate,
-            stall,
+            max_rate: belt.map_or(0.0, |b| b.max_rate()),
+            rate: lines(|l| l.rate),
+            stall: lines(|l| l.stall),
+            flow: belt.map_or([0; LINES], |b| [b.lines[0].flow, b.lines[1].flow]),
             fire: s.fire.code(),
             site: e.site,
             filter: !e.block & ALL_ITEMS,
@@ -244,6 +240,8 @@ pub struct Snapshot {
     pub events: Vec<Event>,
     /// Structure kind per navigation cell (see `World::cell_kind`).
     pub cell_kind: Arc<Vec<u8>>,
+    /// Cells with trees (see `World::trees`).
+    pub trees: Arc<Vec<bool>>,
     /// Core HP fraction; 0 once destroyed.
     pub core_hp: f32,
     pub defeated: bool,
@@ -423,6 +421,7 @@ impl Snapshot {
                 .collect(),
             events: world.events.clone(),
             cell_kind: world.cell_kind.clone(),
+            trees: world.trees.clone(),
             core_hp: world
                 .core_id
                 .and_then(|id| world.structure(id))
@@ -497,17 +496,26 @@ fn belt_items(world: &World) -> Vec<f32> {
     let mut out = Vec::new();
     for s in world.structures.iter().flatten() {
         let Some(b) = &s.eco.belt else { continue };
-        if !s.eco.built || b.items.is_empty() {
+        if !s.eco.built {
             continue;
         }
         let d = (s.b - s.a).norm();
         let side = d.perp();
-        for it in &b.items {
-            let (y, off) = b.deck.point(it.pos);
-            let (_, poff) = b.deck.point(it.prev);
-            let p = s.a + d * it.pos + side * off;
-            let pp = s.a + d * it.prev + side * poff;
-            out.extend_from_slice(&[p.x, y, p.y, pp.x - p.x, pp.y - p.y, it.kind as u8 as f32]);
+        for (k, line) in b.lines.iter().enumerate() {
+            let lane = if k == LINE_AMMO {
+                LINE_OFFSET
+            } else {
+                -LINE_OFFSET
+            };
+            let along = |pos: f32| if line.flow < 0 { b.len - pos } else { pos };
+            for it in &line.items {
+                let (at, was) = (along(it.pos), along(it.prev));
+                let (y, off) = b.deck.point(at);
+                let (_, poff) = b.deck.point(was);
+                let p = s.a + d * at + side * (off + lane);
+                let pp = s.a + d * was + side * (poff + lane);
+                out.extend_from_slice(&[p.x, y, p.y, pp.x - p.x, pp.y - p.y, it.kind as u8 as f32]);
+            }
         }
     }
     out

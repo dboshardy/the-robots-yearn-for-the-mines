@@ -56,6 +56,8 @@ pub struct Tuning {
     pub mine_ore: f32,
     pub laser_mine_ore: f32,
     pub arc_mine_ore: f32,
+    /// Items a second a small, medium and large turret passes on per line.
+    pub turret_line_rate: [f32; 3],
     /// Ore held in the Core's store at once for the Extraction victory.
     pub extraction_target: f32,
     /// Waves held in a row for the Stability victory.
@@ -63,6 +65,9 @@ pub struct Tuning {
     /// Most structures lost in a wave that still counts as held.
     pub stable_losses: u32,
 }
+
+/// Turret sizes, as `StructKind::turret_size` numbers them.
+const TURRET_SIZES: [&str; 3] = ["small", "medium", "large"];
 
 impl Tuning {
     /// The values in code.
@@ -90,6 +95,7 @@ impl Tuning {
             mine_ore: crate::structures::MINE_ORE,
             laser_mine_ore: crate::structures::LASER_MINE_ORE,
             arc_mine_ore: crate::structures::ARC_MINE_ORE,
+            turret_line_rate: crate::structures::TURRET_LINE_RATE,
             extraction_target: crate::map::EXTRACTION_TARGET,
             stable_waves: crate::victory::STABLE_WAVES,
             stable_losses: crate::victory::STABLE_LOSSES,
@@ -121,6 +127,12 @@ impl Tuning {
         s += &format!("mine_ore = {}\n", self.mine_ore);
         s += &format!("laser_mine_ore = {}\n", self.laser_mine_ore);
         s += &format!("arc_mine_ore = {}\n", self.arc_mine_ore);
+        s += "# Items a second a turret passes on, on its ammunition line and on its\n";
+        s += "# resource line, by turret size. A plain conveyor line carries 4,\n";
+        s += "# 7.5 with full power.\n";
+        for (size, v) in TURRET_SIZES.iter().zip(self.turret_line_rate) {
+            s += &format!("{size}_turret_rate = {v}\n");
+        }
         s += "\n# Power, in megawatts (MW). MW per meter of conveyor line and of electrified\n";
         s += "# wall, MW per energy mine. conveyor_speed and conveyor_gap: factors on belt\n";
         s += "# speed and on the gap between items with full power (gap 0.2 to 1).\n";
@@ -306,6 +318,9 @@ fn set(t: &mut Tuning, section: Section, key: &str, v: f32) -> Result<(), String
             "mine_ore" => t.mine_ore = v,
             "laser_mine_ore" => t.laser_mine_ore = v,
             "arc_mine_ore" => t.arc_mine_ore = v,
+            "small_turret_rate" => t.turret_line_rate[0] = v,
+            "medium_turret_rate" => t.turret_line_rate[1] = v,
+            "large_turret_rate" => t.turret_line_rate[2] = v,
             _ => return Err(unknown()),
         },
         Section::Power => match key {

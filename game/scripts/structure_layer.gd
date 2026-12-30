@@ -24,11 +24,11 @@ const MINE_SPACING := {ADDON_CLAYMORE: 6.0, ADDON_BETTY: 5.0}
 
 var battle: Battle
 ## Latest structure records by id: {kind, pos, a, b, yaw, aim, prev_aim, hp,
-## on_wall, built, progress, status, mag, free_in, free_out, queue, queue_t,
-## load, start_free, end_free, fire, site, filter, priority, stock_ore,
+## on_wall, built, progress, status, mag, free_ports, ammo_flow, res_flow,
+## queue, queue_t, start_free, end_free, fire, site, filter, priority, stock_ore,
 ## stock_ammo, target_ore, target_ammo, level, speed_level, addon,
 ## mines_armed, mines, upgrading, up_addon, up_progress, up_kit, ability_cd,
-## barrage, spacing, ammo, rate, max_rate, stall, mw}.
+## barrage, spacing, ammo, ammo_rate, max_rate, ammo_stall, res_stall, mw}.
 var records := {}
 var _built := {}  # id -> look the node was made for (built, level, add-on)
 static var _blueprint: StandardMaterial3D
@@ -68,11 +68,13 @@ func upload(battle: Battle) -> void:
 			"progress": f[i + 15],
 			"status": int(f[i + 16]),
 			"mag": f[i + 17],
-			"free_in": int(f[i + 18]),
-			"free_out": int(f[i + 19]),
+			"free_ports": int(f[i + 18]),
+			# Conveyor lines: 1 runs from a to b, -1 back, 0 not in use.
+			"ammo_flow": int(f[i + 19]) % 3 - 1,
+			"res_flow": int(f[i + 19]) / 3 - 1,
 			"queue": int(f[i + 20]),
 			"queue_t": f[i + 21],
-			"load": f[i + 22],
+			"res_rate": f[i + 22],
 			"start_free": (int(f[i + 23]) & 1) != 0,
 			"end_free": (int(f[i + 23]) & 2) != 0,
 			"fire": int(f[i + 24]),
@@ -96,10 +98,11 @@ func upload(battle: Battle) -> void:
 			"barrage": f[i + 42] > 0.5,
 			"spacing": f[i + 43],
 			"ammo": int(f[i + 44]),
-			"rate": f[i + 45],
+			"ammo_rate": f[i + 45],
 			"max_rate": f[i + 46],
-			"stall": f[i + 47],
-			"mw": f[i + 48],
+			"ammo_stall": f[i + 47],
+			"res_stall": f[i + 48],
+			"mw": f[i + 49],
 		}
 		records[id] = r
 		seen[id] = true
@@ -212,6 +215,11 @@ func _create(id: int, r: Dictionary, battle: Battle) -> void:
 				mi.add_child(rotor)
 				if r.built:
 					_rotors[id] = rotor
+			# The conveyor bed turrets pass items on with, wider on larger
+			# ones. It stands still while the gun turns.
+			var bed := M.turret_bed_of(r.kind)
+			if bed != "":
+				root.add_child(_mesh(bed, mat))
 			# One pip per upgrade level on guns and hubs.
 			for k in int(r.level):
 				var pip := _mesh("level_pip", mat)
