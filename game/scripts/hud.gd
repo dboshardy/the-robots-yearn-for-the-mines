@@ -406,7 +406,7 @@ func _draw_panel(font: Font) -> void:
 		lines.append("Carries: %s" % OrderTool.FILTER_NAMES.get(int(r.filter), "some items"))
 		if r.built:
 			lines.append(_line_text("Ammo", r, "ammo"))
-			lines.append(_line_text("Ore", r, "res"))
+			lines.append(_line_text("Resources", r, "res"))
 			lines.append("Most per line: %d/min" % int(r.max_rate))
 	if r.kind == "depot":
 		lines.append("Ore %d / %d    Crates %d / %d" % [int(r.stock_ore), r.target_ore, r.stock_ammo, r.target_ammo])
