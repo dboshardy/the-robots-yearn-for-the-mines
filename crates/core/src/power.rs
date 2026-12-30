@@ -375,15 +375,28 @@ mod tests {
 
     #[test]
     fn every_site_lands_with_its_reactor() {
-        for seed in [1u64, 2, 3, 42, 777] {
-            for site in 0..4 {
-                let mut w = World::new(seed);
-                w.land(site);
-                w.count_power();
-                assert!(
-                    w.power.supply >= StructKind::Reactor.power_output(),
-                    "seed {seed} site {site}"
-                );
+        use crate::biome::Biome;
+        // Water and craters of every biome stay clear of the reactor.
+        for biome in [
+            Biome::Cratered,
+            Biome::TemperateForest,
+            Biome::Rainforest,
+            Biome::Desert,
+            Biome::Tundra,
+            Biome::Glacier,
+        ] {
+            for seed in [1u64, 2, 3, 42, 777] {
+                let mut m = crate::mission::Mission::seeded(seed);
+                m.biome = Some(biome);
+                for site in 0..4 {
+                    let mut w = World::from_mission(&m);
+                    w.land(site);
+                    w.count_power();
+                    assert!(
+                        w.power.supply >= StructKind::Reactor.power_output(),
+                        "{biome:?} seed {seed} site {site}"
+                    );
+                }
             }
         }
     }

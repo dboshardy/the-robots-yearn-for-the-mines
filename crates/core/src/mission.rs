@@ -26,6 +26,13 @@ pub struct Mission {
     pub seed: u64,
     /// Landing site, 1 to 4; 0 lets the player pick.
     pub site: usize,
+    /// `None`: from the seed.
+    pub biome: Option<crate::biome::Biome>,
+    /// `None`: the biome's default.
+    pub craters: Option<crate::biome::Craters>,
+    /// Share of the ground under water, 0 to 0.4; `None`: the biome's
+    /// default.
+    pub water: Option<f32>,
     pub start_ore: f32,
     pub start_crew: u32,
     pub start_walkers: u32,
@@ -42,6 +49,9 @@ impl Mission {
             name: String::new(),
             seed,
             site: 0,
+            biome: None,
+            craters: None,
+            water: None,
             start_ore: crate::economy::START_ORE,
             start_crew: 6,
             start_walkers: 4,
@@ -193,6 +203,32 @@ fn set(
                 }
                 m.site = s;
             }
+            "biome" => match v {
+                Value::Str(s) => {
+                    m.biome = Some(crate::biome::Biome::from_key(&s).ok_or_else(|| {
+                        let keys: Vec<&str> =
+                            crate::biome::BIOMES.iter().map(|b| b.key()).collect();
+                        format!("one of {}", keys.join(", "))
+                    })?)
+                }
+                _ => return Err("expected a quoted biome name".into()),
+            },
+            "craters" => match v {
+                Value::Str(s) => {
+                    m.craters = Some(
+                        crate::biome::Craters::from_key(&s)
+                            .ok_or("one of none, light, medium, heavy")?,
+                    )
+                }
+                _ => return Err("expected a quoted crater intensity".into()),
+            },
+            "water" => {
+                let w = num(&v)?;
+                if !(0.0..=40.0).contains(&w) {
+                    return Err("percent of the map under water, 0 to 40".into());
+                }
+                m.water = Some(w as f32 / 100.0);
+            }
             _ => return unknown(),
         },
         "start" => match key {
@@ -304,6 +340,12 @@ mod tests {
         .unwrap();
         assert_eq!(m.name, "Test # one");
         assert_eq!((m.seed, m.site), (42, 2));
+        let b = parse("[mission]\nbiome = \"glacier\"\ncraters = \"heavy\"\n").unwrap();
+        assert_eq!(b.biome, Some(crate::biome::Biome::Glacier));
+        assert_eq!(b.craters, Some(crate::biome::Craters::Heavy));
+        assert!(parse("[mission]\nbiome = \"swamp\"\n").is_err());
+        assert_eq!(parse("[mission]\nwater = 20\n").unwrap().water, Some(0.2));
+        assert!(parse("[mission]\nwater = 60\n").is_err());
         assert_eq!((m.start_ore, m.start_walkers, m.start_crew), (900.0, 2, 6));
         assert_eq!(m.hive.first_wave_s, 120.0);
         assert_eq!(m.hive.wave_sizes, vec![3, 6, 12]);

@@ -8,6 +8,33 @@ const M := preload("res://scripts/models.gd")
 const K := preload("res://scripts/model_kit.gd")
 
 var _mat: ShaderMaterial
+
+## Ground shader colors per biome (the core's mission-file keys).
+const PALETTES := {
+	"cratered": {"dark": Color(0.29, 0.28, 0.27), "mid": Color(0.42, 0.40, 0.38),
+		"light_tone": Color(0.55, 0.53, 0.50), "rock_dark": Color(0.20, 0.20, 0.21),
+		"rock_light": Color(0.40, 0.39, 0.38), "flat_mix": 0.0, "ejecta": Color(0.68, 0.66, 0.62)},
+	"temperate_forest": {"dark": Color(0.22, 0.20, 0.15), "mid": Color(0.33, 0.30, 0.21),
+		"light_tone": Color(0.42, 0.38, 0.27), "rock_dark": Color(0.24, 0.24, 0.23),
+		"rock_light": Color(0.45, 0.44, 0.42), "flat_tone": Color(0.26, 0.34, 0.16), "flat_mix": 0.65,
+		"ejecta": Color(0.45, 0.40, 0.30)},
+	"rainforest": {"dark": Color(0.14, 0.12, 0.09), "mid": Color(0.24, 0.20, 0.14),
+		"light_tone": Color(0.30, 0.26, 0.18), "rock_dark": Color(0.18, 0.19, 0.18),
+		"rock_light": Color(0.36, 0.38, 0.34), "flat_tone": Color(0.16, 0.28, 0.11), "flat_mix": 0.8,
+		"ejecta": Color(0.34, 0.28, 0.20)},
+	"desert": {"dark": Color(0.55, 0.40, 0.26), "mid": Color(0.70, 0.54, 0.36),
+		"light_tone": Color(0.80, 0.66, 0.46), "rock_dark": Color(0.42, 0.28, 0.20),
+		"rock_light": Color(0.66, 0.46, 0.32), "flat_tone": Color(0.82, 0.68, 0.48), "flat_mix": 0.3,
+		"ejecta": Color(0.86, 0.74, 0.55)},
+	"tundra": {"dark": Color(0.25, 0.28, 0.22), "mid": Color(0.35, 0.39, 0.30),
+		"light_tone": Color(0.44, 0.48, 0.38), "rock_dark": Color(0.26, 0.27, 0.28),
+		"rock_light": Color(0.46, 0.47, 0.48), "flat_tone": Color(0.70, 0.73, 0.74), "flat_mix": 0.25,
+		"ejecta": Color(0.58, 0.58, 0.55)},
+	"glacier": {"dark": Color(0.62, 0.70, 0.78), "mid": Color(0.78, 0.85, 0.90),
+		"light_tone": Color(0.90, 0.94, 0.97), "rock_dark": Color(0.10, 0.16, 0.24),
+		"rock_light": Color(0.30, 0.38, 0.46), "flat_tone": Color(0.95, 0.97, 1.0), "flat_mix": 0.5,
+		"ejecta": Color(0.92, 0.95, 0.98)},
+}
 var _fog_img: Image
 var _fog_tex: ImageTexture
 
@@ -39,6 +66,12 @@ func build(battle: Battle, seed: int) -> void:
 	var half := battle.terrain_half()
 	var h := battle.terrain_heights()
 	var blocked := battle.terrain_blocked()
+	# Deep water is blocked too, but is not rock.
+	var wet := battle.terrain_wet()
+	if wet.size() == blocked.size():
+		for i in blocked.size():
+			if wet[i] != 0:
+				blocked[i] = 0
 	if n == 0:
 		return
 	var noise := FastNoiseLite.new()
@@ -52,7 +85,11 @@ func build(battle: Battle, seed: int) -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/terrain.gdshader")
 	mat.set_shader_parameter("noise", tex)
+	var pal: Dictionary = PALETTES.get(battle.biome(), PALETTES["cratered"])
+	for key in pal:
+		mat.set_shader_parameter(key, pal[key])
 	_mat = mat
+	var tint := battle.terrain_tint()
 
 	# Shared corners with smooth normals. Rock corners (lifted by the core)
 	# are softened with their neighbors and roughened with noise so cliffs
@@ -61,10 +98,13 @@ func build(battle: Battle, seed: int) -> void:
 	var w := n + 1
 	var rockf := PackedFloat32Array()
 	rockf.resize(w * w)
+	var wetf := PackedFloat32Array()
+	wetf.resize(w * w)
 	for z in w:
 		for x in w:
 			var k := 0
 			var r := 0
+			var q := 0
 			for dz in [-1, 0]:
 				for dx in [-1, 0]:
 					var cx: int = x + dx
@@ -73,7 +113,10 @@ func build(battle: Battle, seed: int) -> void:
 						continue
 					k += 1
 					r += 1 if blocked[cz * n + cx] else 0
+					if wet.size() == n * n and wet[cz * n + cx] != 0:
+						q += 1
 			rockf[z * w + x] = float(r) / maxf(k, 1)
+			wetf[z * w + x] = float(q) / maxf(k, 1)
 	var hs := h.duplicate()
 	var jag := FastNoiseLite.new()
 	jag.seed = seed + 7
@@ -102,7 +145,8 @@ func build(battle: Battle, seed: int) -> void:
 	for z in w:
 		for x in w:
 			verts[z * w + x] = Vector3(-half + x * cell, hs[z * w + x], -half + z * cell)
-			colors[z * w + x] = Color(rockf[z * w + x], 0, 0)
+			colors[z * w + x] = Color(rockf[z * w + x], tint[z * w + x] if tint.size() == w * w else 0.0,
+					wetf[z * w + x])
 	var idx := PackedInt32Array()
 	idx.resize(n * n * 6)
 	var t := 0
@@ -163,7 +207,36 @@ func build(battle: Battle, seed: int) -> void:
 		back.material_override = mat
 		add_child(back)
 
+	mat.set_shader_parameter("ice", 1.0 if battle.water_frozen() else 0.0)
+	var level := battle.water_level()
+	if not is_nan(level) and not battle.water_frozen():
+		_build_water(level, h, n, cell, half)
 	_scatter_boulders(battle, n, cell, half, blocked, seed)
+
+
+## Open water: one surface at the water level. The shader reads the ground
+## heights to tint by depth, fade at the shore and draw a foam line.
+func _build_water(level: float, h: PackedFloat32Array, n: int, cell: float, half: float) -> void:
+	var w := n + 1
+	var img := Image.create(w, w, false, Image.FORMAT_RH)
+	for z in w:
+		for x in w:
+			img.set_pixel(x, z, Color(h[z * w + x], 0, 0))
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(2.0 * half, 2.0 * half)
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/water.gdshader")
+	mat.set_shader_parameter("heights", ImageTexture.create_from_image(img))
+	mat.set_shader_parameter("level", level)
+	mat.set_shader_parameter("map_size", 2.0 * half)
+	mat.set_shader_parameter("texel", 1.0 / w)
+	var mi := MeshInstance3D.new()
+	mi.name = "Water"
+	mi.mesh = plane
+	mi.position.y = level
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
 
 
 func _scatter_boulders(battle: Battle, n: int, cell: float, half: float,

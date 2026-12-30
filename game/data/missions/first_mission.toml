@@ -12,6 +12,10 @@ name = "First landing"
 # With seed 7 the Hive area is in the south (around x 50, z 216) and the
 # sites are to the north: open plain, broken ground, ridge, canyon.
 seed = 7
+# Biome: cratered, temperate_forest, rainforest, desert, tundra or glacier
+# (missing: from the seed). Craters: none, light, medium or heavy
+# (missing: the biome's default).
+biome = "cratered"
 # 0: the player picks a landing site; 1 to 4: land there at once.
 site = 0
 # Difficulty, escalation and the wave curve are set in the wave editor (F6)

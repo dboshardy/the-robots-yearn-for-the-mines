@@ -689,6 +689,10 @@ pub enum PlaceError {
     NoPower,
     /// Another kind of generator belongs at this landing site.
     WrongSite,
+    /// Nothing but conveyors stands on water or ice.
+    Water,
+    /// A conveyor crosses more water than it can bridge.
+    WaterTooWide,
 }
 
 impl PlaceError {
@@ -707,6 +711,8 @@ impl PlaceError {
             PlaceError::NoCrystals => "not enough crystals",
             PlaceError::NoPower => "not enough power",
             PlaceError::WrongSite => "this generator does not suit the site",
+            PlaceError::Water => "on water",
+            PlaceError::WaterTooWide => "too much water to bridge",
         }
     }
 }

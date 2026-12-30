@@ -215,7 +215,7 @@ impl World {
 
     /// The battle a mission file describes (see [`crate::mission`]).
     pub fn from_mission(m: &crate::mission::Mission) -> World {
-        let (map, terrain) = MapInfo::generate(m.seed, MAP_HALF);
+        let (map, terrain) = MapInfo::generate_with(m.seed, MAP_HALF, m.biome, m.craters, m.water);
         let mut w = World::with_map(m.seed, terrain, map);
         w.spawner = Spawner::generate(
             m.seed,
@@ -1279,6 +1279,9 @@ pub fn check_place(
         if cells.contains(&usize::MAX) {
             return Err(PlaceError::OffMap);
         }
+        if cells.iter().any(|&c| t.wet[c]) {
+            return Err(PlaceError::Water);
+        }
         if cells.iter().any(|&c| t.blocked[c]) {
             return Err(PlaceError::Rock);
         }
@@ -1305,6 +1308,9 @@ pub fn check_place(
         if cells.contains(&usize::MAX) {
             return Err(PlaceError::OffMap);
         }
+        if cells.iter().any(|&c| t.wet[c]) {
+            return Err(PlaceError::Water);
+        }
         if cells.iter().any(|&c| t.blocked[c]) {
             return Err(PlaceError::Rock);
         }
@@ -1328,6 +1334,9 @@ pub fn check_place(
     let (center, cells) = footprint_cells(t, a, kind.footprint());
     if cells.contains(&usize::MAX) {
         return Err(PlaceError::OffMap);
+    }
+    if cells.iter().any(|&c| t.wet[c]) {
+        return Err(PlaceError::Water);
     }
     if cells.iter().any(|&c| t.blocked[c]) {
         return Err(PlaceError::Rock);
