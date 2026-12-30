@@ -274,6 +274,7 @@ func _process(_delta: float) -> void:
 	if _fog_t > 0.25:
 		_fog_t = 0.0
 		terrain.update_fog(battle)
+		terrain.update_trees(battle)
 		fx.fog = battle.fog()
 		fx.fog_n = int(battle.fog_grid().x)
 	fx.consume(battle)
