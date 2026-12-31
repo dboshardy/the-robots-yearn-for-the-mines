@@ -657,6 +657,9 @@ impl Structure {
         let e = &mut self.eco;
         e.built = true;
         e.kit = true;
+        e.wreck = false;
+        e.waits = false;
+        e.helped = false;
         e.paid = e.cost;
         e.claimed = 0;
         e.status = crate::economy::Status::Ok;
