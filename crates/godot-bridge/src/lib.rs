@@ -10,7 +10,7 @@ use std::time::Instant;
 use game_core::abilities::Ability;
 use game_core::command::Command;
 use game_core::economy::{
-    plan_belt, plan_link, Link, SiteStatus, CORE_REACH, DEPOT_REACH, LINE_AMMO, LINE_RES,
+    plan_link, plan_route, Link, SiteStatus, CORE_REACH, DEPOT_REACH, LINE_AMMO, LINE_RES,
 };
 use game_core::kinds::{Team, UnitKind};
 use game_core::map::Resource;
@@ -1008,19 +1008,33 @@ impl Battle {
         let (Some(r), Some(s)) = (&self.runner, &self.snap) else {
             return vdict! { "ok" => false, "reason" => "not running" };
         };
-        match plan_belt(
+        match plan_route(
             r.terrain(),
             &s.cell_kind,
             &s.structures,
             V2::new(ax, az),
             V2::new(bx, bz),
         ) {
-            Ok(p) => vdict! {
-                "ok" => true, "reason" => "",
-                "ax" => p.a.x, "az" => p.a.y, "bx" => p.b.x, "bz" => p.b.y,
-                "len" => p.len, "cost" => p.cost, "linked" => p.to != Link::None,
-                "zigzag" => r.terrain().deck_path(p.a, p.b).extra_length(),
-            },
+            Ok(route) => {
+                let (first, last) = (&route[0], &route[route.len() - 1]);
+                // Corner points of the run, ends included: x, z pairs.
+                let mut points = PackedFloat32Array::new();
+                points.push(first.a.x);
+                points.push(first.a.y);
+                for p in &route {
+                    points.push(p.b.x);
+                    points.push(p.b.y);
+                }
+                vdict! {
+                    "ok" => true, "reason" => "",
+                    "ax" => first.a.x, "az" => first.a.y, "bx" => last.b.x, "bz" => last.b.y,
+                    "len" => route.iter().map(|p| p.len).sum::<f32>(),
+                    "cost" => route.iter().map(|p| p.cost).sum::<f32>(),
+                    "linked" => last.to != Link::None,
+                    "zigzag" => route.iter().map(|p| r.terrain().deck_path(p.a, p.b).extra_length()).sum::<f32>(),
+                    "points" => &points,
+                }
+            }
             Err(e) => vdict! {
                 "ok" => false, "reason" => e.as_str(),
                 "ax" => ax, "az" => az, "bx" => bx, "bz" => bz,

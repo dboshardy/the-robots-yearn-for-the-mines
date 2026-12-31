@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::command::Command;
-use crate::economy::{deposit_for, magazine, plan_belt, Bank, START_ORE};
+use crate::economy::{deposit_for, magazine, plan_belt, plan_route, Bank, Link, START_ORE};
 use crate::flow::FlowField;
 use crate::grid::Grid;
 use crate::kinds::{Team, UnitKind};
@@ -714,23 +714,42 @@ impl World {
     /// wall cells take those cells over and stand on the wall. Conveyors
     /// link into the network at their ends.
     pub fn place(&mut self, kind: StructKind, a: V2, b: V2, yaw: f32) -> Result<u32, PlaceError> {
-        let id = self.place_site(kind, a, b, yaw)?;
-        // Building clears the trees under it (a conveyor: along its line).
-        if let Some(s) = self.structure(id) {
-            let mut cells = s.cells.clone();
-            if kind == StructKind::Conveyor {
-                cells = crate::structures::wall_cells(&self.terrain, s.a, s.b);
+        if kind == StructKind::Conveyor {
+            // Square into every port: up to three chained conveyors.
+            let plans = plan_route(&self.terrain, &self.cell_kind, &self.views(), a, b)?;
+            let mut last = None;
+            for mut plan in plans {
+                if let Some(prev) = last {
+                    plan.from = Link::Belt(prev);
+                }
+                let id = self.lay_belt(plan);
+                self.clear_trees(id);
+                last = Some(id);
             }
-            if cells.iter().any(|&c| self.trees.get(c) == Some(&true)) {
-                let t = Arc::make_mut(&mut self.trees);
-                for c in cells {
-                    if let Some(v) = t.get_mut(c) {
-                        *v = false;
-                    }
+            return Ok(last.expect("a route has a conveyor"));
+        }
+        let id = self.place_site(kind, a, b, yaw)?;
+        self.clear_trees(id);
+        Ok(id)
+    }
+
+    /// Building clears the trees under it (a conveyor: along its line).
+    fn clear_trees(&mut self, id: u32) {
+        let Some(s) = self.structure(id) else {
+            return;
+        };
+        let mut cells = s.cells.clone();
+        if s.kind == StructKind::Conveyor {
+            cells = crate::structures::wall_cells(&self.terrain, s.a, s.b);
+        }
+        if cells.iter().any(|&c| self.trees.get(c) == Some(&true)) {
+            let t = Arc::make_mut(&mut self.trees);
+            for c in cells {
+                if let Some(v) = t.get_mut(c) {
+                    *v = false;
                 }
             }
         }
-        Ok(id)
     }
 
     fn place_site(&mut self, kind: StructKind, a: V2, b: V2, yaw: f32) -> Result<u32, PlaceError> {
