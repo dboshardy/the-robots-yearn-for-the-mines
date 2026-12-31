@@ -6,20 +6,12 @@
 //! `Units::hurt`). Light rounds (machine guns, rifles, scatter guns) barely
 //! touch either; heavy rounds and energy weapons break them.
 
-use crate::kinds::{Team, UnitKind};
+use crate::kinds::Team;
 use crate::math::V2;
 use crate::structures::StructKind;
 use crate::weapons::Projectile;
 use crate::world::{Event, World};
 use crate::TICK_DT;
-
-/// Muzzle height of each Ascendant kind, meters.
-fn muzzle(kind: UnitKind) -> f32 {
-    match kind {
-        UnitKind::Colossus => 5.5,
-        _ => 3.8,
-    }
-}
 
 impl World {
     /// Ascendant units fire at the nearest Colony unit in range, else the
@@ -84,18 +76,21 @@ impl World {
             }
             let ws = weapon.stats();
             self.units.cooldown[i] = 1.0 / ws.rate.max(0.01);
-            let from_y = self.terrain.height_at(from) + muzzle(self.units.kind[i]);
+            let barrel = self.units.kind[i].barrel();
+            let facing = self.units.heading[i];
+            let tip = barrel.tip(from, self.terrain.height_at(from), facing);
+            let end = barrel.effect_end(from, facing, to);
             let to_y = self.terrain.height_at(to) + 0.8;
             self.events.push(Event::Shot {
                 weapon,
-                from: [from.x, from_y, from.y],
-                to: [to.x, to_y, to.y],
+                from: tip,
+                to: [end.x, to_y, end.y],
                 ammo: crate::weapons::Ammo::Standard,
             });
             self.projectiles.push(Projectile {
                 weapon,
                 from,
-                from_y,
+                from_y: tip[1],
                 to,
                 target: if ws.splash > 0.0 { 0 } else { unit },
                 structure,

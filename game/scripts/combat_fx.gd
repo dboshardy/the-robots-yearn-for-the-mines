@@ -307,7 +307,7 @@ func _shot(weapon: int, from: Vector3, to: Vector3, ammo := 0) -> void:
 	_add_bit(from, Vector3.ZERO, 0.06, 0.55 if weapon != RIFLE else 0.3, flash, false)
 	if weapon == MORTAR:
 		for k in 3:
-			_add_bit(from + Vector3(0, 0.6, 0), Vector3(randf_range(-0.5, 0.5), 1.5, randf_range(-0.5, 0.5)),
+			_add_bit(from + Vector3(0, 0.2, 0), Vector3(randf_range(-0.5, 0.5), 1.5, randf_range(-0.5, 0.5)),
 				0.9, 0.5, Color(0.55, 0.55, 0.55), false)
 		return
 	if _tracers.size() >= MAX_TRACERS:
@@ -674,10 +674,12 @@ func _process(delta: float) -> void:
 			k += 1
 			continue
 		var beam: bool = t[5]
-		var length := dist if beam else minf(3.0, dist)
-		var head: Vector3 = to if beam else from + dir * (float(t[2]) / float(t[3]))
+		# The streak grows out of the barrel: its tail never lies behind it.
+		var gone := dist if beam else dist * float(t[2]) / float(t[3])
+		var length := gone if beam else clampf(gone, 0.05, 3.0)
+		var head: Vector3 = from + dir / dist * gone
 		var basis := Basis.looking_at(dir / dist, Vector3.UP if absf(dir.y) < dist * 0.99 else Vector3.RIGHT)
-		basis = basis.scaled(Vector3(1, 1, length))
+		basis = basis.scaled_local(Vector3(1, 1, length))
 		_tracer_mm.set_instance_transform(live, Transform3D(basis, head - dir / dist * length * 0.5))
 		_tracer_mm.set_instance_color(live, t[4])
 		live += 1

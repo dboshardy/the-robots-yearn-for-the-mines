@@ -585,6 +585,8 @@ pub struct Structure {
     /// progress (see `abilities`).
     pub ability_cd: f32,
     pub barrage: Option<crate::abilities::Barrage>,
+    /// Double-barreled guns: the next round leaves by the left barrel.
+    pub left_barrel: bool,
     /// Loaded ammunition (guns that take other types; see `Ammo::fits`).
     pub ammo: crate::weapons::Ammo,
 }
@@ -641,6 +643,7 @@ impl Structure {
             mods: crate::upgrades::Mods::default(),
             ability_cd: 0.0,
             barrage: None,
+            left_barrel: false,
             ammo: crate::weapons::Ammo::Standard,
         }
     }
@@ -672,13 +675,28 @@ impl Structure {
         }
     }
 
-    /// Height the structure's weapon fires from.
-    pub fn muzzle_height(&self) -> f32 {
-        if self.on_wall {
-            WALL_HEIGHT + 1.0
-        } else {
-            1.2
+    /// Barrel the next round leaves by.
+    pub fn barrel(&self) -> crate::muzzle::Barrel {
+        let mut b = self.kind.barrel(self.speed_level > 0);
+        if self.left_barrel {
+            b.side = -b.side;
         }
+        b
+    }
+
+    /// Height the structure stands at above the ground: guns on walls stand
+    /// on top.
+    pub fn base_height(&self) -> f32 {
+        if self.on_wall {
+            WALL_HEIGHT
+        } else {
+            0.0
+        }
+    }
+
+    /// Height of the barrel's end above the ground.
+    pub fn muzzle_height(&self) -> f32 {
+        self.base_height() + self.barrel().up
     }
 
     /// Half the firing arc, radians. Free-standing guns turn all the way.

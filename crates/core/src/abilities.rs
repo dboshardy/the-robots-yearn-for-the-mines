@@ -222,26 +222,26 @@ impl World {
             let r = BARRAGE_SCATTER * hash_unit(self.seed, self.tick, key).sqrt();
             let ang = std::f32::consts::TAU * hash_unit(self.seed, self.tick, key ^ 0x5bd1);
             let to = b.at + V2::from_angle(ang) * r;
-            shells.push((s.pos, s.muzzle_height(), to, s.mods.damage));
             s.aim = (b.at - s.pos).angle();
+            let base = self.terrain.height_at(s.pos) + s.base_height();
+            shells.push((s.barrel().tip(s.pos, base, s.aim), to, s.mods.damage));
             b.left -= 1;
             b.next += interval;
             s.barrage = (b.left > 0).then_some(b);
         }
-        for (from, muzzle, to, dmg) in shells {
+        for (tip, to, dmg) in shells {
             let ws = WeaponKind::Mortar.stats();
-            let from_y = self.terrain.height_at(from) + muzzle;
             let to_y = self.terrain.height_at(to) + 0.5;
             self.events.push(Event::Shot {
                 weapon: WeaponKind::Mortar,
-                from: [from.x, from_y, from.y],
+                from: tip,
                 to: [to.x, to_y, to.y],
                 ammo: crate::weapons::Ammo::Standard,
             });
             self.projectiles.push(Projectile {
                 weapon: WeaponKind::Mortar,
-                from,
-                from_y,
+                from: V2::new(tip[0], tip[2]),
+                from_y: tip[1],
                 to,
                 target: 0,
                 structure: 0,
