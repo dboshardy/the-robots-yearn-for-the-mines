@@ -465,6 +465,7 @@ func _build_ui() -> void:
 	hud = Hud.new()
 	hud.battle = battle
 	hud.structures = structures
+	overlay.hud = hud
 	hud.restart_requested.connect(func() -> void: _start_battle(int(_args.get("threads", "0"))))
 	layer.add_child(hud)
 	layer.move_child(hud, 0)
@@ -510,6 +511,7 @@ func _build_ui() -> void:
 	menu.picked.connect(_on_menu)
 	tutorial = TUTORIAL.new()
 	tutorial.structures = structures
+	tutorial.hud = hud
 	layer.add_child(tutorial)
 	selection = Selection.new()
 	selection.name = "Selection"

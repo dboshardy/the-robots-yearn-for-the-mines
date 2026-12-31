@@ -8,10 +8,6 @@
 [rules]
 # Ore held in the Core's store at once to win by Extraction.
 extraction_target = 10000
-# Waves held in a row to win by Stability (all nests' waves count as one).
-stable_waves = 5
-# Most structures (not conveyors) lost in a wave that still counts as held.
-stable_losses = 2
 
 [lines]
 # Ore per meter of walls, conveyors and trenches; ore per mine in a field.

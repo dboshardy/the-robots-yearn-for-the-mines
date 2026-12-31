@@ -64,10 +64,6 @@ pub struct Tuning {
     pub turret_line_rate: [f32; 3],
     /// Ore held in the Core's store at once for the Extraction victory.
     pub extraction_target: f32,
-    /// Waves held in a row for the Stability victory.
-    pub stable_waves: u32,
-    /// Most structures lost in a wave that still counts as held.
-    pub stable_losses: u32,
 }
 
 /// Turret sizes, as `StructKind::turret_size` numbers them.
@@ -103,8 +99,6 @@ impl Tuning {
             arc_mine_ore: crate::structures::ARC_MINE_ORE,
             turret_line_rate: crate::structures::TURRET_LINE_RATE,
             extraction_target: crate::map::EXTRACTION_TARGET,
-            stable_waves: crate::victory::STABLE_WAVES,
-            stable_losses: crate::victory::STABLE_LOSSES,
         }
     }
 
@@ -120,11 +114,7 @@ impl Tuning {
         );
         s += "[rules]\n";
         s += "# Ore held in the Core's store at once to win by Extraction.\n";
-        s += &format!("extraction_target = {}\n", self.extraction_target);
-        s += "# Waves held in a row to win by Stability (all nests' waves count as one).\n";
-        s += &format!("stable_waves = {}\n", self.stable_waves);
-        s += "# Most structures (not conveyors) lost in a wave that still counts as held.\n";
-        s += &format!("stable_losses = {}\n\n", self.stable_losses);
+        s += &format!("extraction_target = {}\n\n", self.extraction_target);
         s +=
             "[lines]\n# Ore per meter of walls, conveyors and trenches; ore per mine in a field.\n";
         s += &format!("wall_ore_per_m = {}\n", self.wall_ore_per_m);
@@ -317,8 +307,6 @@ fn set(t: &mut Tuning, section: Section, key: &str, v: f32) -> Result<(), String
         Section::Bad => return Ok(()),
         Section::Rules => match key {
             "extraction_target" => t.extraction_target = v,
-            "stable_waves" => t.stable_waves = (v.round() as u32).max(1),
-            "stable_losses" => t.stable_losses = v.round() as u32,
             _ => return Err(unknown()),
         },
         Section::Lines => match key {
@@ -474,13 +462,13 @@ mod tests {
     fn keys_override_defaults() {
         let t = parse(
             "[unit.drone]\nspeed = 7.5 # faster\n\n[weapon.machine_gun]\ndamage = 12\n\
-             [structure.mortar]\nore = 200\n[rules]\nstable_waves = 3\n[lines]\nmine_ore = 5\n",
+             [structure.mortar]\nore = 200\n[rules]\nextraction_target = 3000\n[lines]\nmine_ore = 5\n",
         )
         .unwrap();
         assert_eq!(t.units[UnitKind::Drone as usize].speed, 7.5);
         assert_eq!(t.weapons[WeaponKind::MachineGun as usize].damage, 12.0);
         assert_eq!(t.struct_ore[StructKind::Mortar as usize], 200.0);
-        assert_eq!(t.stable_waves, 3);
+        assert_eq!(t.extraction_target, 3000.0);
         assert_eq!(t.mine_ore, 5.0);
         // Untouched keys keep their defaults.
         let d = Tuning::defaults();

@@ -308,7 +308,16 @@ mod tests {
         assert_eq!(count(&w, StructKind::Wall, lo2, hi2), 1);
         assert_eq!(count(&w, StructKind::MachineGun, lo2, hi2), 1);
         assert_eq!(count(&w, StructKind::Autocannon, lo2, hi2), 1);
-        assert_eq!(count(&w, StructKind::Conveyor, lo2, hi2), 1);
+        // The conveyor between the guns (the Core's supply line ends at the
+        // machine gun with a short square stub into its port).
+        let between = w
+            .structures
+            .iter()
+            .flatten()
+            .filter(|s| s.kind == StructKind::Conveyor)
+            .filter(|s| (s.a.y - 40.0).abs() < 1.0 && (s.b.y - 40.0).abs() < 1.0)
+            .count();
+        assert_eq!(between, 1);
         let ac = w
             .structures
             .iter()

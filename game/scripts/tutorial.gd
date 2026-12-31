@@ -65,7 +65,7 @@ const FULL_STEPS := [
 		"Tunnelers dig under walls and surface inside. Press B, then E (Seismic sensor) and place it near the walls: it marks where a tunnel will come up, so your guns are ready.",
 		"seismic"],
 	["10. How to win",
-		"The top left shows your goals. Conquest: destroy every Hive nest. Stability: hold 5 waves in a row losing at most 2 structures each, with ammunition production keeping up. Extraction: hold 10,000 ore in the Core at once.",
+		"The top left shows your goals. Extraction: hold 10,000 ore in the Core at once. Conquest: destroy every Hive nest. Holding out against waves does not win.",
 		""],
 	["11. After the battle",
 		"When the battle ends, the battle report opens: resources over time, kills per weapon, structures lost per side of the Core. F7 shows it at any time. F1 shows this guide again. Good luck.",
@@ -73,6 +73,8 @@ const FULL_STEPS := [
 ]
 
 var structures: Node
+## The guide sits below the HUD's top left text.
+var hud: Hud
 var step := 0
 ## FULL_STEPS when true (the Tutorial), STEPS otherwise.
 var full := false
@@ -83,7 +85,6 @@ var _next: Button
 
 
 func _ready() -> void:
-	position = Vector2(10, 92)
 	custom_minimum_size = Vector2(380, 0)
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0, 0, 0, 0.78)
@@ -156,6 +157,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 func _process(_delta: float) -> void:
 	if not visible:
 		return
+	position = Vector2(10, hud.top_end + 10.0)
 	var goal: String = _steps()[step][2]
 	if goal != "" and int(_counts().get(goal, 0)) > int(_start.get(goal, 0)):
 		_advance()

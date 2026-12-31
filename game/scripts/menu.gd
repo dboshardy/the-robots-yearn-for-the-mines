@@ -60,7 +60,7 @@ func open(as_mode: String) -> void:
 	if mode == "title":
 		_title.text = "The Robots Yearn for the Mines"
 		_sub.text = "Land a mining colony, build a defense, and hold out against the Hive."
-		_add("First landing", "The first mission: pick a landing site and win by Conquest, Stability or Extraction.", "mission")
+		_add("First landing", "The first mission: pick a landing site and win by Extraction or Conquest.", "mission")
 		_add("Tutorial", "A guided battle with a long build time and small waves.", "tutorial")
 		_add("Random map", "A map from a random seed.", "random")
 		_add("Quit", "", "quit")

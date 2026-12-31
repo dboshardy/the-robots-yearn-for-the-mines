@@ -71,8 +71,7 @@ Other targets: `make help`. The ones you will use most:
 `game/data/tuning.toml` holds the numbers a designer changes without a
 rebuild (`crates/core/src/tuning.rs`):
 
-- `[rules]`: ore for the Extraction victory; waves and the loss limit for
-  Stability.
+- `[rules]`: ore for the Extraction victory.
 - `[lines]`: ore per meter of walls, conveyors and trenches; ore per mine;
   meters of conveyor built per second without a worker
   (`conveyor_build_speed`) and how many times faster conveyors and hubs build
@@ -160,14 +159,8 @@ battle starts from a random seed and a panel at the top lists the errors.
     spawn node from landing; guns and units fire on it like any Hive unit.
     A destroyed nest's node stops spawning. The console's Hive kill spares
     nests.
-  - Stability: hold 5 waves in a row. A wave ends when all its units are
-    gone or 150 s after launch. The nests' waves count together: every nest's first is wave 1,
-    every nest's second wave 2. It is
-    held if at most 2 structures (conveyors not counted) were destroyed and
-    the munitions plants made at least as many rounds as the guns fired
-    since the previous wave ended; otherwise the count starts over.
-  - The top-left panel shows nests standing and the stability count with
-    this wave's losses and ammunition.
+  - Holding out against waves does not win.
+  - The top-left panel shows the ore held and the nests standing.
 - Lose: the Core is destroyed.
 - Battle report (F7; opens on its own when the battle ends;
   `crates/core/src/report.rs`, `game/scripts/battle_report.gd`):
@@ -276,6 +269,11 @@ battle starts from a random seed and a panel at the top lists the errors.
   runs (amber ammunition, brown ore and crystals). The five busiest are labeled. The conveyor panel shows the same
   figures. At its limit: add a line (U) or speed (S); backed up: look
   downstream.
+- Resource cells (top left, `game/scripts/resource_bar.gd`): ore, crystals,
+  ammunition and power, each with the amount and its change over the last
+  minute (power: MW free). Bars: ore toward the extraction target, rounds of
+  magazine space, MW used of supply. Ammunition turns yellow below 50% and
+  red below 25%. Hover a cell for details.
 - Production panel (P): last minute and total per statistic, a bar per
   whole minute for the last 30 minutes, and capacity per minute of what is
   built: ore the drills can mine against ore the munitions plants can

@@ -560,6 +560,9 @@ pub struct Structure {
     pub cells: Vec<usize>,
     /// A gun standing on wall cells.
     pub on_wall: bool,
+    /// A gun a wall was built up to: raised on its own tower, turning all
+    /// the way round.
+    pub tower: bool,
     /// Seconds until the weapon can fire again.
     pub cooldown: f32,
     /// Target unit id bits; 0 for none.
@@ -628,6 +631,7 @@ impl Structure {
             hp: kind.max_hp() * 0.1,
             cells,
             on_wall: false,
+            tower: false,
             cooldown: 0.0,
             target: 0,
             eco,
@@ -686,7 +690,7 @@ impl Structure {
 
     /// Half the firing arc, radians. Free-standing guns turn all the way.
     pub fn half_arc(&self) -> f32 {
-        if self.on_wall {
+        if self.on_wall && !self.tower {
             WALL_GUN_HALF_ARC
         } else {
             std::f32::consts::PI

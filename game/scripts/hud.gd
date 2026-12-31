@@ -1,6 +1,6 @@
 class_name Hud
 extends Control
-## Resource bar and Hive countdown, Core HP bar, HP and construction bars
+## Resource cells (ResourceBar) and Hive countdown, Core HP bar, HP and construction bars
 ## and status tags over structures, the build bar, the landing site picker,
 ## the panel for a selected structure, the selection panel and command
 ## card, production statistics (P), and the defeat and victory screens.
@@ -79,6 +79,14 @@ const NAMES := {
 	"gatling": "Gatling gun", "flamethrower": "Flamethrower",
 }
 
+## Width of the Core HP bar, top center.
+const CORE_BAR_W := 360.0
+
+## Icons and amounts, top left.
+var resources := ResourceBar.new()
+## Where the text at the top left ends; the guide and the F3 overlay start
+## below it.
+var top_end := 0.0
 var _defeat: PanelContainer
 var _victory: PanelContainer
 var _victory_label: Label
@@ -87,6 +95,7 @@ var _victory_label: Label
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(resources)
 	_defeat = _screen("The Core has fallen.\n\nPress R to restart.", Color(1.0, 0.55, 0.5))
 	_victory = _screen("", Color(0.55, 1.0, 0.6))
 	_victory_label = _victory.get_child(0)
@@ -127,8 +136,6 @@ func _process(_delta: float) -> void:
 		match String(s.get("victory", "extraction")):
 			"conquest":
 				why = "Conquest: every Hive nest destroyed."
-			"stability":
-				why = "Stability: %d waves held in a row with ammunition to spare. The colony is self-sustaining." % int(s.stable_waves)
 		_victory_label.text = why + "\n\nPress R to play again, Esc to keep playing."
 		_victory.visible = won
 		_victory.position = (size - _victory.size) * 0.5
@@ -155,6 +162,7 @@ func _draw() -> void:
 		return
 	var font := get_theme_default_font()
 	var landed: bool = int(s.landed) >= 0
+	resources.visible = landed
 	if not landed:
 		_draw_site_picker(font)
 	else:
@@ -181,7 +189,7 @@ func _draw() -> void:
 
 func _draw_top(font: Font, s: Dictionary) -> void:
 	# Core HP, top center.
-	var w := 360.0
+	var w := CORE_BAR_W
 	var top := Rect2(Vector2((size.x - w) * 0.5, 14), Vector2(w, 14))
 	draw_rect(top.grow(2), Color(0, 0, 0, 0.6))
 	var hp: float = s.core_hp
@@ -192,18 +200,8 @@ func _draw_top(font: Font, s: Dictionary) -> void:
 		HORIZONTAL_ALIGNMENT_CENTER, w, 13, 4, Color(0, 0, 0, 0.85))
 	draw_string(font, top.position + Vector2(0, 50), _biome_text(),
 		HORIZONTAL_ALIGNMENT_CENTER, w, 13, Color(0.85, 0.9, 0.95))
-	# Resources, top left.
-	var ammo_cap: float = maxf(float(s.ammo_cap), 1.0)
-	var line := "Ore %d / %d    Crystals %d    Ammunition %d%%" % [
-		int(s.ore), int(s.extraction_target), int(s.crystals), roundi(float(s.ammo) / ammo_cap * 100.0)]
-	var short := false
-	if bool(s.get("power_metered", false)):
-		short = float(s.power_used) > float(s.power_supply) + 0.05
-		line += "    Power %d/%d MW%s" % [ceili(float(s.power_used) - 0.05), int(s.power_supply), " SHORT" if short else ""]
-	if battle.speed() > 1:
-		line += "    Speed x%d" % battle.speed()
-	if bool(s.debug):
-		line += "    DEBUG MODE"
+	# Resources, top left; the wave and the goals below them.
+	resources.update(s)
 	var wave := ""
 	var t: float = s.next_wave_s
 	if not bool(s.spawning):
@@ -222,22 +220,23 @@ func _draw_top(font: Font, s: Dictionary) -> void:
 		var e := int(s.next_escalation_s)
 		wave += "    Spawning x%.2f, x%s in %d:%02d" % [float(s.spawn_scale),
 			String.num(float(s.escalate_factor), 2), e / 60, e % 60]
+	if battle.speed() > 1:
+		wave += "    Speed x%d" % battle.speed()
+	if bool(s.debug):
+		wave += "    DEBUG MODE"
 	var goal := ""
 	if int(s.get("nests_total", 0)) > 0:
-		goal = "Nests %d/%d standing    Stable %d/%d waves (lost %d/%d, ammunition %s)" % [
-			int(s.nests_left), int(s.nests_total), int(s.stable_streak), int(s.stable_waves),
-			int(s.stable_lost), int(s.stable_losses_max), "keeps up" if bool(s.stable_ammo_ok) else "short"]
-	var box_w := maxf(maxf(font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x,
-		font.get_string_size(wave, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x),
+		goal = "Nests %d/%d standing" % [int(s.nests_left), int(s.nests_total)]
+	var y := resources.bottom + 4.0
+	var box_w := maxf(font.get_string_size(wave, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x,
 		font.get_string_size(goal, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x) + 18.0
-	draw_rect(Rect2(Vector2(8, 8), Vector2(box_w, 52 if goal == "" else 74)), Color(0, 0, 0, 0.6))
-	if goal != "":
-		draw_string(font, Vector2(16, 72), goal, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.7, 1.0, 0.75))
-	draw_string(font, Vector2(16, 28), line, HORIZONTAL_ALIGNMENT_LEFT, -1, 15,
-		Color(1, 0.5, 0.4) if short else Color(1, 0.9, 0.7))
+	top_end = y + (28.0 if goal == "" else 50.0)
+	draw_rect(Rect2(Vector2(8, y), Vector2(box_w, top_end - y)), Color(0, 0, 0, 0.6))
 	var urgent: bool = bool(s.spawning) and t < 30.0
-	draw_string(font, Vector2(16, 50), wave, HORIZONTAL_ALIGNMENT_LEFT, -1, 15,
+	draw_string(font, Vector2(16, y + 19), wave, HORIZONTAL_ALIGNMENT_LEFT, -1, 15,
 		Color(1, 0.4, 0.35) if urgent else Color(0.85, 0.85, 0.9))
+	if goal != "":
+		draw_string(font, Vector2(16, y + 41), goal, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.7, 1.0, 0.75))
 
 
 ## The map's biome and crater intensity, e.g. "Desert, light craters".
