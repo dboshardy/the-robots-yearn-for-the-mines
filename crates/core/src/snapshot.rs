@@ -290,13 +290,6 @@ pub struct Snapshot {
     /// stand.
     pub nests: Vec<[f32; 3]>,
     pub nests_left: u32,
-    /// Stability: waves held in a row, structures lost and whether
-    /// ammunition keeps up since the last ended wave, why the last wave did
-    /// not count (1 losses, 2 ammunition, 3 both).
-    pub stable_streak: u32,
-    pub stable_lost: u32,
-    pub stable_ammo_ok: bool,
-    pub stable_fail: u8,
     /// Production over the last minute and since landing (see
     /// `economy::Prod`).
     pub prod_minute: [f32; PROD_STATS],
@@ -473,10 +466,6 @@ impl Snapshot {
             report: world.report.clone(),
             nests: world.nest_states(),
             nests_left: world.nests_left(),
-            stable_streak: world.stability.streak,
-            stable_lost: world.stability_window().0,
-            stable_ammo_ok: world.stability_window().1,
-            stable_fail: world.stability.last_fail,
             prod_minute: world.prod.last_minute(),
             prod_total: world.prod.total,
             prod_history: world.prod.minutes.iter().flatten().copied().collect(),

@@ -157,7 +157,6 @@ pub struct World {
     pub nest_spots: Vec<V2>,
     /// Structures destroyed by the Hive (conveyors not counted).
     pub structures_lost: u32,
-    pub stability: crate::victory::Stability,
     /// The battle report (see `report`).
     pub report: crate::report::Report,
     /// What this battle was started from (see [`crate::mission`]).
@@ -286,7 +285,6 @@ impl World {
             nests_total: 0,
             nest_spots: Vec::new(),
             structures_lost: 0,
-            stability: Default::default(),
             report: Default::default(),
             mission: crate::mission::Mission::seeded(seed),
             prod: Default::default(),
@@ -1235,13 +1233,7 @@ impl World {
             } else if let Some(&(_, id)) = waves.iter().find(|(p, _)| *p == at) {
                 id
             } else {
-                let round = self
-                    .spawner
-                    .nodes
-                    .iter()
-                    .find(|n| n.pos == at)
-                    .map_or(0, |n| n.waves_sent);
-                let id = self.sentry.open(at.dist(self.core_pos), tick, round);
+                let id = self.sentry.open(at.dist(self.core_pos), tick);
                 waves.push((at, id));
                 id
             };

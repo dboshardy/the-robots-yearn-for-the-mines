@@ -1,20 +1,12 @@
-//! How a battle is won: extraction (hold the ore target), conquest (destroy
-//! every Hive nest) or stability (hold several waves in a row with few
-//! losses while ammunition production keeps up with use).
+//! How a battle is won: extraction (hold the ore target) or conquest
+//! (destroy every Hive nest).
 //!
 //! Nests are Hive units of kind [`UnitKind::Nest`] placed on the spawn
 //! nodes at landing. A destroyed nest's node stops spawning.
 
-use crate::economy::{P_AMMO_MADE, P_AMMO_USED};
 use crate::kinds::UnitKind;
 use crate::units::UnitId;
 use crate::world::{Event, World};
-
-/// Waves in a row the colony must hold for a stability victory.
-pub const STABLE_WAVES: u32 = 5;
-/// Most structures (conveyors not counted) the colony may lose during one
-/// wave and still count it as held.
-pub const STABLE_LOSSES: u32 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[repr(u8)]
@@ -23,7 +15,6 @@ pub enum Victory {
     None = 0,
     Extraction = 1,
     Conquest = 2,
-    Stability = 3,
 }
 
 impl Victory {
@@ -32,29 +23,8 @@ impl Victory {
             Victory::None => "none",
             Victory::Extraction => "extraction",
             Victory::Conquest => "conquest",
-            Victory::Stability => "stability",
         }
     }
-}
-
-/// Progress toward a stability victory. The nests' waves count together: a
-/// wave is one round, every standing nest's n-th wave. It ends when each
-/// nest has launched its part and the sentry has scored them all (all units
-/// gone, or the timeout). It is held if the structures lost and the
-/// ammunition made and fired since the last ended wave pass the test; a
-/// failed wave resets the streak.
-#[derive(Clone, Debug, Default)]
-pub struct Stability {
-    pub streak: u32,
-    /// Last round that ended.
-    pub round: u32,
-    /// Counters at the end of the last ended wave.
-    pub lost_mark: u32,
-    pub made_mark: f32,
-    pub used_mark: f32,
-    /// Why the last wave did not count, if it did not: 1 losses, 2
-    /// ammunition, 3 both.
-    pub last_fail: u8,
 }
 
 impl World {
@@ -96,17 +66,8 @@ impl World {
         self.nests.len() as u32
     }
 
-    /// Structures lost since the last ended wave, and whether ammunition
-    /// made since then covers what was fired.
-    pub fn stability_window(&self) -> (u32, bool) {
-        let s = &self.stability;
-        let made = self.prod.total[P_AMMO_MADE] - s.made_mark;
-        let used = self.prod.total[P_AMMO_USED] - s.used_mark;
-        (self.structures_lost - s.lost_mark, made >= used)
-    }
-
-    /// Drops destroyed nests and their spawn nodes, then checks conquest
-    /// and stability. Serial, after deaths.
+    /// Drops destroyed nests and their spawn nodes, then checks
+    /// conquest. Serial, after deaths.
     pub(crate) fn victory_step(&mut self) {
         let mut k = 0;
         while k < self.nests.len() {
@@ -131,35 +92,6 @@ impl World {
         if self.nests_total > 0 && self.nests.is_empty() && self.victory == Victory::None {
             self.win(Victory::Conquest);
         }
-        // Stability: look at each round that has ended since.
-        while self.round_over(self.stability.round + 1) {
-            self.stability.round += 1;
-            if !self.sentry.take_round(self.stability.round) {
-                // Nothing was launched.
-                continue;
-            }
-            let (lost, ammo_ok) = self.stability_window();
-            let held = lost <= crate::tuning::get().stable_losses && ammo_ok;
-            let s = &mut self.stability;
-            s.last_fail =
-                u8::from(lost > crate::tuning::get().stable_losses) + 2 * u8::from(!ammo_ok);
-            s.streak = if held { s.streak + 1 } else { 0 };
-            s.lost_mark = self.structures_lost;
-            s.made_mark = self.prod.total[P_AMMO_MADE];
-            s.used_mark = self.prod.total[P_AMMO_USED];
-            if s.streak >= crate::tuning::get().stable_waves && self.victory == Victory::None {
-                self.win(Victory::Stability);
-            }
-        }
-    }
-
-    /// Whether every standing nest has launched its wave number `round` and
-    /// all of those are over.
-    fn round_over(&self, round: u32) -> bool {
-        let nodes = &self.spawner.nodes;
-        !nodes.is_empty()
-            && nodes.iter().all(|n| n.waves_sent >= round)
-            && !self.sentry.fighting(round)
     }
 
     /// Records the first victory; later ones do not replace it.
@@ -268,73 +200,25 @@ mod tests {
         assert!(!w.won);
     }
 
-    /// Ends one round: every nest's next wave is launched and over.
-    fn end_round(w: &mut World) {
-        for n in &mut w.spawner.nodes {
-            n.waves_sent += 1;
-            w.sentry.score_round(n.waves_sent);
-        }
-        run(w, 0.05);
-    }
-
     #[test]
-    fn the_nests_waves_count_together_as_one() {
+    fn holding_out_against_the_hive_does_not_win() {
         let mut w = landed();
-        let nests = w.spawner.nodes.len();
-        assert!(nests >= 2);
-        for k in 0..nests {
-            assert_eq!(w.stability.streak, 0);
-            w.spawner.nodes[k].waves_sent = 1;
-            w.sentry.score_round(1);
-            run(&mut w, 0.05);
+        // Twenty waves from every nest beaten: no losses, ammunition to spare.
+        for _ in 0..20 {
+            for k in 0..w.spawner.nodes.len() {
+                w.spawner.nodes[k].waves_sent += 1;
+                let id = w.sentry.open(100.0, w.tick);
+                w.sentry.add_units(id, 1);
+                w.sentry.unit_gone(id, 90.0);
+            }
+            w.prod.add(crate::economy::P_AMMO_MADE, 100.0);
+            run(&mut w, 0.1);
         }
-        assert_eq!(w.stability.streak, 1);
-        // Launched by every nest, but one wave is still being fought.
-        for n in &mut w.spawner.nodes {
-            n.waves_sent = 2;
-        }
-        w.sentry.score_round(2);
-        let id = w.sentry.open(100.0, w.tick, 2);
-        w.sentry.add_units(id, 1);
-        run(&mut w, 0.05);
-        assert_eq!(w.stability.streak, 1);
-        w.sentry.unit_gone(id, 50.0);
-        run(&mut w, 0.05);
-        assert_eq!(w.stability.streak, 2);
-    }
-
-    #[test]
-    fn five_held_waves_in_a_row_win_by_stability() {
-        let mut w = landed();
-        // Ammunition made keeps up; no losses.
-        for k in 0..crate::tuning::get().stable_waves {
-            w.prod.add(P_AMMO_MADE, 100.0);
-            w.prod.add(P_AMMO_USED, 50.0);
-            end_round(&mut w);
-            assert_eq!(w.stability.streak, k + 1);
-        }
-        assert_eq!(w.victory, Victory::Stability);
-    }
-
-    #[test]
-    fn losses_or_short_ammunition_reset_the_streak() {
-        let mut w = landed();
-        end_round(&mut w);
-        end_round(&mut w);
-        assert_eq!(w.stability.streak, 2);
-        // More rounds fired than made.
-        w.prod.add(P_AMMO_USED, 10.0);
-        end_round(&mut w);
-        assert_eq!(w.stability.streak, 0);
-        assert_eq!(w.stability.last_fail, 2);
-        // Too many structures lost.
-        w.structures_lost += crate::tuning::get().stable_losses + 1;
-        end_round(&mut w);
-        assert_eq!(w.stability.streak, 0);
-        assert_eq!(w.stability.last_fail, 1);
-        w.structures_lost += crate::tuning::get().stable_losses;
-        end_round(&mut w);
-        assert_eq!(w.stability.streak, 1);
+        assert!(w.sentry.scored >= 20);
         assert!(!w.won);
+        assert_eq!(w.victory, Victory::None);
+        w.bank.ore = crate::tuning::get().extraction_target;
+        run(&mut w, 0.1);
+        assert_eq!(w.victory, Victory::Extraction);
     }
 }

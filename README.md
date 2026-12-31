@@ -71,8 +71,7 @@ Other targets: `make help`. The ones you will use most:
 `game/data/tuning.toml` holds the numbers a designer changes without a
 rebuild (`crates/core/src/tuning.rs`):
 
-- `[rules]`: ore for the Extraction victory; waves and the loss limit for
-  Stability.
+- `[rules]`: ore for the Extraction victory.
 - `[lines]`: ore per meter of walls, conveyors and trenches; ore per mine;
   items per second small, medium and large turrets pass on.
 - `[power]`: MW per meter of conveyor and electrified wall, MW per energy
@@ -157,14 +156,8 @@ battle starts from a random seed and a panel at the top lists the errors.
     spawn node from landing; guns and units fire on it like any Hive unit.
     A destroyed nest's node stops spawning. The console's Hive kill spares
     nests.
-  - Stability: hold 5 waves in a row. A wave ends when all its units are
-    gone or 150 s after launch. The nests' waves count together: every nest's first is wave 1,
-    every nest's second wave 2. It is
-    held if at most 2 structures (conveyors not counted) were destroyed and
-    the munitions plants made at least as many rounds as the guns fired
-    since the previous wave ended; otherwise the count starts over.
-  - The top-left panel shows nests standing and the stability count with
-    this wave's losses and ammunition.
+  - Holding out against waves does not win.
+  - The top-left panel shows the ore held and the nests standing.
 - Lose: the Core is destroyed.
 - Battle report (F7; opens on its own when the battle ends;
   `crates/core/src/report.rs`, `game/scripts/battle_report.gd`):

@@ -191,12 +191,6 @@ fn robotics_run(label: &str, site: usize, drills: usize, guns: usize) -> Robotic
         w.victory,
         w.defeated
     );
-    // The opening waves alone do not win: five rounds take about 10 minutes.
-    let min = w.tick as f32 / 1200.0;
-    assert!(
-        w.victory != game_core::victory::Victory::Stability || min > 9.5,
-        "{label}: Stability at {min:.1} min"
-    );
     times
 }
 
