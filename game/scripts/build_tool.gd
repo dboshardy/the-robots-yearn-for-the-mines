@@ -674,6 +674,8 @@ func _node_ghost(p: Vector2) -> void:
 
 ## Guns face away from the Core, plus any R turns.
 func _facing(at: Vector2) -> float:
+	if mode == "wind_turbine":
+		return StructureLayer.WIND_YAW
 	var core := _core_pos()
 	var d := at - core
 	return (d.angle() if d.length() > 0.1 else 0.0) + _turn

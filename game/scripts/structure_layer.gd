@@ -10,6 +10,8 @@ const M := preload("res://scripts/models.gd")
 const K := preload("res://scripts/model_kit.gd")
 const WALL_PIECE := 8.0  # length of the wall model, meters
 const WALL_HEIGHT := 3.6
+## Every wind turbine faces the same way, into the map's wind.
+const WIND_YAW := 0.0
 const LANE_GAP := 1.3  # meters between parallel conveyor lines
 # Add-on numbers match game_core::upgrades::Addon.
 const ADDON_CONCERTINA := 1
@@ -236,6 +238,8 @@ func _create(id: int, r: Dictionary, battle: Battle) -> void:
 			if Battle.weapon_range(r.kind).y > 0.0:
 				_guns[id] = mi
 				mi.rotation.y = -float(r.aim) - PI / 2.0
+			elif r.kind == "wind_turbine":
+				mi.rotation.y = -WIND_YAW - PI / 2.0
 			else:
 				mi.rotation.y = -float(r.yaw) - PI / 2.0 if r.kind != "core" else 0.0
 
