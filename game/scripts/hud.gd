@@ -48,6 +48,7 @@ const TAGS := {
 	12: ["OUT OF REACH", Color(1.0, 0.75, 0.2)],
 	13: ["LOW POWER", Color(1.0, 0.45, 0.35)],
 	14: ["NO ROUTE OUT", Color(1.0, 0.45, 0.35)],
+	15: ["WAITING", Color(0.7, 0.7, 0.7)],
 }
 const SITE_TAGS := {
 	1: ["SELF-SUSTAINING", Color(0.45, 1.0, 0.5)],
@@ -135,8 +136,6 @@ func _process(_delta: float) -> void:
 		match String(s.get("victory", "extraction")):
 			"conquest":
 				why = "Conquest: every Hive nest destroyed."
-			"stability":
-				why = "Stability: %d waves held in a row with ammunition to spare. The colony is self-sustaining." % int(s.stable_waves)
 		_victory_label.text = why + "\n\nPress R to play again, Esc to keep playing."
 		_victory.visible = won
 		_victory.position = (size - _victory.size) * 0.5
@@ -231,9 +230,7 @@ func _draw_top(font: Font, s: Dictionary) -> void:
 		wave += "    DEBUG MODE"
 	var goal := ""
 	if int(s.get("nests_total", 0)) > 0:
-		goal = "Nests %d/%d standing    Stable %d/%d waves (lost %d/%d, ammunition %s)" % [
-			int(s.nests_left), int(s.nests_total), int(s.stable_streak), int(s.stable_waves),
-			int(s.stable_lost), int(s.stable_losses_max), "keeps up" if bool(s.stable_ammo_ok) else "short"]
+		goal = "Nests %d/%d standing" % [int(s.nests_left), int(s.nests_total)]
 	var y := resources.bottom + 4.0
 	var box_w := maxf(font.get_string_size(wave, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x,
 		font.get_string_size(goal, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x) + 18.0
@@ -370,6 +367,8 @@ func _draw_panel(font: Font) -> void:
 		lines.append("%d selected: orders go to all" % inspect_group.size())
 	if not r.built:
 		lines.append("Under construction %d%%" % roundi(float(r.progress) * 100.0))
+		if r.kind in ["conveyor", "hub"] and int(r.status) == 1:
+			lines.append("Worker present: builds faster" if r.helped else "No worker near: builds slower")
 	lines.append("HP %d%%" % roundi(float(r.hp) * 100.0))
 	var st: int = r.status
 	if st != 0:

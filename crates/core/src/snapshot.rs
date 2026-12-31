@@ -62,6 +62,10 @@ pub struct StructView {
     pub built: bool,
     /// Construction progress, 0 to 1.
     pub progress: f32,
+    /// Conveyor sites: built from the end toward the start. Conveyor and
+    /// hub sites: a worker stands by.
+    pub from_end: bool,
+    pub helped: bool,
     pub status: Status,
     /// Magazine fill, 0 to 1 (guns).
     pub mag: f32,
@@ -147,6 +151,8 @@ impl StructView {
             on_wall: s.on_wall,
             built: e.built,
             progress: e.progress(),
+            from_end: e.from_end,
+            helped: e.helped,
             status: e.status,
             mag: s.kind.weapon().map_or(0.0, |w| {
                 if magazine(w) > 0.0 {
@@ -296,13 +302,6 @@ pub struct Snapshot {
     /// stand.
     pub nests: Vec<[f32; 3]>,
     pub nests_left: u32,
-    /// Stability: waves held in a row, structures lost and whether
-    /// ammunition keeps up since the last ended wave, why the last wave did
-    /// not count (1 losses, 2 ammunition, 3 both).
-    pub stable_streak: u32,
-    pub stable_lost: u32,
-    pub stable_ammo_ok: bool,
-    pub stable_fail: u8,
     /// Production over the last minute and since landing (see
     /// `economy::Prod`).
     pub prod_minute: [f32; PROD_STATS],
@@ -489,10 +488,6 @@ impl Snapshot {
             report: world.report.clone(),
             nests: world.nest_states(),
             nests_left: world.nests_left(),
-            stable_streak: world.stability.streak,
-            stable_lost: world.stability_window().0,
-            stable_ammo_ok: world.stability_window().1,
-            stable_fail: world.stability.last_fail,
             prod_minute: world.prod.last_minute(),
             prod_total: world.prod.total,
             prod_history: world.prod.minutes.iter().flatten().copied().collect(),

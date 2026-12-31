@@ -97,8 +97,6 @@ pub fn react(mult: f32, score: f32, r: Reaction) -> f32 {
 #[derive(Clone, Debug)]
 struct WaveRecord {
     id: u32,
-    /// Which of its node's waves it is, from 1 (see [`Sentry::open`]).
-    round: u32,
     /// Distance from the Core it launched at.
     spawn_dist: f32,
     launched_tick: u64,
@@ -117,8 +115,6 @@ pub struct Sentry {
     /// Score of the last wave that ended, and how many have ended.
     pub last_score: Option<f32>,
     pub scored: u32,
-    /// Rounds of the waves scored and not yet taken by [`Sentry::take_round`].
-    scored_rounds: Vec<u32>,
     records: Vec<WaveRecord>,
     next_id: u32,
 }
@@ -130,7 +126,6 @@ impl Default for Sentry {
             mult: 1.0,
             last_score: None,
             scored: 0,
-            scored_rounds: Vec::new(),
             records: Vec::new(),
             next_id: 0,
         }
@@ -139,13 +134,11 @@ impl Default for Sentry {
 
 impl Sentry {
     /// Starts tracking a wave launched `spawn_dist` from the Core; its
-    /// units carry the returned id. `round` is its number at its node, from
-    /// 1: the nests' first waves are round 1, their second round 2.
-    pub fn open(&mut self, spawn_dist: f32, tick: u64, round: u32) -> u32 {
+    /// units carry the returned id.
+    pub fn open(&mut self, spawn_dist: f32, tick: u64) -> u32 {
         self.next_id += 1;
         self.records.push(WaveRecord {
             id: self.next_id,
-            round,
             spawn_dist: spawn_dist.max(1.0),
             launched_tick: tick,
             timeout: (WAVE_TIMEOUT_S * TICK_HZ as f32) as u64,
@@ -176,24 +169,6 @@ impl Sentry {
             r.gone += 1;
             r.progress += (1.0 - nearest / r.spawn_dist).clamp(0.0, 1.0);
         }
-    }
-
-    /// Whether a wave of `round` or an earlier one is still being fought.
-    pub fn fighting(&self, round: u32) -> bool {
-        self.records.iter().any(|r| r.round <= round)
-    }
-
-    /// Whether any wave of `round` was scored; forgets it.
-    pub fn take_round(&mut self, round: u32) -> bool {
-        let n = self.scored_rounds.len();
-        self.scored_rounds.retain(|r| *r != round);
-        self.scored_rounds.len() < n
-    }
-
-    /// Records a wave of `round` as scored.
-    pub(crate) fn score_round(&mut self, round: u32) {
-        self.scored += 1;
-        self.scored_rounds.push(round);
     }
 
     pub fn set_difficulty(&mut self, d: Difficulty) {
@@ -243,7 +218,7 @@ impl World {
             let s = &mut self.sentry;
             s.mult = react(s.mult, score, s.difficulty.reaction());
             s.last_score = Some(score);
-            s.score_round(r.round);
+            s.scored += 1;
             self.wave_scored(r.launched_tick, score);
         }
         self.spawner.sentry_mult = self.sentry.mult;
@@ -283,7 +258,7 @@ mod tests {
             .unwrap();
         w.update_fields();
         // A wave killed where it spawned.
-        let id = w.sentry.open(100.0, w.tick, 1);
+        let id = w.sentry.open(100.0, w.tick);
         w.spawn_group_tagged(UnitKind::Drone, V2::new(100.0, 0.0), 10, 3.0, id);
         for i in 0..w.units.len() {
             w.units.hp[i] = 0.0;
@@ -296,7 +271,7 @@ mod tests {
         // A wave that reaches the Core: no guns, so it lives to time out
         // next to it.
         let before = w.sentry.mult;
-        let id = w.sentry.open(60.0, w.tick, 2);
+        let id = w.sentry.open(60.0, w.tick);
         w.spawn_group_tagged(UnitKind::Drone, V2::new(60.0, 0.0), 10, 3.0, id);
         w.apply(&Command::SetSpawning(false));
         for _ in 0..(WAVE_TIMEOUT_S as usize + 1) * TICK_HZ as usize {

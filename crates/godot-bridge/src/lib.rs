@@ -57,7 +57,7 @@ impl Battle {
     const INSTANCE_FLOATS: i64 = INSTANCE_FLOATS as i64;
     /// Floats per structure in `structures`.
     #[constant]
-    const STRUCT_FLOATS: i64 = 50;
+    const STRUCT_FLOATS: i64 = 51;
     /// Floats per blueprint piece (see `copy_blueprint`).
     #[constant]
     const PIECE_FLOATS: i64 = game_core::blueprint::PIECE_FLOATS as i64;
@@ -1159,7 +1159,8 @@ impl Battle {
     /// loaded ammunition, items per minute on a conveyor's ammunition
     /// line, the most one line can carry, the share of time the
     /// ammunition line and the resource line were backed up,
-    /// and the MW it uses.
+    /// the MW it uses, and for sites 1 if a conveyor is built from its end
+    /// + 2 if a worker speeds the conveyor or hub up.
     #[func]
     fn structures(&self) -> PackedFloat32Array {
         let Some(s) = &self.snap else {
@@ -1220,6 +1221,7 @@ impl Battle {
                 v.stall[LINE_AMMO],
                 v.stall[LINE_RES],
                 v.mw,
+                (u8::from(v.from_end) + 2 * u8::from(v.helped)) as f32,
             ]);
         }
         PackedFloat32Array::from(&out[..])
@@ -1909,12 +1911,6 @@ impl Battle {
             "victory" => s.victory.name(),
             "nests_left" => s.nests_left as i64,
             "nests_total" => s.nests.len() as i64,
-            "stable_streak" => s.stable_streak as i64,
-            "stable_waves" => game_core::tuning::get().stable_waves as i64,
-            "stable_lost" => s.stable_lost as i64,
-            "stable_losses_max" => game_core::tuning::get().stable_losses as i64,
-            "stable_ammo_ok" => s.stable_ammo_ok,
-            "stable_fail" => s.stable_fail as i64,
             "prod_minute" => &PackedFloat32Array::from(&s.prod_minute[..]).to_variant(),
             "prod_total" => &PackedFloat32Array::from(&s.prod_total[..]).to_variant(),
             "prod_history" => &PackedFloat32Array::from(&s.prod_history[..]).to_variant(),
@@ -2175,6 +2171,7 @@ impl Battle {
             12 => "out of supply reach",
             13 => "short of power",
             14 => "no route out",
+            15 => "waiting for the network",
             _ => "",
         }
         .into()
@@ -2184,7 +2181,7 @@ impl Battle {
     #[func]
     fn status_help(status: i64) -> GString {
         match status {
-            1 => "Building from the builder kit.",
+            1 => "Under construction. Ore comes from the Core or a depot in reach.",
             2 => "Waiting for a worker to bring the builder kit from the Core or a depot.",
             3 => "The Core's store is out of ore. Mine more ore or cancel the build queue.",
             4 => "The magazine is empty, so the gun cannot fire. Connect a conveyor from a munitions plant or build a stocked depot within reach.",
@@ -2198,6 +2195,7 @@ impl Battle {
             12 => "Neither the Core nor a depot is in reach to build from. Build a depot nearby, connected by conveyor.",
             13 => "The colony uses more megawatts than it generates. Build power plants or demolish other powered buildings.",
             14 => "Its output store is full and no conveyor leaving it carries its output to anything that takes it. Connect a conveyor from it to the Core, a hub, or a building that uses that item (ore and crystals to the Core or a plant, ammunition to guns or a depot).",
+            15 => "Conveyors and hubs are built outward from the finished network. This one starts when the network reaches it.",
             _ => "",
         }
         .into()

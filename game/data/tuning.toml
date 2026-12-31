@@ -8,10 +8,6 @@
 [rules]
 # Ore held in the Core's store at once to win by Extraction.
 extraction_target = 10000
-# Waves held in a row to win by Stability (all nests' waves count as one).
-stable_waves = 5
-# Most structures (not conveyors) lost in a wave that still counts as held.
-stable_losses = 2
 
 # How the Hive answers waves that are beaten back. Each wave adds how far
 # out it was stopped (1 at its nest, 0 at the Core, shared between the nests);
@@ -30,6 +26,10 @@ trench_ore_per_m = 2
 mine_ore = 10
 laser_mine_ore = 30
 arc_mine_ore = 20
+# Meters of conveyor built per second with no worker near, and how many
+# times faster conveyors and hubs build with one (1 or more).
+conveyor_build_speed = 4
+worker_build_factor = 3
 # Items a second a turret passes on, on its ammunition line and on its
 # resource line, by turret size. A plain conveyor line carries 4,
 # 7.5 with full power.

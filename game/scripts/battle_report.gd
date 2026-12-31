@@ -147,8 +147,6 @@ func _headline() -> String:
 	match String(_r.victory):
 		"conquest":
 			return "Victory by Conquest"
-		"stability":
-			return "Victory by Stability"
 		"extraction":
 			return "Victory by Extraction"
 	return "Battle report so far"
