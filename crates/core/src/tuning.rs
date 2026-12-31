@@ -62,7 +62,7 @@ pub struct Tuning {
     pub arc_mine_ore: f32,
     /// Items a second a small, medium and large turret passes on per line.
     pub turret_line_rate: [f32; 3],
-    /// Ore held in the Core's store at once for the Extraction victory.
+    /// Ore quota of maps whose mission file sets none (`World::quota`).
     pub extraction_target: f32,
 }
 
@@ -113,7 +113,7 @@ impl Tuning {
              # current value against a new maximum.\n\n",
         );
         s += "[rules]\n";
-        s += "# Ore held in the Core's store at once to win by Extraction.\n";
+        s += "# Ore quota of maps whose mission file sets none (generated maps).\n";
         s += &format!("extraction_target = {}\n\n", self.extraction_target);
         s +=
             "[lines]\n# Ore per meter of walls, conveyors and trenches; ore per mine in a field.\n";

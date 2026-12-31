@@ -285,9 +285,11 @@ pub struct Snapshot {
     pub waves_sent: u32,
     /// Guns with an order other than free fire.
     pub fire_orders: Vec<(u32, FireOrder)>,
-    /// The Core's store reached the extraction target.
+    /// See `World::won`, `World::quota` and `World::can_leave`.
     pub won: bool,
-    pub extraction_target: f32,
+    pub quota: f32,
+    pub can_leave: bool,
+    pub settled: Option<crate::victory::Settlement>,
     /// How it was won (see `victory::Victory`).
     pub victory: crate::victory::Victory,
     /// The battle report so far.
@@ -467,7 +469,9 @@ impl Snapshot {
                 .map(|s| (s.id, s.fire.clone()))
                 .collect(),
             won: world.won,
-            extraction_target: crate::tuning::get().extraction_target,
+            quota: world.quota(),
+            can_leave: world.can_leave(),
+            settled: world.settled,
             victory: world.victory,
             report: world.report.clone(),
             nests: world.nest_states(),

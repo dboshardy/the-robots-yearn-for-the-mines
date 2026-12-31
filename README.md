@@ -71,7 +71,7 @@ Other targets: `make help`. The ones you will use most:
 `game/data/tuning.toml` holds the numbers a designer changes without a
 rebuild (`crates/core/src/tuning.rs`):
 
-- `[rules]`: ore for the Extraction victory.
+- `[rules]`: ore quota of maps whose mission file sets none.
 - `[lines]`: ore per meter of walls, conveyors and trenches; ore per mine;
   meters of conveyor built per second without a worker
   (`conveyor_build_speed`) and how many times faster conveyors and hubs build
@@ -102,8 +102,8 @@ another file. To write the file again from the values in code:
 
 A launch with no arguments opens the title menu over the map: First landing
 (the mission file below), Tutorial, Random map (a new seed), Quit. Esc or F10
-during a battle pauses it and opens the pause menu: Resume, Restart, Main
-menu, Quit. Any launch argument skips the title menu.
+during a battle pauses it and opens the pause menu: Resume, Leave (once the
+battle is won), Restart, Main menu, Quit. Any launch argument skips the title menu.
 
 The Tutorial plays `game/data/missions/tutorial.toml`: the first mission's
 map, landing at the canyon site, 2,500 ore, two nests, 8 minutes to the first
@@ -132,8 +132,9 @@ restart; it is not reloaded while playing.
   `temperate_forest`, `rainforest`, `desert`, `tundra` or `glacier`;
   missing: from the seed), `craters` (`none`, `light`, `medium` or `heavy`;
   missing: the biome's default), `water` (percent of the ground under
-  water, 0 to 40; missing: the biome's default). The tutorial and the first
-  mission are `cratered`.
+  water, 0 to 40; missing: the biome's default), `quota` (ore the landlord
+  takes; missing: `extraction_target` in the tuning file). The tutorial and
+  the first mission are `cratered` with a quota of 10,000.
 - `[start]`: ore in the Core's store, crew and walkers that land.
 - `[hive]`: seconds to the first wave and between waves, jitter; wave sizes
   and when breachers, warriors and tunnelers join (these two apply only
@@ -152,17 +153,22 @@ battle starts from a random seed and a panel at the top lists the errors.
 ## Rules
 
 - Win, whichever comes first (`crates/core/src/victory.rs`):
-  - Extraction: hold 10,000 ore in the Core's store at once
-    (`EXTRACTION_TARGET` in `crates/core/src/map.rs`). Each landing site's
-    major vein holds three times that. Ore spent on building does not count.
+  - Quota: hold the map's ore quota in the Core's store at once (`quota` in
+    the mission file, 10,000 by default). Each landing site's major vein
+    holds 30,000. Ore spent on building does not count.
   - Conquest: destroy every Hive nest. A nest (6,000 HP) stands on each
     spawn node from landing; guns and units fire on it like any Hive unit.
     A destroyed nest's node stops spawning. The console's Hive kill spares
     nests.
   - Holding out against waves does not win.
+  - A won battle pauses and offers two choices. Leave: the landlord takes
+    the quota, the ore above it is kept, and the battle ends. Keep mining:
+    the battle goes on, waves still grow, and Leave is in the pause menu.
+    Ore can still be spent; if the store holds less than the quota on
+    leaving, the landlord takes what there is. What is kept has no use until there is a campaign.
   - The top-left panel shows the ore held and the nests standing.
-- Lose: the Core is destroyed.
-- Battle report (F7; opens on its own when the battle ends;
+- Lose: the Core is destroyed, also after the quota was met.
+- Battle report (F7; opens on its own when the player leaves or the Core falls;
   `crates/core/src/report.rs`, `game/scripts/battle_report.gd`):
   - Outcome, time since landing, wave reached.
   - Curves sampled every 10 s (after 720 samples, every other one is
@@ -271,7 +277,7 @@ battle starts from a random seed and a panel at the top lists the errors.
   downstream.
 - Resource cells (top left, `game/scripts/resource_bar.gd`): ore, crystals,
   ammunition and power, each with the amount and its change over the last
-  minute (power: MW free). Bars: ore toward the extraction target, rounds of
+  minute (power: MW free). Bars: ore toward the quota, rounds of
   magazine space, MW used of supply. Ammunition turns yellow below 50% and
   red below 25%. Hover a cell for details.
 - Production panel (P): last minute and total per statistic, a bar per
@@ -575,7 +581,7 @@ Past about 200 m of camera distance, flat icons fade in over the models
 | Space | move the camera to the latest alert |
 | P | production statistics: last minute, since landing, per minute over the last 30 minutes, and capacity of what is built |
 | F8 | debug mode: endless resources, instant construction |
-| R (after defeat or victory) | restart |
+| R (after defeat or leaving) | restart |
 | `` ` `` | debug console |
 | F3 | performance overlay and key help (hidden at start; `--overlay` shows it) |
 | F6 | wave curve editor |

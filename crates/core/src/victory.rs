@@ -1,5 +1,7 @@
-//! How a battle is won: extraction (hold the ore target) or conquest
-//! (destroy every Hive nest).
+//! How a battle is won: extraction (hold the map's ore quota) or conquest
+//! (destroy every Hive nest). A won battle goes on until the player leaves
+//! ([`World::leave`]) or the Core falls. On leaving, the landlord takes the
+//! quota from the Core's store and the player keeps the rest.
 //!
 //! Nests are Hive units of kind [`UnitKind::Nest`] placed on the spawn
 //! nodes at landing. A destroyed nest's node stops spawning.
@@ -27,7 +29,44 @@ impl Victory {
     }
 }
 
+/// What became of the ore in the Core's store when the player left.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Settlement {
+    /// Ore the landlord took: the quota, or all there was if less.
+    pub delivered: f32,
+    /// Ore left for the player.
+    pub kept: f32,
+}
+
 impl World {
+    /// Ore this map has to deliver.
+    pub fn quota(&self) -> f32 {
+        self.mission
+            .quota
+            .unwrap_or_else(|| crate::tuning::get().extraction_target)
+    }
+
+    /// Whether the player may leave now: any time after the battle is won.
+    /// Ore can be spent after the quota was met, so the store may hold less.
+    pub fn can_leave(&self) -> bool {
+        self.won && !self.defeated && self.settled.is_none()
+    }
+
+    /// Ends a won battle and settles the ore. The world stands still from
+    /// then on.
+    pub(crate) fn leave(&mut self) {
+        if !self.can_leave() {
+            return;
+        }
+        let delivered = self.bank.ore.min(self.quota());
+        self.settled = Some(Settlement {
+            delivered,
+            kept: self.bank.ore - delivered,
+        });
+        // The last sample and the end time.
+        self.report_step();
+    }
+
     /// Puts a nest on every spawn node (at landing).
     pub(crate) fn place_nests(&mut self) {
         self.nests.clear();
@@ -122,6 +161,55 @@ mod tests {
         w.apply(&Command::Land(0));
         w.apply(&Command::SetSpawning(false));
         w
+    }
+
+    #[test]
+    fn leaving_takes_the_quota_and_keeps_the_rest() {
+        let mut w = landed();
+        w.mission.quota = Some(5_000.0);
+        w.bank.ore = 5_200.0;
+        w.apply(&Command::Leave);
+        assert_eq!(w.settled, None, "not won yet");
+        run(&mut w, 0.1);
+        assert_eq!(w.victory, Victory::Extraction);
+        assert_eq!(w.report.end_tick, None, "still playing");
+        w.bank.ore = 7_500.0;
+        w.apply(&Command::Leave);
+        let done = Settlement {
+            delivered: 5_000.0,
+            kept: 2_500.0,
+        };
+        assert_eq!(w.settled, Some(done));
+        assert!(w.report.end_tick.is_some());
+        // Nothing moves any more.
+        let end = w.report.end_tick;
+        run(&mut w, 1.0);
+        w.apply(&Command::Leave);
+        assert_eq!((w.bank.ore, w.settled), (7_500.0, Some(done)));
+        assert_eq!(w.report.end_tick, end);
+    }
+
+    #[test]
+    fn leaving_short_of_the_quota_keeps_nothing() {
+        let mut w = landed();
+        w.win(Victory::Conquest);
+        w.bank.ore = 300.0;
+        w.apply(&Command::Leave);
+        let s = w.settled.unwrap();
+        assert_eq!((s.delivered, s.kept), (300.0, 0.0));
+    }
+
+    #[test]
+    fn a_core_lost_after_the_quota_is_a_defeat() {
+        let mut w = landed();
+        w.bank.ore = w.quota();
+        run(&mut w, 0.1);
+        assert!(w.can_leave());
+        let core = w.core_id.unwrap();
+        w.structures[core as usize].as_mut().unwrap().hp = 0.0;
+        run(&mut w, 0.1);
+        assert!(w.defeated && !w.can_leave());
+        assert!(w.report.end_tick.is_some());
     }
 
     #[test]

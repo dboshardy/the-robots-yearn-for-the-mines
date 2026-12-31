@@ -16,6 +16,10 @@ seed = 7
 # (missing: from the seed). Craters: none, light, medium or heavy
 # (missing: the biome's default).
 biome = "cratered"
+# Ore the landlord takes. Held in the Core at once, it wins the battle; ore
+# above it is the player's on leaving. Missing: extraction_target in
+# tuning.toml.
+quota = 10000
 # 0: the player picks a landing site; 1 to 4: land there at once.
 site = 0
 # Difficulty, escalation and the wave curve are set in the wave editor (F6)

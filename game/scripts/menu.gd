@@ -1,7 +1,8 @@
 extends Control
-## Title menu (at launch) and pause menu (Esc or F10 during a battle).
+## Title menu (at launch), pause menu (Esc or F10 during a battle) and the
+## choice to leave or keep mining (when the battle is won).
 ## The battle is paused while the menu is open. `picked` names the button:
-## mission, tutorial, random, resume, restart, title, quit.
+## mission, tutorial, random, resume, leave, restart, title, quit.
 
 signal picked(action: String)
 
@@ -52,7 +53,7 @@ func _ready() -> void:
 	visible = false
 
 
-## Opens the menu in `title` or `pause` mode and pauses the battle.
+## Opens the menu in `title`, `pause` or `won` mode and pauses the battle.
 func open(as_mode: String) -> void:
 	mode = as_mode
 	for c in _buttons.get_children():
@@ -60,19 +61,32 @@ func open(as_mode: String) -> void:
 	if mode == "title":
 		_title.text = "The Robots Yearn for the Mines"
 		_sub.text = "Land a mining colony, build a defense, and hold out against the Hive."
-		_add("First landing", "The first mission: pick a landing site and win by Extraction or Conquest.", "mission")
+		_add("First landing", "The first mission: pick a landing site, then meet the ore quota or destroy every Hive nest.", "mission")
 		_add("Tutorial", "A guided battle with a long build time and small waves.", "tutorial")
 		_add("Random map", "A map from a random seed.", "random")
 		_add("Quit", "", "quit")
+	elif mode == "won":
+		var s := battle.stats()
+		var conquest := String(s.victory) == "conquest"
+		_title.text = "Conquest" if conquest else "Quota met"
+		_sub.text = ("Every Hive nest is destroyed." if conquest else "The Core holds the %s ore the landlord takes." % ResourceBar.num(float(s.quota))) \
+			+ " Leave now, or keep mining: ore above the quota is yours when you leave. If the Core falls, you lose it all."
+		# First, so a key pressed as the menu opens does not leave.
+		_add("Keep mining", "Leave later from the pause menu (Esc or F10).", "resume")
+		_add_leave(s)
 	else:
 		_title.text = "Paused"
 		var name := battle.mission_name() if battle else ""
 		_sub.text = name if name != "" else "Seed %d" % (battle.seed() if battle else 0)
 		_add("Resume", "Esc", "resume")
+		var s := battle.stats() if battle else {}
+		if not s.is_empty() and bool(s.can_leave):
+			_add_leave(s)
 		_add("Restart", "Start this battle again from the landing.", "restart")
 		_add("Main menu", "", "title")
 		_add("Quit", "", "quit")
 	visible = true
+	move_to_front()
 	if battle:
 		battle.set_paused(true)
 	(_buttons.get_child(0) as Button).call_deferred("grab_focus")
@@ -84,6 +98,12 @@ func close() -> void:
 		battle.set_paused(false)
 
 
+func _add_leave(s: Dictionary) -> void:
+	var over := maxf(float(s.ore) - float(s.quota), 0.0)
+	var hint := "The landlord takes %s ore." % ResourceBar.num(floorf(minf(float(s.ore), float(s.quota))))
+	_add("Leave with %s ore" % ResourceBar.num(floorf(over)), hint, "leave")
+
+
 func _add(text: String, hint: String, action: String) -> void:
 	var b := Button.new()
 	b.text = text
@@ -92,7 +112,7 @@ func _add(text: String, hint: String, action: String) -> void:
 	b.add_theme_font_size_override("font_size", 18)
 	b.pressed.connect(func() -> void: _pick(action))
 	_buttons.add_child(b)
-	if hint != "" and mode == "title":
+	if hint != "" and mode in ["title", "won"]:
 		var l := Label.new()
 		l.text = hint
 		l.add_theme_font_size_override("font_size", 12)
@@ -102,7 +122,7 @@ func _add(text: String, hint: String, action: String) -> void:
 
 
 func _pick(action: String) -> void:
-	if action in ["resume", "mission"]:
+	if action in ["resume", "mission", "leave"]:
 		close()
 	picked.emit(action)
 
@@ -111,7 +131,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	var k := event as InputEventKey
 	if not (k and k.pressed and not k.echo):
 		return
-	if visible and mode == "pause" and (k.keycode == KEY_ESCAPE or k.keycode == KEY_F10):
+	if visible and mode in ["pause", "won"] and (k.keycode == KEY_ESCAPE or k.keycode == KEY_F10):
 		close()
 		get_viewport().set_input_as_handled()
 	elif visible:

@@ -3,7 +3,7 @@ extends Control
 ## Resource cells (ResourceBar) and Hive countdown, Core HP bar, HP and construction bars
 ## and status tags over structures, the build bar, the landing site picker,
 ## the panel for a selected structure, the selection panel and command
-## card, production statistics (P), and the defeat and victory screens.
+## card, production statistics (P), and the end screens (Core lost, or left).
 
 signal restart_requested
 
@@ -88,8 +88,7 @@ var resources := ResourceBar.new()
 ## below it.
 var top_end := 0.0
 var _defeat: PanelContainer
-var _victory: PanelContainer
-var _victory_label: Label
+var _left: PanelContainer
 
 
 func _ready() -> void:
@@ -97,8 +96,7 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(resources)
 	_defeat = _screen("The Core has fallen.\n\nPress R to restart.", Color(1.0, 0.55, 0.5))
-	_victory = _screen("", Color(0.55, 1.0, 0.6))
-	_victory_label = _victory.get_child(0)
+	_left = _screen("You have left the map.\n\nPress R to play again, F7 for the report.", Color(0.55, 1.0, 0.6))
 
 
 func _screen(text: String, color: Color) -> PanelContainer:
@@ -129,28 +127,18 @@ func _process(_delta: float) -> void:
 	if defeated != _defeat.visible:
 		_defeat.visible = defeated
 		_defeat.position = (size - _defeat.size) * 0.5
-	var won: bool = not s.is_empty() and bool(s.won) and not defeated and not covered \
-		and not _victory.has_meta("dismissed")
-	if won != _victory.visible:
-		var why := "Extraction target reached: %d ore held." % int(s.extraction_target)
-		match String(s.get("victory", "extraction")):
-			"conquest":
-				why = "Conquest: every Hive nest destroyed."
-		_victory_label.text = why + "\n\nPress R to play again, Esc to keep playing."
-		_victory.visible = won
-		_victory.position = (size - _victory.size) * 0.5
+	var left: bool = not s.is_empty() and bool(s.left) and not covered
+	if left != _left.visible:
+		_left.visible = left
+		_left.position = (size - _left.size) * 0.5
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	var k := event as InputEventKey
 	if not (k and k.pressed and not k.echo):
 		return
-	if k.keycode == KEY_R and (_defeat.visible or _victory.visible):
+	if k.keycode == KEY_R and (_defeat.visible or _left.visible):
 		restart_requested.emit()
-		get_viewport().set_input_as_handled()
-	elif k.keycode == KEY_ESCAPE and _victory.visible:
-		_victory.visible = false
-		_victory.set_meta("dismissed", true)
 		get_viewport().set_input_as_handled()
 
 
@@ -227,6 +215,10 @@ func _draw_top(font: Font, s: Dictionary) -> void:
 	var goal := ""
 	if int(s.get("nests_total", 0)) > 0:
 		goal = "Nests %d/%d standing" % [int(s.nests_left), int(s.nests_total)]
+	if bool(s.won) and not bool(s.left):
+		var over := float(s.ore) - float(s.quota)
+		var done := "Conquest" if String(s.victory) == "conquest" else "Quota met"
+		goal = "%s: leave with %s ore from the pause menu (F10)    %s" % [done, ResourceBar.num(floorf(maxf(over, 0.0))), goal]
 	var y := resources.bottom + 4.0
 	var box_w := maxf(font.get_string_size(wave, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x,
 		font.get_string_size(goal, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x) + 18.0
@@ -250,7 +242,7 @@ func _draw_site_picker(font: Font) -> void:
 	var h := 64.0 + sites.size() * 58.0
 	var r := Rect2(Vector2(size.x - w - 14, 14), Vector2(w, h))
 	draw_rect(r, Color(0, 0, 0, 0.72))
-	draw_string(font, r.position + Vector2(16, 28), "Choose a landing site: click a marker or press 1-%d" % sites.size(),
+	draw_string(font, r.position + Vector2(16, 28), "Choose a landing site: click a marker or press 1-%d.  Quota: %s ore" % [sites.size(), ResourceBar.num(float(battle.stats().quota))],
 		HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(0.6, 1.0, 0.7))
 	var mission := battle.mission_name()
 	var hint := "%s.  The red area is where the Hive comes from." % _biome_text()
