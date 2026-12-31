@@ -601,7 +601,10 @@ func _field_ghost(a: Vector2, p: Vector2) -> void:
 func _belt_ghost(plan: Dictionary) -> void:
 	var a := Vector2(plan.ax, plan.az)
 	var b := Vector2(plan.bx, plan.bz)
-	_add_belt(a, b, _link_mat if plan.ok else _bad_mat)
+	# Square out of each port: the run may turn at up to two corners.
+	var pts: PackedFloat32Array = plan.get("points", PackedFloat32Array([a.x, a.y, b.x, b.y]))
+	for k in range(0, pts.size() - 2, 2):
+		_add_belt(Vector2(pts[k], pts[k + 1]), Vector2(pts[k + 2], pts[k + 3]), _link_mat if plan.ok else _bad_mat)
 	# The ports the ends attach to.
 	_add_marker(a, _link_mat if plan.ok else _bad_mat)
 	_add_marker(b, _link_mat if plan.ok else _bad_mat)
