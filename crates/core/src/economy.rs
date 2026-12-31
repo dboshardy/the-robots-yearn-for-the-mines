@@ -285,6 +285,9 @@ pub enum Status {
     OutOfReach = 12,
     /// The colony is short of power: it works slowly or not at all.
     NoPower = 13,
+    /// Output is full and no conveyor leaving carries it to anything that
+    /// takes it.
+    NoRoute = 14,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -580,18 +583,19 @@ fn node_at(views: &[StructView], p: V2) -> Option<&StructView> {
 }
 
 /// The port on a node's footprint edge where a conveyor toward `toward`
-/// attaches: on the side facing it, at the middle or a quarter from either
-/// corner, whichever free slot lies closest to the straight line. A slot is
-/// taken when another conveyor already ends within 0.75 m of it.
-pub fn port_point(views: &[StructView], kind: StructKind, center: V2, toward: V2) -> V2 {
+/// attaches. Each side has three slots: the middle and a quarter from
+/// either corner. The side facing `toward` comes first, then the two beside
+/// it, then the back; on a side, the free slot closest to the straight
+/// line wins. A slot is taken when another conveyor already ends within
+/// 0.75 m of it. None when every slot is taken.
+pub fn port_point(views: &[StructView], kind: StructKind, center: V2, toward: V2) -> Option<V2> {
+    port_slots(views, kind, center, toward).into_iter().next()
+}
+
+/// Every free port slot, best first (see [`port_point`]).
+fn port_slots(views: &[StructView], kind: StructKind, center: V2, toward: V2) -> Vec<V2> {
     let h = half_side(kind);
     let d = toward - center;
-    let (normal, along) = if d.x.abs() >= d.y.abs() {
-        (V2::new(d.x.signum() * h, 0.0), V2::new(0.0, 1.0))
-    } else {
-        (V2::new(0.0, d.y.signum() * h), V2::new(1.0, 0.0))
-    };
-    let mid = center + normal;
     let taken = |p: V2| {
         views.iter().any(|v| {
             v.kind == StructKind::Conveyor
@@ -599,30 +603,115 @@ pub fn port_point(views: &[StructView], kind: StructKind, center: V2, toward: V2
                     || V2::new(v.b[0], v.b[1]).dist(p) < 0.75)
         })
     };
-    // Where the straight line from the center crosses this side.
-    let t = if along.x != 0.0 {
-        if d.y.abs() > 1e-4 {
-            d.x * (h / d.y.abs())
+    let mut sides = [
+        V2::new(1.0, 0.0),
+        V2::new(-1.0, 0.0),
+        V2::new(0.0, 1.0),
+        V2::new(0.0, -1.0),
+    ];
+    sides.sort_by(|x, y| y.dot(d).total_cmp(&x.dot(d)));
+    let mut out = Vec::new();
+    for n in sides {
+        let along = V2::new(-n.y, n.x);
+        // Where the straight line from the center crosses this side.
+        let facing = n.dot(d);
+        let t = if facing > 1e-4 {
+            along.dot(d) * (h / facing)
         } else {
             0.0
-        }
-    } else if d.x.abs() > 1e-4 {
-        d.y * (h / d.x.abs())
+        };
+        let mut side: Vec<(f32, V2)> = [-0.5f32, 0.0, 0.5]
+            .into_iter()
+            .map(|k| ((k * h - t).abs(), center + n * h + along * (k * h)))
+            .filter(|&(_, p)| !taken(p))
+            .collect();
+        side.sort_by(|x, y| x.0.total_cmp(&y.0));
+        out.extend(side.into_iter().map(|(_, p)| p));
+    }
+    out
+}
+
+/// Straight run out of a port before a conveyor may turn, meters.
+pub const PORT_STUB: f32 = 3.0;
+
+/// Outward normal of the footprint side a port point lies on.
+fn port_normal(center: V2, port: V2) -> V2 {
+    let d = port - center;
+    if d.x.abs() >= d.y.abs() {
+        V2::new(d.x.signum(), 0.0)
     } else {
-        0.0
+        V2::new(0.0, d.y.signum())
+    }
+}
+
+/// A conveyor between `a` and `b` laid so that it enters and leaves every
+/// building port at 90 degrees: a straight stub out of each port, then a
+/// straight run between the stubs. One piece when the line already meets
+/// its ports square; up to three chained conveyors otherwise.
+pub fn plan_route(
+    t: &Terrain,
+    cell_kind: &[u8],
+    views: &[StructView],
+    a: V2,
+    b: V2,
+) -> Result<Vec<BeltPlan>, PlaceError> {
+    let p = plan_belt(t, cell_kind, views, a, b)?;
+    let node = |l: Link| match l {
+        Link::Node(id) => views
+            .iter()
+            .find(|v| v.id == id)
+            .map(|v| (V2::new(v.pos[0], v.pos[2]), v.kind)),
+        _ => None,
     };
-    let mut best: Option<(f32, V2)> = None;
-    for k in [-0.5f32, 0.0, 0.5] {
-        let p = mid + along * (k * h);
-        if taken(p) {
-            continue;
-        }
-        let off = (k * h - t).abs();
-        if best.is_none_or(|(o, _)| off < o) {
-            best = Some((off, p));
+    let (na, nb) = (node(p.from), node(p.to));
+    let (pa, mut pb) = (p.a, p.b);
+    // Facing ports a little out of line: slide the far one along its side
+    // so the conveyor runs straight between them.
+    if let (Some((ca, _)), Some((cb, kb))) = (na, nb) {
+        let (n1, n2) = (port_normal(ca, pa), port_normal(cb, pb));
+        let along = V2::new(-n1.y, n1.x);
+        let off = along.dot(pa - pb);
+        let slid = pb + along * off;
+        if n1.dot(n2) < -0.999
+            && off.abs() < 1.5
+            && along.dot(slid - cb).abs() <= half_side(kb) * 0.75
+        {
+            pb = slid;
         }
     }
-    best.map_or(mid, |(_, p)| p)
+    let dir = (pb - pa) * (1.0 / pa.dist(pb).max(1e-3));
+    let square = |n: V2, d: V2| n.dot(d) > 0.999;
+    let mut pts = vec![pa];
+    if let Some((c, _)) = na {
+        let n = port_normal(c, pa);
+        if !square(n, dir) {
+            pts.push(pa + n * PORT_STUB);
+        }
+    }
+    if let Some((c, _)) = nb {
+        let n = port_normal(c, pb);
+        if !square(n, dir * -1.0) {
+            pts.push(pb + n * PORT_STUB);
+        }
+    }
+    pts.push(pb);
+    if pts.len() == 2 && pb == p.b {
+        return Ok(vec![p]);
+    }
+    // Too close to turn: the middle run would be shorter than a conveyor.
+    if pts.windows(2).any(|w| w[0].dist(w[1]) < WALL_MIN) {
+        return Ok(vec![p]);
+    }
+    let last = pts.len() - 2;
+    (0..=last)
+        .map(|i| {
+            let from = if i == 0 { p.from } else { Link::None };
+            let to = if i == last { p.to } else { Link::None };
+            let an = if i == 0 { na } else { None };
+            let bn = if i == last { nb } else { None };
+            belt_segment(t, cell_kind, pts[i], pts[i + 1], from, to, an, bn)
+        })
+        .collect()
 }
 
 /// Resolves a conveyor between `a` and `b`. One end must be on a building
@@ -705,8 +794,62 @@ fn plan_belt_from(
     };
     // Node ends attach at a free port on the footprint edge.
     let (ca, cb) = (a, b);
-    let a = from_kind.map_or(a, |k| port_point(views, k, ca, cb));
-    let b = to_kind.map_or(b, |k| port_point(views, k, cb, ca));
+    let a = match from_kind {
+        Some(k) => port_point(views, k, ca, cb).ok_or(PlaceError::NoPort)?,
+        None => a,
+    };
+    let b = match to_kind {
+        // Of the free slots, the first whose line crosses no conveyor, so
+        // lines between the same buildings run side by side.
+        Some(k) => {
+            let slots = port_slots(views, k, cb, ca);
+            // Checked between the stubs, where the conveyor runs.
+            let sa = if from_kind.is_some() {
+                a + port_normal(ca, a) * PORT_STUB
+            } else {
+                a
+            };
+            let crosses = |q: V2| {
+                let sq = q + port_normal(cb, q) * PORT_STUB;
+                views.iter().any(|v| {
+                    v.kind == StructKind::Conveyor && {
+                        let (c, d) = (V2::new(v.a[0], v.a[1]), V2::new(v.b[0], v.b[1]));
+                        crate::crossings::seg_cross(sa, sq, c, d)
+                            .is_some_and(|(s, u)| s > 0.01 && s < 0.99 && u > 0.01 && u < 0.99)
+                    }
+                })
+            };
+            let first = *slots.first().ok_or(PlaceError::NoPort)?;
+            slots.into_iter().find(|&q| !crosses(q)).unwrap_or(first)
+        }
+        None => b,
+    };
+    belt_segment(
+        t,
+        cell_kind,
+        a,
+        b,
+        from,
+        to,
+        from_kind.map(|k| (ca, k)),
+        to_kind.map(|k| (cb, k)),
+    )
+}
+
+/// Checks one straight conveyor from `a` to `b` and prices it. `an` and
+/// `bn` are the buildings (center, kind) its ends attach to: cells under
+/// them are not part of the conveyor.
+#[allow(clippy::too_many_arguments)]
+fn belt_segment(
+    t: &Terrain,
+    cell_kind: &[u8],
+    a: V2,
+    b: V2,
+    from: Link,
+    to: Link,
+    an: Option<(V2, StructKind)>,
+    bn: Option<(V2, StructKind)>,
+) -> Result<BeltPlan, PlaceError> {
     let len = a.dist(b);
     if len < WALL_MIN {
         return Err(PlaceError::TooShort);
@@ -714,8 +857,8 @@ fn plan_belt_from(
     if len > WALL_MAX {
         return Err(PlaceError::TooLong);
     }
-    let inside = |p: V2, at: V2, k: Option<StructKind>| {
-        k.is_some_and(|k| {
+    let inside = |p: V2, n: Option<(V2, StructKind)>| {
+        n.is_some_and(|(at, k)| {
             let h = half_side(k);
             (p.x - at.x).abs() < h && (p.y - at.y).abs() < h
         })
@@ -727,7 +870,7 @@ fn plan_belt_from(
             return Err(PlaceError::OffMap);
         }
         let p = t.cell_center(c);
-        if inside(p, ca, from_kind) || inside(p, cb, to_kind) {
+        if inside(p, an) || inside(p, bn) {
             continue;
         }
         if t.blocked[c] && !t.wet[c] {
@@ -1741,7 +1884,24 @@ impl World {
             .filter(|d| d.eco.store[Item::Ammo as usize] > 0)
             .map(|d| d.pos)
             .collect();
+        // Per node: item bits the conveyors leaving it carry away.
+        let leaving: Vec<u8> = (0..self.structures.len() as u32)
+            .map(|id| {
+                self.node_lines(id)
+                    .filter(|&(_, _, leaves)| leaves)
+                    .map(|(c, line, _)| self.eco(c).map_or(0, |b| b.wants & LINE_BITS[line]))
+                    .fold(0, |a, b| a | b)
+            })
+            .collect();
         for s in self.structures.iter_mut().flatten() {
+            let carried = leaving[s.id as usize];
+            let full = |item: Item| {
+                if carried & item.bit() == 0 {
+                    Status::NoRoute
+                } else {
+                    Status::Blocked
+                }
+            };
             let depot_near = stocked.iter().any(|d| d.dist(s.pos) <= DEPOT_REACH);
             let e = &mut s.eco;
             if !e.built {
@@ -1776,14 +1936,18 @@ impl World {
                     } else if e.outs.is_empty() && e.ins.is_empty() {
                         Status::Unlinked
                     } else if e.out[k] >= OUT_CAP {
-                        Status::Blocked
+                        full(if s.kind == StructKind::CrystalDrill {
+                            Item::Crystal
+                        } else {
+                            Item::Ore
+                        })
                     } else {
                         Status::Ok
                     }
                 }
                 StructKind::MunitionsPlant => {
                     if e.out[Item::Ammo as usize] >= OUT_CAP {
-                        Status::Blocked
+                        full(Item::Ammo)
                     } else if e.starved_t > 2.0 {
                         Status::Starved
                     } else {
@@ -1808,8 +1972,12 @@ impl World {
                     }
                 }
                 StructKind::Hub => {
-                    if (0..LINES).any(|l| held(e, l) >= FORWARD_CAP) {
-                        Status::Blocked
+                    if let Some(l) = (0..LINES).find(|&l| held(e, l) >= FORWARD_CAP) {
+                        if carried & LINE_BITS[l] == 0 {
+                            Status::NoRoute
+                        } else {
+                            Status::Blocked
+                        }
                     } else {
                         Status::Ok
                     }
@@ -2153,11 +2321,20 @@ mod tests {
         }
     }
 
-    /// The conveyor whose start is node `from` and end is node `to`.
+    /// The conveyor that ends at node `to` on a run of chained conveyors
+    /// starting at node `from`.
     fn belt_between(w: &World, from: u32, to: u32) -> Option<u32> {
         w.structures.iter().flatten().find_map(|s| {
             let b = s.eco.belt.as_ref()?;
-            (b.from == Link::Node(from) && b.to == Link::Node(to)).then_some(s.id)
+            if b.from != Link::Node(from) {
+                return None;
+            }
+            let (mut id, mut end) = (s.id, b.to);
+            while let Link::Belt(next) = end {
+                id = next;
+                end = w.structure(next)?.eco.belt.as_ref()?.to;
+            }
+            (end == Link::Node(to)).then_some(id)
         })
     }
 
@@ -2460,6 +2637,61 @@ mod tests {
     }
 
     #[test]
+    fn a_full_drill_says_whether_any_route_takes_its_ore() {
+        let mut w = landed();
+        w.apply(&Command::SetSpawning(false));
+        let at = V2::new(30.0, -30.0);
+        w.deposits.push(crate::map::Deposit {
+            kind: Resource::Ore,
+            pos: at,
+            radius: 6.0,
+            amount: 50000.0,
+            richness: 1.0,
+        });
+        let built = |w: &mut World, id: u32| {
+            w.structures[id as usize].as_mut().unwrap().finish();
+            w.links_dirty = true;
+            run(w, 0.2);
+        };
+        let drill = put(&mut w, StructKind::DrillLarge, at, at);
+        built(&mut w, drill);
+        // Its only conveyor ends on open ground.
+        let open = put(&mut w, StructKind::Conveyor, at, V2::new(60.0, -30.0));
+        built(&mut w, open);
+        run(&mut w, 60.0);
+        assert_eq!(w.structure(drill).unwrap().eco.status, Status::NoRoute);
+        // Through two hubs to the Core: the ore leaves.
+        let h1_at = V2::new(40.0, 15.0);
+        let h2_at = V2::new(25.0, 30.0);
+        for (a, b) in [(h1_at, h1_at), (h2_at, h2_at)] {
+            let h = put(&mut w, StructKind::Hub, a, b);
+            built(&mut w, h);
+        }
+        for (a, b) in [(at, h1_at), (h1_at, h2_at), (h2_at, V2::ZERO)] {
+            let c = put(&mut w, StructKind::Conveyor, a, b);
+            built(&mut w, c);
+        }
+        // A crystal drill joins the same hub.
+        let cat = V2::new(60.0, 30.0);
+        w.deposits.push(crate::map::Deposit {
+            kind: Resource::Crystal,
+            pos: cat,
+            radius: 6.0,
+            amount: 50000.0,
+            richness: 1.0,
+        });
+        let cd = put(&mut w, StructKind::CrystalDrill, cat, cat);
+        built(&mut w, cd);
+        let c = put(&mut w, StructKind::Conveyor, cat, h1_at);
+        built(&mut w, c);
+        run(&mut w, 120.0);
+        for id in [drill, cd] {
+            let st = w.structure(id).unwrap().eco.status;
+            assert!(!matches!(st, Status::NoRoute | Status::Blocked), "{st:?}");
+        }
+    }
+
+    #[test]
     fn an_outpost_is_built_supplied_and_held() {
         let mut w = landed();
         w.apply(&Command::SetSpawning(false));
@@ -2671,12 +2903,24 @@ mod tests {
         // Drawn from just outside the hub: still snaps to it.
         let near = hub_at + V2::new(0.0, -(half_side(StructKind::Hub) + 2.0));
         let (pa, pb) = (w.structure(da).unwrap().pos, w.structure(db).unwrap().pos);
-        let l1 = put(&mut w, StructKind::Conveyor, near, pa);
-        let l2 = put(&mut w, StructKind::Conveyor, near, pb);
+        put(&mut w, StructKind::Conveyor, near, pa);
+        put(&mut w, StructKind::Conveyor, near, pb);
         let hp = w.structure(hub).unwrap().pos;
         let h = half_side(StructKind::Hub);
-        let a1 = w.structure(l1).unwrap().a;
-        let a2 = w.structure(l2).unwrap().a;
+        let ends: Vec<V2> = w
+            .structures
+            .iter()
+            .flatten()
+            .filter(|s| {
+                s.eco
+                    .belt
+                    .as_ref()
+                    .is_some_and(|b| b.from == Link::Node(hub))
+            })
+            .map(|s| s.a)
+            .collect();
+        assert_eq!(ends.len(), 2);
+        let (a1, a2) = (ends[0], ends[1]);
         for a in [a1, a2] {
             assert!(
                 (a.y - (hp.y - h)).abs() < 1e-3,
@@ -2686,6 +2930,80 @@ mod tests {
         assert!(a1.dist(a2) > 0.75, "same port: {a1:?} {a2:?}");
         let e = w.structure(hub).unwrap();
         assert_eq!(e.eco.outs.len(), 2);
+    }
+
+    #[test]
+    fn conveyors_leave_and_enter_ports_square() {
+        let mut w = landed();
+        w.apply(&Command::SetSpawning(false));
+        w.apply(&Command::Debug(true));
+        let h1 = V2::new(-12.0, -28.0);
+        let h2 = V2::new(-40.0, -45.0);
+        let a = put(&mut w, StructKind::Hub, h1, h1);
+        let b = put(&mut w, StructKind::Hub, h2, h2);
+        run(&mut w, 0.1);
+        let (p1, p2) = (w.structure(a).unwrap().pos, w.structure(b).unwrap().pos);
+        // Two lines between the same hubs: each a chain of conveyors.
+        for _ in 0..2 {
+            put(&mut w, StructKind::Conveyor, p1, p2);
+            run(&mut w, 0.1);
+        }
+        let belts: Vec<&Structure> = w
+            .structures
+            .iter()
+            .flatten()
+            .filter(|s| s.kind == StructKind::Conveyor && s.pos.x < -10.0 && s.pos.y < -25.0)
+            .collect();
+        let square = |s: &Structure, center: V2, at: V2, other: V2| {
+            let n = port_normal(center, at);
+            let d = (other - at) * (1.0 / at.dist(other));
+            assert!(n.dot(d) > 0.999, "not square at {at:?}: {d:?} vs {n:?}");
+            let _ = s;
+        };
+        let mut ports = Vec::new();
+        for s in &belts {
+            let bl = s.eco.belt.as_ref().unwrap();
+            if bl.from == Link::Node(a) {
+                square(s, p1, s.a, s.b);
+                ports.push(s.a);
+            }
+            if bl.to == Link::Node(b) {
+                square(s, p2, s.b, s.a);
+                ports.push(s.b);
+            }
+        }
+        assert_eq!(ports.len(), 4, "{belts:?}");
+        for i in 0..4 {
+            for j in i + 1..4 {
+                assert!(ports[i].dist(ports[j]) > 0.75, "shared port");
+            }
+        }
+        assert!(belt_between(&w, a, b).is_some());
+    }
+
+    #[test]
+    fn a_full_side_uses_the_next_side_and_a_full_node_refuses() {
+        let mut w = landed();
+        w.apply(&Command::SetSpawning(false));
+        w.apply(&Command::Debug(true));
+        let h = V2::new(-12.0, -40.0);
+        let hub = put(&mut w, StructKind::Hub, h, h);
+        run(&mut w, 0.1);
+        let c = w.structure(hub).unwrap().pos;
+        let mut placed = 0;
+        for k in 0..12 {
+            let x = -40.0 + k as f32 * 6.0;
+            if w.place(StructKind::Conveyor, c, V2::new(x, -70.0), 0.0)
+                .is_ok()
+            {
+                placed += 1;
+            }
+            run(&mut w, 0.1);
+        }
+        let ports = w.structure(hub).unwrap().ports();
+        assert_eq!(placed, ports, "one conveyor per port");
+        let r = w.place(StructKind::Conveyor, c, V2::new(-12.0, -75.0), 0.0);
+        assert_eq!(r, Err(PlaceError::NoPort));
     }
 
     #[test]

@@ -73,6 +73,8 @@ const FULL_STEPS := [
 ]
 
 var structures: Node
+## The guide sits below the HUD's top left text.
+var hud: Hud
 var step := 0
 ## FULL_STEPS when true (the Tutorial), STEPS otherwise.
 var full := false
@@ -83,7 +85,6 @@ var _next: Button
 
 
 func _ready() -> void:
-	position = Vector2(10, 92)
 	custom_minimum_size = Vector2(380, 0)
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0, 0, 0, 0.78)
@@ -156,6 +157,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 func _process(_delta: float) -> void:
 	if not visible:
 		return
+	position = Vector2(10, hud.top_end + 10.0)
 	var goal: String = _steps()[step][2]
 	if goal != "" and int(_counts().get(goal, 0)) > int(_start.get(goal, 0)):
 		_advance()

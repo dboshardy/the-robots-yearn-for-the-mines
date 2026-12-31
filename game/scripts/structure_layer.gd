@@ -10,6 +10,8 @@ const M := preload("res://scripts/models.gd")
 const K := preload("res://scripts/model_kit.gd")
 const WALL_PIECE := 8.0  # length of the wall model, meters
 const WALL_HEIGHT := 3.6
+## Every wind turbine faces the same way, into the map's wind.
+const WIND_YAW := 0.0
 const LANE_GAP := 1.3  # meters between parallel conveyor lines
 # Add-on numbers match game_core::upgrades::Addon.
 const ADDON_CONCERTINA := 1
@@ -204,6 +206,14 @@ func _create(id: int, r: Dictionary, battle: Battle) -> void:
 			if r.on_wall:
 				pos.y += WALL_HEIGHT
 			root.position = pos
+			if r.on_wall:
+				# The gun stands on its own tower, joined to the wall.
+				var side := maxf(Battle.footprint(r.kind), 2.0) + 0.6
+				var tower := _mesh("bastion", mat)
+				var ground := battle.height_at(pos.x, pos.z)
+				tower.position = Vector3(0, ground - pos.y, 0)
+				tower.scale = Vector3(side / 4.0, (pos.y - ground) / WALL_HEIGHT, side / 4.0)
+				root.add_child(tower)
 			var model: String = r.kind
 			if r.kind == "autocannon" and int(r.speed_level) > 0:
 				model = "autocannon_double"
@@ -228,13 +238,15 @@ func _create(id: int, r: Dictionary, battle: Battle) -> void:
 			if Battle.weapon_range(r.kind).y > 0.0:
 				_guns[id] = mi
 				mi.rotation.y = -float(r.aim) - PI / 2.0
+			elif r.kind == "wind_turbine":
+				mi.rotation.y = -WIND_YAW - PI / 2.0
 			else:
 				mi.rotation.y = -float(r.yaw) - PI / 2.0 if r.kind != "core" else 0.0
 
 
 ## What a structure's node shows: rebuilt when any of this changes.
 static func _look(r: Dictionary) -> String:
-	return "%s|%s|%d|%d|%d|%d" % [r.kind, r.built, r.level, r.speed_level, r.addon, r.mines_armed]
+	return "%s|%s|%d|%d|%d|%d|%s" % [r.kind, r.built, r.level, r.speed_level, r.addon, r.mines_armed, r.on_wall]
 
 
 func _belt_run(root: Node3D, a: Vector2, b: Vector2, steps: int, mat: Material, battle: Battle,

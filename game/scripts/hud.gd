@@ -1,6 +1,6 @@
 class_name Hud
 extends Control
-## Resource bar and Hive countdown, Core HP bar, HP and construction bars
+## Resource cells (ResourceBar) and Hive countdown, Core HP bar, HP and construction bars
 ## and status tags over structures, the build bar, the landing site picker,
 ## the panel for a selected structure, the selection panel and command
 ## card, production statistics (P), and the defeat and victory screens.
@@ -47,6 +47,7 @@ const TAGS := {
 	11: ["NOT CONNECTED", Color(0.7, 0.7, 0.7)],
 	12: ["OUT OF REACH", Color(1.0, 0.75, 0.2)],
 	13: ["LOW POWER", Color(1.0, 0.45, 0.35)],
+	14: ["NO ROUTE OUT", Color(1.0, 0.45, 0.35)],
 }
 const SITE_TAGS := {
 	1: ["SELF-SUSTAINING", Color(0.45, 1.0, 0.5)],
@@ -77,6 +78,14 @@ const NAMES := {
 	"gatling": "Gatling gun", "flamethrower": "Flamethrower",
 }
 
+## Width of the Core HP bar, top center.
+const CORE_BAR_W := 360.0
+
+## Icons and amounts, top left.
+var resources := ResourceBar.new()
+## Where the text at the top left ends; the guide and the F3 overlay start
+## below it.
+var top_end := 0.0
 var _defeat: PanelContainer
 var _victory: PanelContainer
 var _victory_label: Label
@@ -85,6 +94,7 @@ var _victory_label: Label
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(resources)
 	_defeat = _screen("The Core has fallen.\n\nPress R to restart.", Color(1.0, 0.55, 0.5))
 	_victory = _screen("", Color(0.55, 1.0, 0.6))
 	_victory_label = _victory.get_child(0)
@@ -151,6 +161,7 @@ func _draw() -> void:
 		return
 	var font := get_theme_default_font()
 	var landed: bool = int(s.landed) >= 0
+	resources.visible = landed
 	if not landed:
 		_draw_site_picker(font)
 	else:
@@ -177,7 +188,7 @@ func _draw() -> void:
 
 func _draw_top(font: Font, s: Dictionary) -> void:
 	# Core HP, top center.
-	var w := 360.0
+	var w := CORE_BAR_W
 	var top := Rect2(Vector2((size.x - w) * 0.5, 14), Vector2(w, 14))
 	draw_rect(top.grow(2), Color(0, 0, 0, 0.6))
 	var hp: float = s.core_hp
@@ -188,18 +199,8 @@ func _draw_top(font: Font, s: Dictionary) -> void:
 		HORIZONTAL_ALIGNMENT_CENTER, w, 13, 4, Color(0, 0, 0, 0.85))
 	draw_string(font, top.position + Vector2(0, 50), _biome_text(),
 		HORIZONTAL_ALIGNMENT_CENTER, w, 13, Color(0.85, 0.9, 0.95))
-	# Resources, top left.
-	var ammo_cap: float = maxf(float(s.ammo_cap), 1.0)
-	var line := "Ore %d / %d    Crystals %d    Ammunition %d%%" % [
-		int(s.ore), int(s.extraction_target), int(s.crystals), roundi(float(s.ammo) / ammo_cap * 100.0)]
-	var short := false
-	if bool(s.get("power_metered", false)):
-		short = float(s.power_used) > float(s.power_supply) + 0.05
-		line += "    Power %d/%d MW%s" % [ceili(float(s.power_used) - 0.05), int(s.power_supply), " SHORT" if short else ""]
-	if battle.speed() > 1:
-		line += "    Speed x%d" % battle.speed()
-	if bool(s.debug):
-		line += "    DEBUG MODE"
+	# Resources, top left; the wave and the goals below them.
+	resources.update(s)
 	var wave := ""
 	var t: float = s.next_wave_s
 	if not bool(s.spawning):
@@ -218,20 +219,23 @@ func _draw_top(font: Font, s: Dictionary) -> void:
 		var e := int(s.next_escalation_s)
 		wave += "    Spawning x%.2f, x%s in %d:%02d" % [float(s.spawn_scale),
 			String.num(float(s.escalate_factor), 2), e / 60, e % 60]
+	if battle.speed() > 1:
+		wave += "    Speed x%d" % battle.speed()
+	if bool(s.debug):
+		wave += "    DEBUG MODE"
 	var goal := ""
 	if int(s.get("nests_total", 0)) > 0:
 		goal = "Nests %d/%d standing" % [int(s.nests_left), int(s.nests_total)]
-	var box_w := maxf(maxf(font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x,
-		font.get_string_size(wave, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x),
+	var y := resources.bottom + 4.0
+	var box_w := maxf(font.get_string_size(wave, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x,
 		font.get_string_size(goal, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x) + 18.0
-	draw_rect(Rect2(Vector2(8, 8), Vector2(box_w, 52 if goal == "" else 74)), Color(0, 0, 0, 0.6))
-	if goal != "":
-		draw_string(font, Vector2(16, 72), goal, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.7, 1.0, 0.75))
-	draw_string(font, Vector2(16, 28), line, HORIZONTAL_ALIGNMENT_LEFT, -1, 15,
-		Color(1, 0.5, 0.4) if short else Color(1, 0.9, 0.7))
+	top_end = y + (28.0 if goal == "" else 50.0)
+	draw_rect(Rect2(Vector2(8, y), Vector2(box_w, top_end - y)), Color(0, 0, 0, 0.6))
 	var urgent: bool = bool(s.spawning) and t < 30.0
-	draw_string(font, Vector2(16, 50), wave, HORIZONTAL_ALIGNMENT_LEFT, -1, 15,
+	draw_string(font, Vector2(16, y + 19), wave, HORIZONTAL_ALIGNMENT_LEFT, -1, 15,
 		Color(1, 0.4, 0.35) if urgent else Color(0.85, 0.85, 0.9))
+	if goal != "":
+		draw_string(font, Vector2(16, y + 41), goal, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.7, 1.0, 0.75))
 
 
 ## The map's biome and crater intensity, e.g. "Desert, light craters".
@@ -267,6 +271,9 @@ func _draw_site_picker(font: Font) -> void:
 
 
 func _draw_tags(font: Font) -> void:
+	var mouse := get_local_mouse_position()
+	var hover_st := 0
+	var hover_box := Rect2()
 	for id in structures.records:
 		var r: Dictionary = structures.records[id]
 		var lift := 6.5 if r.on_wall else 4.5
@@ -301,6 +308,9 @@ func _draw_tags(font: Font) -> void:
 			var box := Rect2(sp + Vector2(-tw * 0.5, -20), Vector2(tw, 14))
 			draw_rect(box, Color(0, 0, 0, 0.75))
 			draw_string(font, box.position + Vector2(4, 11), tag[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, tag[1])
+			if box.grow(3).has_point(mouse):
+				hover_st = st
+				hover_box = box
 		var site: int = r.get("site", 0)
 		if SITE_TAGS.has(site) and r.kind == "depot":
 			var tag: Array = SITE_TAGS[site]
@@ -308,6 +318,23 @@ func _draw_tags(font: Font) -> void:
 			var box := Rect2(sp + Vector2(-tw * 0.5, -40), Vector2(tw, 16))
 			draw_rect(box, Color(0, 0, 0, 0.75))
 			draw_string(font, box.position + Vector2(5, 12), tag[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, tag[1])
+	if hover_st != 0:
+		_draw_status_tip(font, hover_st, hover_box)
+
+
+## Tooltip over a status tag: the status and how to clear it.
+func _draw_status_tip(font: Font, st: int, box: Rect2) -> void:
+	var w := 340.0
+	var body := Battle.status_help(st)
+	var h := 32.0 + font.get_multiline_string_size(body, HORIZONTAL_ALIGNMENT_LEFT, w - 16, 13).y
+	var at := Vector2(clampf(box.get_center().x - w * 0.5, 8.0, size.x - w - 8.0), box.position.y - h - 6.0)
+	if at.y < 8.0:
+		at.y = box.end.y + 6.0
+	draw_rect(Rect2(at, Vector2(w, h)), Color(0, 0, 0, 0.9))
+	draw_rect(Rect2(at, Vector2(w, h)), Color(0.45, 0.5, 0.55), false, 1.0)
+	var tag: Array = TAGS.get(st, [Battle.status_name(st).to_upper(), Color(0.3, 0.9, 1.0)])
+	draw_string(font, at + Vector2(8, 18), tag[0], HORIZONTAL_ALIGNMENT_LEFT, w - 16, 14, tag[1])
+	draw_multiline_string(font, at + Vector2(8, 36), body, HORIZONTAL_ALIGNMENT_LEFT, w - 16, 13, -1, Color(0.85, 0.88, 0.92))
 
 
 ## One line of a conveyor for the panel: items per minute, which way on the
@@ -338,7 +365,7 @@ func _draw_panel(font: Font) -> void:
 	lines.append("HP %d%%" % roundi(float(r.hp) * 100.0))
 	var st: int = r.status
 	if st != 0:
-		lines.append("Status: %s" % Battle.status_name(st))
+		lines.append("Status: %s (?)" % Battle.status_name(st))
 	var out_mw := Battle.power_output(r.kind)
 	if out_mw > 0.0:
 		lines.append("Supplies %s MW%s" % [mw(out_mw), "" if r.built else " once built"])
@@ -430,6 +457,10 @@ func _draw_panel(font: Font) -> void:
 	for i in lines.size():
 		var at := box.position + Vector2(150.0 + (i / ceili(lines.size() / 2.0)) * col_w, 62 + (i % ceili(lines.size() / 2.0)) * 18)
 		draw_string(font, at, lines[i], HORIZONTAL_ALIGNMENT_LEFT, col_w - 8, 13, Color(0.85, 0.88, 0.92))
+		if lines[i].begins_with("Status: "):
+			var hit := Rect2(at - Vector2(0, 14), Vector2(col_w - 8, 18))
+			if hit.has_point(get_local_mouse_position()):
+				_draw_status_tip(font, st, hit)
 
 
 const ICONS := preload("res://scripts/icons.gd")
