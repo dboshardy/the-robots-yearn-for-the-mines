@@ -285,6 +285,9 @@ pub enum Status {
     OutOfReach = 12,
     /// The colony is short of power: it works slowly or not at all.
     NoPower = 13,
+    /// Output is full and no conveyor leaving carries it to anything that
+    /// takes it.
+    NoRoute = 14,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -1741,7 +1744,24 @@ impl World {
             .filter(|d| d.eco.store[Item::Ammo as usize] > 0)
             .map(|d| d.pos)
             .collect();
+        // Per node: item bits the conveyors leaving it carry away.
+        let leaving: Vec<u8> = (0..self.structures.len() as u32)
+            .map(|id| {
+                self.node_lines(id)
+                    .filter(|&(_, _, leaves)| leaves)
+                    .map(|(c, line, _)| self.eco(c).map_or(0, |b| b.wants & LINE_BITS[line]))
+                    .fold(0, |a, b| a | b)
+            })
+            .collect();
         for s in self.structures.iter_mut().flatten() {
+            let carried = leaving[s.id as usize];
+            let full = |item: Item| {
+                if carried & item.bit() == 0 {
+                    Status::NoRoute
+                } else {
+                    Status::Blocked
+                }
+            };
             let depot_near = stocked.iter().any(|d| d.dist(s.pos) <= DEPOT_REACH);
             let e = &mut s.eco;
             if !e.built {
@@ -1776,14 +1796,18 @@ impl World {
                     } else if e.outs.is_empty() && e.ins.is_empty() {
                         Status::Unlinked
                     } else if e.out[k] >= OUT_CAP {
-                        Status::Blocked
+                        full(if s.kind == StructKind::CrystalDrill {
+                            Item::Crystal
+                        } else {
+                            Item::Ore
+                        })
                     } else {
                         Status::Ok
                     }
                 }
                 StructKind::MunitionsPlant => {
                     if e.out[Item::Ammo as usize] >= OUT_CAP {
-                        Status::Blocked
+                        full(Item::Ammo)
                     } else if e.starved_t > 2.0 {
                         Status::Starved
                     } else {
@@ -1808,8 +1832,12 @@ impl World {
                     }
                 }
                 StructKind::Hub => {
-                    if (0..LINES).any(|l| held(e, l) >= FORWARD_CAP) {
-                        Status::Blocked
+                    if let Some(l) = (0..LINES).find(|&l| held(e, l) >= FORWARD_CAP) {
+                        if carried & LINE_BITS[l] == 0 {
+                            Status::NoRoute
+                        } else {
+                            Status::Blocked
+                        }
                     } else {
                         Status::Ok
                     }
@@ -2457,6 +2485,61 @@ mod tests {
     fn put(w: &mut World, kind: StructKind, a: V2, b: V2) -> u32 {
         w.place(kind, a, b, 0.0)
             .unwrap_or_else(|e| panic!("{kind:?} at {a:?}: {e:?}"))
+    }
+
+    #[test]
+    fn a_full_drill_says_whether_any_route_takes_its_ore() {
+        let mut w = landed();
+        w.apply(&Command::SetSpawning(false));
+        let at = V2::new(30.0, -30.0);
+        w.deposits.push(crate::map::Deposit {
+            kind: Resource::Ore,
+            pos: at,
+            radius: 6.0,
+            amount: 50000.0,
+            richness: 1.0,
+        });
+        let built = |w: &mut World, id: u32| {
+            w.structures[id as usize].as_mut().unwrap().finish();
+            w.links_dirty = true;
+            run(w, 0.2);
+        };
+        let drill = put(&mut w, StructKind::DrillLarge, at, at);
+        built(&mut w, drill);
+        // Its only conveyor ends on open ground.
+        let open = put(&mut w, StructKind::Conveyor, at, V2::new(60.0, -30.0));
+        built(&mut w, open);
+        run(&mut w, 60.0);
+        assert_eq!(w.structure(drill).unwrap().eco.status, Status::NoRoute);
+        // Through two hubs to the Core: the ore leaves.
+        let h1_at = V2::new(40.0, 15.0);
+        let h2_at = V2::new(25.0, 30.0);
+        for (a, b) in [(h1_at, h1_at), (h2_at, h2_at)] {
+            let h = put(&mut w, StructKind::Hub, a, b);
+            built(&mut w, h);
+        }
+        for (a, b) in [(at, h1_at), (h1_at, h2_at), (h2_at, V2::ZERO)] {
+            let c = put(&mut w, StructKind::Conveyor, a, b);
+            built(&mut w, c);
+        }
+        // A crystal drill joins the same hub.
+        let cat = V2::new(60.0, 30.0);
+        w.deposits.push(crate::map::Deposit {
+            kind: Resource::Crystal,
+            pos: cat,
+            radius: 6.0,
+            amount: 50000.0,
+            richness: 1.0,
+        });
+        let cd = put(&mut w, StructKind::CrystalDrill, cat, cat);
+        built(&mut w, cd);
+        let c = put(&mut w, StructKind::Conveyor, cat, h1_at);
+        built(&mut w, c);
+        run(&mut w, 120.0);
+        for id in [drill, cd] {
+            let st = w.structure(id).unwrap().eco.status;
+            assert!(!matches!(st, Status::NoRoute | Status::Blocked), "{st:?}");
+        }
     }
 
     #[test]

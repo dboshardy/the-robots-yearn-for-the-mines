@@ -2129,6 +2129,30 @@ impl Battle {
             11 => "not connected",
             12 => "out of supply reach",
             13 => "short of power",
+            14 => "no route out",
+            _ => "",
+        }
+        .into()
+    }
+
+    /// What a status means and how to clear it, indexed like `status_name`.
+    #[func]
+    fn status_help(status: i64) -> GString {
+        match status {
+            1 => "Building from the builder kit.",
+            2 => "Waiting for a worker to bring the builder kit from the Core or a depot.",
+            3 => "The Core's store is out of ore. Mine more ore or cancel the build queue.",
+            4 => "The magazine is empty, so the gun cannot fire. Connect a conveyor from a munitions plant or build a stocked depot within reach.",
+            5 => "The magazine is below 30%. Ammunition arrives slower than it is used.",
+            6 => "No conveyor brings ammunition and no stocked depot is in reach. Connect it to a munitions plant, the Core, or a hub on the ammunition line.",
+            7 => "The munitions plant gets no ore. Connect a conveyor that brings ore from a drill or the Core.",
+            8 => "Its output store is full because the conveyors leaving it are full. Whatever they feed is not taking items fast enough. Add another conveyor out, or follow the conveyor to its end and clear what is backed up there.",
+            9 => "Items reach the far end and nothing there takes them. Connect the end to a building that uses these items.",
+            10 => "The deposit is empty. Demolish the drill to get ore back and build on another deposit.",
+            11 => "No conveyor connects it. Build a conveyor from it to the Core, a hub or a building that uses its output.",
+            12 => "Neither the Core nor a depot is in reach to build from. Build a depot nearby, connected by conveyor.",
+            13 => "The colony uses more megawatts than it generates. Build power plants or demolish other powered buildings.",
+            14 => "Its output store is full and no conveyor leaving it carries its output to anything that takes it. Connect a conveyor from it to the Core, a hub, or a building that uses that item (ore and crystals to the Core or a plant, ammunition to guns or a depot).",
             _ => "",
         }
         .into()
