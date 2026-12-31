@@ -60,6 +60,7 @@ static func parts_of(name: String) -> Array:
 		"builder_bot": return builder_bot()
 		"item": return item()
 		"wall": return wall()
+		"bastion": return bastion()
 		"trench": return trench()
 		"field_mine": return field_mine()
 		"mine_field": return mine_field()
@@ -902,6 +903,21 @@ static func wall() -> Array:
 	]
 	for k in 4:
 		parts.append(K.box(Vector3(1.2, 0.9, 0.5), Vector3(-3.3 + k * 2.2, 4.05, -0.65), P.CONCRETE))
+	return parts
+
+
+## Tower under a gun on a wall, 4 m square at scale 1 (scaled to the
+## gun's footprint): wall concrete, the wall's hazard band, a slightly
+## wider cap and a parapet with corner merlons round the gun.
+static func bastion() -> Array:
+	var parts := [
+		K.box(Vector3(4.0, 3.6, 4.0), Vector3(0, 1.8, 0), P.CONCRETE),
+		K.box(Vector3(4.1, 0.35, 4.1), Vector3(0, 0.9, 0), P.HAZARD),
+		K.box(Vector3(4.3, 0.2, 4.3), Vector3(0, 3.5, 0), P.CONCRETE.darkened(0.1)),
+	]
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			parts.append(K.box(Vector3(0.9, 0.7, 0.9), Vector3(sx * 1.7, 3.95, sz * 1.7), P.CONCRETE))
 	return parts
 
 
