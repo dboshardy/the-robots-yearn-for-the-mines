@@ -710,6 +710,25 @@ impl World {
             .collect()
     }
 
+    /// Guns standing on the ground where a new wall runs into them go up
+    /// onto a tower of wall height, so the wall joins them.
+    fn raise_joined_guns(&mut self, a: V2, b: V2) {
+        for c in crate::structures::wall_cells(&self.terrain, a, b) {
+            let Some(&occ) = self.occupant.get(c) else {
+                continue;
+            };
+            if occ == 0 {
+                continue;
+            }
+            if let Some(Some(g)) = self.structures.get_mut(occ as usize - 1) {
+                if g.kind.weapon().is_some() && !g.on_wall {
+                    g.on_wall = true;
+                    g.tower = true;
+                }
+            }
+        }
+    }
+
     /// Places a construction site if the spot is valid. Guns placed over
     /// wall cells take those cells over and stand on the wall. Conveyors
     /// link into the network at their ends.
@@ -794,6 +813,9 @@ impl World {
         }
         self.set_cells(&cells, id + 1, kind as u8, kind.breach_cost());
         self.structures.push(Some(s));
+        if wall {
+            self.raise_joined_guns(a, b);
+        }
         if kind == StructKind::Core {
             self.core_id = Some(id);
             self.core_pos = center;

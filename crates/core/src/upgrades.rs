@@ -1111,6 +1111,25 @@ mod tests {
     }
 
     #[test]
+    fn a_wall_built_into_a_gun_raises_it_onto_a_tower() {
+        let mut w = landed();
+        let at = V2::new(40.0, -40.0);
+        let gun = w.place(StructKind::MachineGun, at, at, 0.0).unwrap();
+        assert!(!w.structure(gun).unwrap().on_wall);
+        w.place(StructKind::Wall, V2::new(20.0, -40.0), at, 0.0)
+            .unwrap();
+        let g = w.structure(gun).unwrap();
+        assert!(g.on_wall && g.tower);
+        assert_eq!(g.half_arc(), std::f32::consts::PI);
+        assert!(g.muzzle_height() > crate::structures::WALL_HEIGHT);
+        // A gun placed onto a wall keeps the limited arc.
+        let mid = V2::new(28.0, -40.0);
+        let on = w.place(StructKind::MachineGun, mid, mid, 0.0).unwrap();
+        let g = w.structure(on).unwrap();
+        assert!(g.on_wall && !g.tower);
+    }
+
+    #[test]
     fn an_electrified_wall_shocks_what_strikes_it() {
         let (mut w, wall) = wall_with(Addon::Electric);
         w.structures[wall as usize].as_mut().unwrap().hp = 1e9;
