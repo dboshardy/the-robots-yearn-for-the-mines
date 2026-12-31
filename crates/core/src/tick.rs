@@ -79,8 +79,8 @@ struct Fire {
     aim: f32,
     cooldown: f32,
     target: u64,
-    /// (muzzle, muzzle height, landing point, struck unit id bits)
-    shot: Option<(V2, f32, V2, u64)>,
+    /// (origin, landing point, struck unit id bits)
+    shot: Option<(V2, V2, u64)>,
     /// Fire at spot: move on to the next point.
     advance: bool,
 }
@@ -118,7 +118,6 @@ fn decide_fire(
     w: &World,
     weapon: WeaponKind,
     p: V2,
-    muzzle_y: f32,
     aim: f32,
     cooldown: f32,
     target: u64,
@@ -171,7 +170,7 @@ fn decide_fire(
                     * std::f32::consts::TAU;
                 let r = hash_unit(w.seed, w.tick, at.y.to_bits() as u64 ^ 0x5b08) * SPOT_SCATTER;
                 let muzzle = p + V2::from_angle(new_aim) * 1.0;
-                f.shot = Some((muzzle, muzzle_y, at + V2::from_angle(s) * r, 0));
+                f.shot = Some((muzzle, at + V2::from_angle(s) * r, 0));
                 f.cooldown = cooldown + 1.0 / rate;
                 f.advance = true;
             }
@@ -242,7 +241,7 @@ fn decide_fire(
         } else {
             tp
         };
-        shot = Some((muzzle, muzzle_y, to, u.id[j].to_bits()));
+        shot = Some((muzzle, to, u.id[j].to_bits()));
         cd += 1.0 / rate;
     }
     Fire {
@@ -582,6 +581,17 @@ pub fn step(world: &mut World) -> StageTimes {
                     _ if vel.len2() > 0.04 => {
                         turn_toward(u.heading[i], vel.angle(), stats.turn_rate * TICK_DT)
                     }
+                    // Standing Colony units face what they shoot at.
+                    _ if !hive && u.target[i] != 0 => {
+                        match u.index_of(UnitId::from_bits(u.target[i])) {
+                            Some(j) => turn_toward(
+                                u.heading[i],
+                                (u.pos[j] - p).angle(),
+                                stats.turn_rate * TICK_DT,
+                            ),
+                            None => u.heading[i],
+                        }
+                    }
                     _ => u.heading[i],
                 };
                 Steer {
@@ -771,12 +781,6 @@ fn combat(world: &mut World, steered: &[Steer]) {
                     let u = &w.units;
                     let k = u.kind[i];
                     let weapon = k.weapon().expect("listed unit is armed");
-                    let muzzle = match k {
-                        crate::kinds::UnitKind::Walker => 2.3,
-                        crate::kinds::UnitKind::HeavyWalker => 3.2,
-                        crate::kinds::UnitKind::AntiSwarm => 1.5,
-                        _ => 1.2,
-                    };
                     let armed = k
                         .magazine()
                         .is_none_or(|_| u.ammo[i] >= unit_ammo_per_shot(weapon));
@@ -785,7 +789,6 @@ fn combat(world: &mut World, steered: &[Steer]) {
                         w,
                         weapon,
                         u.pos[i],
-                        muzzle,
                         u.heading[i],
                         u.cooldown[i],
                         u.target[i],
@@ -803,7 +806,7 @@ fn combat(world: &mut World, steered: &[Steer]) {
                             if f.cooldown <= 0.0 {
                                 let ws = weapon.stats();
                                 let tp = u.pos[j];
-                                f.shot = Some((u.pos[i], muzzle, tp, f.target));
+                                f.shot = Some((u.pos[i], tp, f.target));
                                 f.cooldown += 1.0 / (ws.rate * crate::abilities::unit_rate(w, i));
                             }
                         }
@@ -825,7 +828,6 @@ fn combat(world: &mut World, steered: &[Steer]) {
                         w,
                         weapon,
                         s.pos,
-                        w.terrain.height_at(s.pos) + s.muzzle_height(),
                         s.aim,
                         s.cooldown,
                         s.target,
@@ -839,7 +841,8 @@ fn combat(world: &mut World, steered: &[Steer]) {
             .collect()
     };
     for (sh, f) in shooters.iter().zip(fires) {
-        let weapon = match *sh {
+        // Where the gun stands, its height above the ground, facing, barrel.
+        let (weapon, gun) = match *sh {
             Shooter::Unit(i) => {
                 let u = &mut world.units;
                 u.cooldown[i] = f.cooldown;
@@ -848,7 +851,8 @@ fn combat(world: &mut World, steered: &[Steer]) {
                 if f.shot.is_some() && u.kind[i].magazine().is_some() && !world.infinite_ammo {
                     u.ammo[i] = (u.ammo[i] - unit_ammo_per_shot(w)).max(0.0);
                 }
-                (w, 1.0, crate::weapons::Ammo::Standard)
+                let gun = (u.pos[i], 0.0, u.heading[i], u.kind[i].barrel());
+                ((w, 1.0, crate::weapons::Ammo::Standard), gun)
             }
             Shooter::Structure(id) => {
                 let s = world.structures[id as usize]
@@ -876,17 +880,24 @@ fn combat(world: &mut World, steered: &[Steer]) {
                     }
                     _ => {}
                 }
-                (w, s.mods.damage, s.ammo)
+                let gun = (s.pos, s.base_height(), s.aim, s.barrel());
+                if f.shot.is_some() {
+                    s.left_barrel = !s.left_barrel;
+                }
+                ((w, s.mods.damage, s.ammo), gun)
             }
         };
         let (weapon, dmg, ammo) = weapon;
-        if let Some((from, from_y, to, target)) = f.shot {
+        if let Some((from, to, target)) = f.shot {
             let ws = weapon.stats();
             let flight = if ws.speed > 0.0 {
                 (from.dist(to) / ws.speed).max(TICK_DT * 0.5)
             } else {
                 ws.flight
             };
+            let (at, up, facing, barrel) = gun;
+            let tip = barrel.tip(at, world.terrain.height_at(at) + up, facing);
+            let end = barrel.effect_end(at, facing, to);
             let to_y = world.terrain.height_at(to) + 0.5;
             let ammo = if Ammo::fits(weapon) {
                 ammo
@@ -895,14 +906,19 @@ fn combat(world: &mut World, steered: &[Steer]) {
             };
             world.events.push(Event::Shot {
                 weapon,
-                from: [from.x, from_y, from.y],
-                to: [to.x, to_y, to.y],
+                from: tip,
+                to: [end.x, to_y, end.y],
                 ammo,
             });
             world.projectiles.push(Projectile {
                 weapon,
-                from,
-                from_y,
+                // Shells are drawn in flight: they start at the barrel too.
+                from: if ws.speed > 0.0 {
+                    from
+                } else {
+                    V2::new(tip[0], tip[2])
+                },
+                from_y: tip[1],
                 to,
                 target: if ws.splash > 0.0 { 0 } else { target },
                 structure: 0,

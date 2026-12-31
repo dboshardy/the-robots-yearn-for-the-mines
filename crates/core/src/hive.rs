@@ -141,18 +141,21 @@ impl World {
         for (i, to, target, structure) in shots {
             let from = self.units.pos[i];
             self.units.ability_cd[i] = 1.0 / ws.rate;
-            let from_y = self.terrain.height_at(from) + 1.8;
+            let barrel = UnitKind::Warrior.barrel();
+            let facing = self.units.heading[i];
+            let tip = barrel.tip(from, self.terrain.height_at(from), facing);
+            let end = barrel.effect_end(from, facing, to);
             let to_y = self.terrain.height_at(to) + 0.8;
             self.events.push(Event::Shot {
                 weapon: WeaponKind::Spit,
-                from: [from.x, from_y, from.y],
-                to: [to.x, to_y, to.y],
+                from: tip,
+                to: [end.x, to_y, end.y],
                 ammo: crate::weapons::Ammo::Standard,
             });
             self.projectiles.push(Projectile {
                 weapon: WeaponKind::Spit,
                 from,
-                from_y,
+                from_y: tip[1],
                 to,
                 target,
                 structure,
