@@ -137,6 +137,8 @@ pub enum Command {
     /// Use these wave curves from now on (their time counts from when
     /// spawning started); `None` goes back to the scripted waves.
     WavePlan(Option<crate::waves::WavePlan>),
+    /// Makes the Hive change its attack now (see `tactics`).
+    Tactic(crate::tactics::Tactic),
     /// How strongly the sentry adjusts wave sizes.
     Difficulty(crate::sentry::Difficulty),
 }

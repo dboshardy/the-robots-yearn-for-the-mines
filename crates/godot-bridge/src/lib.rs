@@ -1326,6 +1326,20 @@ impl Battle {
                     0.0,
                     count as f32,
                 ],
+                // 16 the Hive changed its attack (`Tactic` in [1], surge
+                // waves in [9]).
+                Event::HiveTactic { tactic, at } => [
+                    16.0,
+                    tactic as u8 as f32,
+                    at[0],
+                    at[1],
+                    at[2],
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    game_core::tuning::get().surge_waves as f32,
+                ],
                 Event::UnderAttack { id, kind, at } => [
                     8.0,
                     kind as u8 as f32,
@@ -1740,6 +1754,19 @@ impl Battle {
         true
     }
 
+    /// Makes the Hive change its attack now: direct, flank or surge.
+    /// Returns false for an unknown name.
+    #[func]
+    fn hive_tactic(&self, name: GString) -> bool {
+        let Some(t) = game_core::tactics::Tactic::from_name(&name.to_string()) else {
+            return false;
+        };
+        if let Some(r) = &self.runner {
+            r.command(Command::Tactic(t));
+        }
+        true
+    }
+
     /// Supply cost of one unit of a Hive kind (0 for other kinds).
     #[func]
     fn supply(kind: GString) -> i64 {
@@ -1860,6 +1887,10 @@ impl Battle {
             "difficulty" => s.difficulty.name(),
             "sentry_mult" => s.sentry_mult,
             "sentry_score" => s.sentry_score.unwrap_or(-1.0),
+            "adapts" => s.adapts,
+            "adapt" => s.adapt,
+            "flanking" => s.flanking,
+            "surge_waves" => s.surge_waves as i64,
             "ore" => s.ore,
             "crystals" => s.crystals,
             "power_metered" => s.power.metered,

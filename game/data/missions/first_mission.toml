@@ -32,6 +32,9 @@ walkers = 4
 first_wave_s = 300
 wave_interval_s = 75
 jitter = 0.2
+# 1: waves change direction and surge when they are beaten back ([adapt] in
+# the tuning file); 0: always the shortest path.
+adapt = 1
 # Used only while no wave curve is active in the wave editor (F6):
 # drones per nest in each wave, in order; the last size repeats,
 # and specialists join from this wave (counting from 0), one per this many drones.

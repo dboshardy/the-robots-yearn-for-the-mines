@@ -13,6 +13,15 @@ stable_waves = 5
 # Most structures (not conveyors) lost in a wave that still counts as held.
 stable_losses = 2
 
+# How the Hive answers waves that are beaten back. Each wave adds how far
+# out it was stopped (1 at its nest, 0 at the Core, shared between the nests);
+# at `after` the Hive changes direction or surges. A surge multiplies the
+# size of each nest's next surge_waves waves by surge_size.
+[adapt]
+after = 0.4
+surge_size = 2.5
+surge_waves = 2
+
 [lines]
 # Ore per meter of walls, conveyors and trenches; ore per mine in a field.
 wall_ore_per_m = 4

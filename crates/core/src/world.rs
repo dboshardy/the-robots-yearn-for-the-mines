@@ -17,6 +17,7 @@ use crate::structures::{
     Structure, FIELD_MAX, FIELD_MIN, MINE_SPACING, MINE_SPACING_MAX, MINE_SPACING_MIN, WALL_MAX,
     WALL_MIN,
 };
+use crate::tactics::LANE_KEEP;
 use crate::terrain::Terrain;
 use crate::units::{Order, Units};
 use crate::weapons::{Projectile, WeaponKind};
@@ -69,6 +70,11 @@ pub enum Event {
     },
     /// A spawn node launched a wave of `count`.
     WaveLaunched { at: [f32; 3], count: u32 },
+    /// The Hive changed its attack (see `tactics`); `at` is a nest.
+    HiveTactic {
+        tactic: crate::tactics::Tactic,
+        at: [f32; 3],
+    },
     /// A Hive nest fell; `left` nests remain.
     NestDestroyed { at: [f32; 3], left: u32 },
     /// An Ascendant shield took a hit (`down` false) or went down (`down`
@@ -116,6 +122,9 @@ pub struct World {
     pub tunnels: Vec<crate::hive::Tunnel>,
     /// Adjusts wave sizes to how the player holds (see `sentry`).
     pub sentry: crate::sentry::Sentry,
+    /// How the Hive attacks: routes and responses (see `tactics`).
+    pub tactics: crate::tactics::Tactics,
+    next_pack: u32,
     pub next_tunnel: u32,
     /// Flow fields toward ordered points, keyed by goal cell. Built on the
     /// workers at the start of the tick after the order; dropped when no
@@ -307,6 +316,8 @@ impl World {
             wall_field: None,
             tunnels: Vec::new(),
             sentry: Default::default(),
+            tactics: Default::default(),
+            next_pack: 0,
             next_tunnel: 0,
             fields: HashMap::new(),
             spawner,
@@ -395,14 +406,23 @@ impl World {
         spread: f32,
         wave: u32,
     ) {
+        // Everything one nest launches at once marches together.
+        let pack = if wave != 0 {
+            wave
+        } else {
+            self.next_pack += 1;
+            self.next_pack | 1 << 31
+        };
         for _ in 0..count {
             let p = center + self.rng.in_disc(spread);
             let p = self.open_point(p);
             let heading = self.rng.range(-std::f32::consts::PI, std::f32::consts::PI);
             let id = self.units.spawn(kind, p, heading);
-            if wave != 0 {
-                if let Some(i) = self.units.index_of(id) {
-                    self.units.wave[i] = wave;
+            if let Some(i) = self.units.index_of(id) {
+                self.units.wave[i] = wave;
+                if self.units.team[i] == Team::Hive && kind != UnitKind::Nest {
+                    self.units.pack[i] = pack;
+                    self.units.lane[i] = (p - center).clamp_len(spread) * LANE_KEEP;
                 }
             }
         }
@@ -529,6 +549,7 @@ impl World {
             Command::SetSpawning(on) => self.spawner.enabled = *on,
             Command::WavePlan(plan) => self.spawner.plan = plan.clone(),
             Command::Difficulty(d) => self.sentry.set_difficulty(*d),
+            Command::Tactic(t) => self.respond(*t),
             Command::Escalation { every_s, factor } => {
                 self.spawner.config.escalate_every_s = every_s.max(0.0);
                 self.spawner.config.escalate_factor = factor.max(0.0);
@@ -541,7 +562,9 @@ impl World {
             }
             Command::Wave(count) => {
                 for (kind, at, n, spread) in self.spawner.wave_now(*count) {
+                    let from = self.units.len();
                     self.spawn_group(kind, at, n, spread);
+                    self.take_route(from);
                     // Commands run before the tick clears its events.
                     let y = self.terrain.height_at(at);
                     self.queued_events.push(Event::WaveLaunched {
@@ -1182,6 +1205,7 @@ impl World {
                     &walls,
                 )))
             };
+            self.update_routes();
         }
         let mut needed: Vec<usize> = Vec::new();
         let u = &self.units;
@@ -1242,10 +1266,16 @@ impl World {
                     .find(|n| n.pos == at)
                     .map_or(0, |n| n.waves_sent);
                 let id = self.sentry.open(at.dist(self.core_pos), tick, round);
+                self.sentry.extend(id, self.route_ticks());
                 waves.push((at, id));
                 id
             };
+            let from = self.units.len();
             self.spawn_group_tagged(kind, at, n, spread, id);
+            // The trickle always takes the shortest path.
+            if id != 0 {
+                self.take_route(from);
+            }
         }
         for (at, count) in std::mem::take(&mut self.spawner.launched) {
             let y = self.terrain.height_at(at);

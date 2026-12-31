@@ -108,6 +108,13 @@ func on_event(type: int, sub: int, at: Vector3, extra: float) -> void:
 			add("Tunnel opened: %d Hive units" % int(extra), at, C_TUNNEL)
 		12:
 			add("Tunnel collapsed", at, Color(0.5, 1.0, 0.6))
+		16:
+			var text := "Hive attacks by the shortest path again"
+			if sub == 1:
+				text = "Hive changes direction: next waves go around the defenses"
+			elif sub == 2:
+				text = "Hive surge: the next %d waves are larger" % int(extra)
+			add(text, at, C_WAVE)
 		13:
 			var left := int(extra)
 			add("Hive nest destroyed: %d left" % left if left > 0 else "Last Hive nest destroyed", at, Color(0.5, 1.0, 0.6))

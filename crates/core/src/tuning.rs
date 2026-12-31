@@ -64,6 +64,11 @@ pub struct Tuning {
     pub stable_waves: u32,
     /// Most structures lost in a wave that still counts as held.
     pub stable_losses: u32,
+    /// Hive tactics (see `tactics`): progress that makes the Hive change
+    /// its attack, and a surge's wave size factor and length in waves.
+    pub adapt_after: f32,
+    pub surge_mult: f32,
+    pub surge_waves: u32,
 }
 
 /// Turret sizes, as `StructKind::turret_size` numbers them.
@@ -99,6 +104,9 @@ impl Tuning {
             extraction_target: crate::map::EXTRACTION_TARGET,
             stable_waves: crate::victory::STABLE_WAVES,
             stable_losses: crate::victory::STABLE_LOSSES,
+            adapt_after: crate::tactics::ADAPT_AFTER,
+            surge_mult: crate::tactics::SURGE_MULT,
+            surge_waves: crate::tactics::SURGE_WAVES,
         }
     }
 
@@ -119,6 +127,14 @@ impl Tuning {
         s += &format!("stable_waves = {}\n", self.stable_waves);
         s += "# Most structures (not conveyors) lost in a wave that still counts as held.\n";
         s += &format!("stable_losses = {}\n\n", self.stable_losses);
+        s += "# How the Hive answers waves that are beaten back. Each wave adds how far\n";
+        s += "# out it was stopped (1 at its nest, 0 at the Core, shared between the nests);\n";
+        s += "# at `after` the Hive changes direction or surges. A surge multiplies the\n";
+        s += "# size of each nest's next surge_waves waves by surge_size.\n";
+        s += "[adapt]\n";
+        s += &format!("after = {}\n", self.adapt_after);
+        s += &format!("surge_size = {}\n", self.surge_mult);
+        s += &format!("surge_waves = {}\n\n", self.surge_waves);
         s +=
             "[lines]\n# Ore per meter of walls, conveyors and trenches; ore per mine in a field.\n";
         s += &format!("wall_ore_per_m = {}\n", self.wall_ore_per_m);
@@ -265,6 +281,7 @@ enum Section {
     None,
     Bad,
     Rules,
+    Adapt,
     Lines,
     Power,
     Unit(UnitKind),
@@ -278,6 +295,7 @@ impl Section {
     fn from(head: &str) -> Section {
         match head.split_once('.') {
             None if head == "rules" => Section::Rules,
+            None if head == "adapt" => Section::Adapt,
             None if head == "lines" => Section::Lines,
             None if head == "power" => Section::Power,
             Some(("unit", n)) => UnitKind::from_name(n).map_or(Section::Bad, Section::Unit),
@@ -309,6 +327,12 @@ fn set(t: &mut Tuning, section: Section, key: &str, v: f32) -> Result<(), String
             "extraction_target" => t.extraction_target = v,
             "stable_waves" => t.stable_waves = (v.round() as u32).max(1),
             "stable_losses" => t.stable_losses = v.round() as u32,
+            _ => return Err(unknown()),
+        },
+        Section::Adapt => match key {
+            "after" => t.adapt_after = v,
+            "surge_size" => t.surge_mult = v,
+            "surge_waves" => t.surge_waves = v.round() as u32,
             _ => return Err(unknown()),
         },
         Section::Lines => match key {

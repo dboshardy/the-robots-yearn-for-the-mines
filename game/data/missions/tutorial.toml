@@ -21,6 +21,9 @@ walkers = 4
 first_wave_s = 480
 wave_interval_s = 90
 jitter = 0.1
+# 1: waves change direction and surge when they are beaten back; 0: always
+# the shortest path.
+adapt = 0
 wave_sizes = [2, 3, 4, 6, 8, 10, 12, 15, 20]
 breacher_from_wave = 3
 breacher_per_drones = 8

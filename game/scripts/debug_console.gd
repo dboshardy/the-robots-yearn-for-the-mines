@@ -23,6 +23,7 @@ const HELP := """Commands:
                                2 arc projectors and a heavy cannon (all built, guns never run dry)
   nextwave <seconds>           move the next scheduled wave to that many seconds from now
   difficulty <name>            sentry: off, easiest, easy, normal, hard, hardest
+  tactic direct|flank|surge    the Hive changes its attack now: shortest path, a way around the base, larger waves
   escalate <minutes> [factor]  spawning grows by factor (default 1.5) every that many game minutes; 0 turns it off
   stress <count>               remove all Hive, then wave <count>
   spawning on|off              scheduled spawning (trickle and waves)
@@ -153,6 +154,10 @@ func run(text: String) -> String:
 			if a.size() < 2 or not battle.set_difficulty(a[1]):
 				return "usage: difficulty off|easiest|easy|normal|hard|hardest"
 			return "difficulty %s" % a[1]
+		"tactic":
+			if a.size() < 2 or not battle.hive_tactic(a[1]):
+				return "usage: tactic direct|flank|surge"
+			return "Hive tactic: %s" % a[1]
 		"escalate":
 			if a.size() < 2:
 				return "usage: escalate <minutes> [factor]"

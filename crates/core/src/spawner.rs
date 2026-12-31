@@ -32,6 +32,8 @@ pub struct SpawnConfig {
     /// by `escalate_factor`. 0 turns escalation off.
     pub escalate_every_s: f32,
     pub escalate_factor: f32,
+    /// Waves change direction and surge when beaten back (see `tactics`).
+    pub adapt: bool,
 }
 
 impl SpawnConfig {
@@ -52,6 +54,7 @@ impl SpawnConfig {
             ],
             escalate_every_s: 300.0,
             escalate_factor: 1.5,
+            adapt: true,
         }
     }
 }
@@ -90,8 +93,21 @@ pub struct SpawnNode {
     /// Tick of this node's next wave.
     pub next_wave: u64,
     pub waves_sent: u32,
+    /// Waves of a surge still to launch (see `tactics`).
+    pub surge_waves: u32,
     /// Fractional units owed by the trickle.
     trickle_acc: f32,
+}
+
+impl SpawnNode {
+    /// Multiplier a surge puts on this node's next wave.
+    fn surge(&self) -> f32 {
+        if self.surge_waves > 0 {
+            crate::tuning::get().surge_mult
+        } else {
+            1.0
+        }
+    }
 }
 
 pub struct Spawner {
@@ -136,6 +152,7 @@ impl Spawner {
                 kind: UnitKind::Drone,
                 next_wave: (config.first_wave_s * TICK_HZ as f32) as u64,
                 waves_sent: 0,
+                surge_waves: 0,
                 trickle_acc: 0.0,
             });
         }
@@ -184,10 +201,12 @@ impl Spawner {
                 out.push((n.kind, n.pos, k as u32, TRICKLE_SPREAD));
             }
             if tick >= n.next_wave {
+                let mult = self.sentry_mult * n.surge();
+                n.surge_waves = n.surge_waves.saturating_sub(1);
                 let mut total = 0;
                 if let Some(plan) = &self.plan {
                     let secs = self.active_ticks as f32 / TICK_HZ as f32;
-                    let share = plan.supply_at(secs) * scale * self.sentry_mult / node_count as f32;
+                    let share = plan.supply_at(secs) * scale * mult / node_count as f32;
                     let mix =
                         crate::waves::split(share.round() as u32, &plan.weights, &mut self.rng);
                     let spread = wave_spread(mix[0]);
@@ -199,10 +218,7 @@ impl Spawner {
                         }
                     }
                 } else {
-                    let count = scaled(
-                        self.config.wave_size(n.waves_sent),
-                        scale * self.sentry_mult,
-                    );
+                    let count = scaled(self.config.wave_size(n.waves_sent), scale * mult);
                     out.push((n.kind, n.pos, count, wave_spread(count)));
                     total = count;
                     for (k, c) in self.config.specialists(n.waves_sent, count) {
@@ -245,17 +261,15 @@ impl Spawner {
     /// Size of a node's next wave, with escalation: units, or supply when
     /// a wave plan is set. `tick` is now.
     pub fn next_size(&self, node: &SpawnNode, tick: u64) -> u32 {
+        let mult = self.sentry_mult * node.surge();
         match &self.plan {
             Some(plan) => {
                 let wait = node.next_wave.saturating_sub(tick) as f32 / TICK_HZ as f32;
                 let secs = self.active_ticks as f32 / TICK_HZ as f32 + wait;
                 let n = self.nodes.len().max(1) as f32;
-                (plan.supply_at(secs) * self.scale() * self.sentry_mult / n).round() as u32
+                (plan.supply_at(secs) * self.scale() * mult / n).round() as u32
             }
-            None => scaled(
-                self.config.wave_size(node.waves_sent),
-                self.scale() * self.sentry_mult,
-            ),
+            None => scaled(self.config.wave_size(node.waves_sent), self.scale() * mult),
         }
     }
 
