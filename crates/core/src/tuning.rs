@@ -1,7 +1,7 @@
 //! Tuning: the numbers a designer changes without a rebuild.
 //!
 //! One table holds unit stats and build costs, weapon stats, structure hit
-//! points and costs, the cost per meter of lines, and the victory rules.
+//! points and costs, the cost per meter of lines, and the map sizes.
 //! The defaults are the values in code (`kinds.rs`, `weapons.rs`,
 //! `structures.rs`, `map.rs`, `victory.rs`). [`parse`] reads a tuning file
 //! (`game/data/tuning.toml`): every key is optional and a missing key keeps

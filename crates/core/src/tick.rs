@@ -1732,20 +1732,4 @@ mod order_tests {
         let p = w.units.pos[w.units.index_of(u).unwrap()];
         assert!(p.dist(w.core_pos) < 16.0, "{p:?}");
     }
-
-    #[test]
-    fn holding_the_quota_wins() {
-        let mut w = World::flat(8);
-        w.apply(&Command::Land(0));
-        w.apply(&Command::SetSpawning(false));
-        run(&mut w, 1.0);
-        assert!(!w.won);
-        w.mission.quota = Some(3_000.0);
-        w.bank.ore = 2_900.0;
-        run(&mut w, 0.1);
-        assert!(!w.won);
-        w.bank.ore = 3_000.0;
-        run(&mut w, 0.1);
-        assert!(w.won);
-    }
 }

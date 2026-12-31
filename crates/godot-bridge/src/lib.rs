@@ -340,7 +340,7 @@ impl Battle {
     /// landing, ore, crystals, rounds in guns, ore mined, rounds made and
     /// rounds fired over the last minute, Colony units, Hive units),
     /// `every_s`, `duration_s`, `wave`, `ended`, `won`, `left`, `delivered`
-    /// and `kept` (ore, once left), `victory`, `defeated`,
+    /// and `kept` (ore, once left), `defeated`,
     /// `kills` (weapon name to Hive units killed, most first), `hive_killed`
     /// and `colony_lost` (kind name to count), `sectors` (names),
     /// `lost_by_sector` and `belts_lost_by_sector`.
@@ -398,7 +398,6 @@ impl Battle {
             "left" => s.settled.is_some(),
             "delivered" => s.settled.map_or(0.0, |x| x.delivered),
             "kept" => s.settled.map_or(0.0, |x| x.kept),
-            "victory" => s.victory.name(),
             "defeated" => s.defeated,
             "kills" => &kd,
             "hive_killed" => &by_kind(&r.hive_killed),
@@ -1935,7 +1934,6 @@ impl Battle {
             "quota" => s.quota,
             "can_leave" => s.can_leave,
             "left" => s.settled.is_some(),
-            "victory" => s.victory.name(),
             "nests_left" => s.nests_left as i64,
             "nests_total" => s.nests.len() as i64,
             "prod_minute" => &PackedFloat32Array::from(&s.prod_minute[..]).to_variant(),

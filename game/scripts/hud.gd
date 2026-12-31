@@ -215,11 +215,12 @@ func _draw_top(font: Font, s: Dictionary) -> void:
 		wave += "    DEBUG MODE"
 	var goal := ""
 	if int(s.get("nests_total", 0)) > 0:
-		goal = "%ss %d/%d standing" % [Aliens.nest(battle).capitalize(), int(s.nests_left), int(s.nests_total)]
+		var short := ceilf(float(s.quota) - float(s.ore))
+		goal = "To win: quota %s    %ss %d/%d standing" % ["met" if short <= 0.0 else "%s short" % ResourceBar.num(short),
+			Aliens.nest(battle), int(s.nests_left), int(s.nests_total)]
 	if bool(s.won) and not bool(s.left):
 		var over := float(s.ore) - float(s.quota)
-		var done := "Conquest" if String(s.victory) == "conquest" else "Quota met"
-		goal = "%s: leave with %s ore from the pause menu (F10)    %s" % [done, ResourceBar.num(floorf(maxf(over, 0.0))), goal]
+		goal = "Won: leave with %s ore from the pause menu (F10)" % ResourceBar.num(floorf(maxf(over, 0.0)))
 	var y := resources.bottom + 4.0
 	var box_w := maxf(font.get_string_size(wave, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x,
 		font.get_string_size(goal, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x) + 18.0

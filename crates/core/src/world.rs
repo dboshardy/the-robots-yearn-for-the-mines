@@ -149,8 +149,6 @@ pub struct World {
     /// The quota was met or every nest destroyed; the battle goes on until
     /// the player leaves or the Core falls.
     pub won: bool,
-    /// How the battle was won.
-    pub victory: crate::victory::Victory,
     /// Set once the player has left.
     pub settled: Option<crate::victory::Settlement>,
     /// Hive nests standing, in spawn node order, and how many there were.
@@ -300,7 +298,6 @@ impl World {
             on_net: Vec::new(),
             defeated: false,
             won: false,
-            victory: Default::default(),
             settled: None,
             nests: Vec::new(),
             nests_total: 0,

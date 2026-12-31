@@ -15,7 +15,8 @@ aliens = "hive"
 # (missing: from the seed). Craters: none, light, medium or heavy
 # (missing: the biome's default).
 biome = "cratered"
-# Ore the landlord takes. Held in the Core at once, it wins the battle; ore
+# Ore the landlord takes. Winning takes this much in the Core at once and
+# every nest destroyed; ore
 # above it is the player's on leaving. Missing: the map size's in
 # tuning.toml ([map.small] and so on).
 quota = 10000

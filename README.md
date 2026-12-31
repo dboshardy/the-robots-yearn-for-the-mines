@@ -12,7 +12,7 @@ Design document: https://claude.ai/artifact/7Qa7huRLKH48GKvPYiF7ih
 | `crates/godot-bridge` | GDExtension: the `Battle` class Godot scripts call |
 | `game/` | Godot 4.7 project: models, shaders, camera, HUD, debug tools |
 | `game/data/missions/` | Mission map files; `first_mission.toml` is the first mission |
-| `game/data/tuning.toml` | Tuning file: unit, weapon and structure stats and costs, line costs, victory rules |
+| `game/data/tuning.toml` | Tuning file: unit, weapon and structure stats and costs, line costs, map sizes |
 | `tools/` | Setup script for Windows |
 
 The game core runs on a thread of its own. Each tick it updates every unit in
@@ -115,7 +115,7 @@ map, landing at the canyon site, 2,500 ore, two nests, 8 minutes to the first
 wave and small waves. The wave editor's saved curve, difficulty and
 escalation do not apply (escalation x1.25 every 10 minutes). A 12-step guide
 covers the camera, drill, hub, gun, wall, unit orders, threats, power, trenches and
-mine fields, seismic sensors, the three goals and the battle report; steps
+mine fields, seismic sensors, how to win and the battle report; steps
 that ask for a structure end when it is built.
 
 `make mission-sim` plays the first mission headless at full speed
@@ -190,21 +190,23 @@ battle starts from a random seed and a panel at the top lists the errors.
 
 ## Rules
 
-- Win, whichever comes first (`crates/core/src/victory.rs`):
+- Win by doing both, in either order (`crates/core/src/victory.rs`). They must
+  be true at the same moment, so ore spent again has to be mined again.
   - Quota: hold the map's ore quota in the Core's store at once (`quota` in
     the mission file, or the map size's). Ore spent on building does not count.
-  - Conquest: destroy every Hive nest or Ascendant gate. A nest (6,000 HP) stands on each
+  - Nests: destroy every Hive nest or Ascendant gate. A nest (6,000 HP) stands on each
     spawn node from landing; guns and units fire on it like any Hive unit.
     A destroyed nest's node stops spawning. The console's Hive kill spares
     nests.
   - Holding out against waves does not win.
   - A won battle pauses and offers two choices. Leave: the landlord takes
     the quota, the ore above it is kept, and the battle ends. Keep mining:
-    the battle goes on, waves still grow, and Leave is in the pause menu.
+    the battle goes on with no more waves, and Leave is in the pause menu.
     Ore can still be spent; if the store holds less than the quota on
     leaving, the landlord takes what there is. What is kept has no use until there is a campaign.
-  - The top-left panel shows the ore held and the nests standing.
-- Lose: the Core is destroyed, also after the quota was met.
+  - The top-left panel shows the ore held, the ore still short of
+    the quota and the nests standing.
+- Lose: the Core is destroyed, also after winning, until the player leaves.
 - Battle report (F7; opens on its own when the player leaves or the Core falls;
   `crates/core/src/report.rs`, `game/scripts/battle_report.gd`):
   - Outcome, time since landing, wave reached.

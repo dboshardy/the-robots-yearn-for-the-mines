@@ -61,7 +61,7 @@ func open(as_mode: String) -> void:
 	if mode == "title":
 		_title.text = "The Robots Yearn for the Mines"
 		_sub.text = "Land a mining colony, build a defense, and hold out against the Hive or the Ascendant."
-		_add("First landing", "The first mission: pick a landing site, then meet the ore quota or destroy every Hive nest.", "mission")
+		_add("First landing", "The first mission: pick a landing site, then meet the ore quota and destroy every Hive nest.", "mission")
 		_add("Tutorial", "A guided battle with a long build time and small waves.", "tutorial")
 		_add("Random map", "Hive or Ascendant, at random. Choose the map size next.", "choose_size")
 		_add("Quit", "", "quit")
@@ -74,10 +74,9 @@ func open(as_mode: String) -> void:
 		_add("Back", "", "back")
 	elif mode == "won":
 		var s := battle.stats()
-		var conquest := String(s.victory) == "conquest"
-		_title.text = "Conquest" if conquest else "Quota met"
-		_sub.text = ("Every %s is destroyed." % Aliens.full_nest(battle) if conquest else "The Core holds the %s ore the landlord takes." % ResourceBar.num(float(s.quota))) \
-			+ " Leave now, or keep mining: ore above the quota is yours when you leave. If the Core falls, you lose it all."
+		_title.text = "Battle won"
+		_sub.text = ("Every %s is destroyed and the Core holds the %s ore the landlord takes." % [Aliens.full_nest(battle), ResourceBar.num(float(s.quota))]) \
+			+ " No more waves come. Leave now, or keep mining: ore above the quota is yours when you leave."
 		# First, so a key pressed as the menu opens does not leave.
 		_add("Keep mining", "Leave later from the pause menu (Esc or F10).", "resume")
 		_add_leave(s)

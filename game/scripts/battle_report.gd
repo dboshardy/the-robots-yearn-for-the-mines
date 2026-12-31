@@ -147,8 +147,7 @@ func _headline() -> String:
 	if bool(_r.defeated):
 		return "Defeat: the Core was destroyed"
 	if bool(_r.won):
-		var how := "Conquest" if String(_r.victory) == "conquest" else "Quota met"
-		return "Victory: %s" % how if bool(_r.left) else "%s, still mining" % how
+		return "Victory" if bool(_r.left) else "Won, still mining"
 	return "Battle report so far"
 
 
