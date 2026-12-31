@@ -146,10 +146,13 @@ pub struct World {
     pub fog: crate::fog::Fog,
     /// The Core was destroyed.
     pub defeated: bool,
-    /// The Core's store reached the extraction target.
+    /// The quota was met or every nest destroyed; the battle goes on until
+    /// the player leaves or the Core falls.
     pub won: bool,
     /// How the battle was won.
     pub victory: crate::victory::Victory,
+    /// Set once the player has left.
+    pub settled: Option<crate::victory::Settlement>,
     /// Hive nests standing, in spawn node order, and how many there were.
     pub nests: Vec<crate::units::UnitId>,
     pub nests_total: u32,
@@ -281,6 +284,7 @@ impl World {
             defeated: false,
             won: false,
             victory: Default::default(),
+            settled: None,
             nests: Vec::new(),
             nests_total: 0,
             nest_spots: Vec::new(),
@@ -410,6 +414,9 @@ impl World {
     }
 
     pub fn apply(&mut self, cmd: &Command) {
+        if self.settled.is_some() {
+            return;
+        }
         match cmd {
             Command::Spawn {
                 kind,
@@ -514,6 +521,7 @@ impl World {
             Command::TestGun(kind, ammo) => {
                 self.build_test_gun(*kind, *ammo);
             }
+            Command::Leave => self.leave(),
             Command::Land(site) => self.land(*site),
             Command::Debug(on) => {
                 self.debug = *on;

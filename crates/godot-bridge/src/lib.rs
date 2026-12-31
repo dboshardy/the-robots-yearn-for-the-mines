@@ -297,7 +297,8 @@ impl Battle {
     /// The battle report: `samples` (`REPORT_FLOATS` each: seconds since
     /// landing, ore, crystals, rounds in guns, ore mined, rounds made and
     /// rounds fired over the last minute, Colony units, Hive units),
-    /// `every_s`, `duration_s`, `wave`, `ended`, `victory`, `defeated`,
+    /// `every_s`, `duration_s`, `wave`, `ended`, `won`, `left`, `delivered`
+    /// and `kept` (ore, once left), `victory`, `defeated`,
     /// `kills` (weapon name to Hive units killed, most first), `hive_killed`
     /// and `colony_lost` (kind name to count), `sectors` (names),
     /// `lost_by_sector` and `belts_lost_by_sector`.
@@ -351,6 +352,10 @@ impl Battle {
             "duration_s" => end.saturating_sub(start) as f32 / TICK_HZ as f32,
             "wave" => r.wave as i64,
             "ended" => r.end_tick.is_some(),
+            "won" => s.won,
+            "left" => s.settled.is_some(),
+            "delivered" => s.settled.map_or(0.0, |x| x.delivered),
+            "kept" => s.settled.map_or(0.0, |x| x.kept),
             "victory" => s.victory.name(),
             "defeated" => s.defeated,
             "kills" => &kd,
@@ -1649,6 +1654,15 @@ impl Battle {
         }
     }
 
+    /// Leaves a won battle: the landlord takes the quota, the player keeps
+    /// the rest. Ignored while `can_leave` in `stats()` is false.
+    #[func]
+    fn leave(&self) {
+        if let Some(r) = &self.runner {
+            r.command(Command::Leave);
+        }
+    }
+
     /// Turns scheduled enemy spawning (trickle and waves) on or off.
     #[func]
     fn set_spawning(&self, on: bool) {
@@ -1876,7 +1890,9 @@ impl Battle {
             "waves_sent" => s.waves_sent as i64,
             "items" => (s.items.len() / ITEM_FLOATS) as i64,
             "won" => s.won,
-            "extraction_target" => s.extraction_target,
+            "quota" => s.quota,
+            "can_leave" => s.can_leave,
+            "left" => s.settled.is_some(),
             "victory" => s.victory.name(),
             "nests_left" => s.nests_left as i64,
             "nests_total" => s.nests.len() as i64,

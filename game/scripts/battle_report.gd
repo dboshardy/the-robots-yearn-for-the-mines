@@ -64,7 +64,7 @@ func _process(_delta: float) -> void:
 		queue_redraw()
 	elif not _shown_end:
 		var s := battle.stats()
-		if not s.is_empty() and (bool(s.won) or bool(s.defeated)):
+		if not s.is_empty() and (bool(s.left) or bool(s.defeated)):
 			_shown_end = true
 			visible = true
 			_open()
@@ -115,6 +115,8 @@ func _draw() -> void:
 	draw_string(font, Vector2(x0, y), _headline(), HORIZONTAL_ALIGNMENT_LEFT, -1, 26, C_TEXT)
 	var dur := int(_r.duration_s)
 	var sub := "%d:%02d since landing    Wave %d reached" % [dur / 60, dur % 60, int(_r.wave)]
+	if bool(_r.left):
+		sub += "    Landlord took %s ore    You keep %s ore" % [ResourceBar.num(floorf(_r.delivered)), ResourceBar.num(floorf(_r.kept))]
 	draw_string(font, Vector2(x0, y + 26.0), sub, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, C_MUTED)
 	var keys := "R new battle    Esc or F7 close" if bool(_r.ended) else "Esc or F7 close"
 	draw_string(font, Vector2(box.end.x - 24.0 - 260.0, y), keys, HORIZONTAL_ALIGNMENT_RIGHT, 260, 15, C_MUTED)
@@ -144,11 +146,9 @@ func _draw() -> void:
 func _headline() -> String:
 	if bool(_r.defeated):
 		return "Defeat: the Core was destroyed"
-	match String(_r.victory):
-		"conquest":
-			return "Victory by Conquest"
-		"extraction":
-			return "Victory by Extraction"
+	if bool(_r.won):
+		var how := "Conquest" if String(_r.victory) == "conquest" else "Quota met"
+		return "Victory: %s" % how if bool(_r.left) else "%s, still mining" % how
 	return "Battle report so far"
 
 

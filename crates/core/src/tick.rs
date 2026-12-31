@@ -269,6 +269,12 @@ pub fn step(world: &mut World) -> StageTimes {
     let t0 = Instant::now();
     let mut times = StageTimes::default();
     world.events.clear();
+    // The player left: nothing moves any more. The tick still counts, so
+    // the front end sees the snapshot that says so.
+    if world.settled.is_some() {
+        world.tick += 1;
+        return times;
+    }
     let queued = std::mem::take(&mut world.queued_events);
     world.events.extend(queued);
     world.abilities_step();
@@ -1720,13 +1726,17 @@ mod order_tests {
     }
 
     #[test]
-    fn holding_the_extraction_target_wins() {
+    fn holding_the_quota_wins() {
         let mut w = World::flat(8);
         w.apply(&Command::Land(0));
         w.apply(&Command::SetSpawning(false));
         run(&mut w, 1.0);
         assert!(!w.won);
-        w.bank.ore = crate::tuning::get().extraction_target;
+        w.mission.quota = Some(3_000.0);
+        w.bank.ore = 2_900.0;
+        run(&mut w, 0.1);
+        assert!(!w.won);
+        w.bank.ore = 3_000.0;
         run(&mut w, 0.1);
         assert!(w.won);
     }

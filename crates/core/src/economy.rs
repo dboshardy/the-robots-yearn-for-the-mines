@@ -1395,11 +1395,7 @@ impl World {
             self.bank.crystals = self.bank.crystals.max(1_000_000.0);
         }
         // Checked before anything is spent this tick.
-        if self.landed.is_some()
-            && !self.defeated
-            && !self.debug
-            && self.bank.ore >= crate::tuning::get().extraction_target
-        {
+        if self.landed.is_some() && !self.defeated && !self.debug && self.bank.ore >= self.quota() {
             self.win(crate::victory::Victory::Extraction);
         }
         let mut hungry_changed = false;

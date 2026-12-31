@@ -6,7 +6,7 @@
 # current value against a new maximum.
 
 [rules]
-# Ore held in the Core's store at once to win by Extraction.
+# Ore quota of maps whose mission file sets none (generated maps).
 extraction_target = 10000
 
 [lines]

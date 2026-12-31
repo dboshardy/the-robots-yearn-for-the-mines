@@ -74,6 +74,8 @@ var _seed := 1
 var _done := false
 var _fog_t := 0.0
 var _landed := false
+## The choice to leave or keep mining was shown.
+var _offered := false
 
 
 func _ready() -> void:
@@ -135,6 +137,7 @@ func _start_battle(threads: int) -> void:
 		report.reset()
 	_start_from_mission(threads)
 	_landed = false
+	_offered = false
 	if map_layer:
 		_after_start()
 
@@ -215,6 +218,8 @@ func _on_menu(action: String) -> void:
 			_reload({"mission": TUTORIAL_PATH, "tutorial": "1"})
 		"random":
 			_reload({"seed": str(randi() % 1000000)})
+		"leave":
+			battle.leave()
 		"restart":
 			menu.close()
 			_start_battle(int(_args.get("threads", "0")))
@@ -269,6 +274,11 @@ func _process(_delta: float) -> void:
 		var st := battle.stats()
 		if not _landed and int(st.get("landed", -1)) >= 0:
 			_on_landed(int(st.landed))
+		if not _offered and bool(st.get("won", false)) and not bool(st.defeated) and not menu.visible:
+			_offered = true
+			# A paused battle would never reach the tick these wait for.
+			if not (_args.has("smoke") or _args.has("shot")):
+				menu.open("won")
 	items.refresh(battle)
 	_fog_t += _delta
 	if _fog_t > 0.25:
