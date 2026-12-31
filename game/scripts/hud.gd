@@ -47,6 +47,7 @@ const TAGS := {
 	11: ["NOT CONNECTED", Color(0.7, 0.7, 0.7)],
 	12: ["OUT OF REACH", Color(1.0, 0.75, 0.2)],
 	13: ["LOW POWER", Color(1.0, 0.45, 0.35)],
+	14: ["NO ROUTE OUT", Color(1.0, 0.45, 0.35)],
 }
 const SITE_TAGS := {
 	1: ["SELF-SUSTAINING", Color(0.45, 1.0, 0.5)],
@@ -271,6 +272,9 @@ func _draw_site_picker(font: Font) -> void:
 
 
 func _draw_tags(font: Font) -> void:
+	var mouse := get_local_mouse_position()
+	var hover_st := 0
+	var hover_box := Rect2()
 	for id in structures.records:
 		var r: Dictionary = structures.records[id]
 		var lift := 6.5 if r.on_wall else 4.5
@@ -305,6 +309,9 @@ func _draw_tags(font: Font) -> void:
 			var box := Rect2(sp + Vector2(-tw * 0.5, -20), Vector2(tw, 14))
 			draw_rect(box, Color(0, 0, 0, 0.75))
 			draw_string(font, box.position + Vector2(4, 11), tag[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, tag[1])
+			if box.grow(3).has_point(mouse):
+				hover_st = st
+				hover_box = box
 		var site: int = r.get("site", 0)
 		if SITE_TAGS.has(site) and r.kind == "depot":
 			var tag: Array = SITE_TAGS[site]
@@ -312,6 +319,23 @@ func _draw_tags(font: Font) -> void:
 			var box := Rect2(sp + Vector2(-tw * 0.5, -40), Vector2(tw, 16))
 			draw_rect(box, Color(0, 0, 0, 0.75))
 			draw_string(font, box.position + Vector2(5, 12), tag[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, tag[1])
+	if hover_st != 0:
+		_draw_status_tip(font, hover_st, hover_box)
+
+
+## Tooltip over a status tag: the status and how to clear it.
+func _draw_status_tip(font: Font, st: int, box: Rect2) -> void:
+	var w := 340.0
+	var body := Battle.status_help(st)
+	var h := 32.0 + font.get_multiline_string_size(body, HORIZONTAL_ALIGNMENT_LEFT, w - 16, 13).y
+	var at := Vector2(clampf(box.get_center().x - w * 0.5, 8.0, size.x - w - 8.0), box.position.y - h - 6.0)
+	if at.y < 8.0:
+		at.y = box.end.y + 6.0
+	draw_rect(Rect2(at, Vector2(w, h)), Color(0, 0, 0, 0.9))
+	draw_rect(Rect2(at, Vector2(w, h)), Color(0.45, 0.5, 0.55), false, 1.0)
+	var tag: Array = TAGS.get(st, [Battle.status_name(st).to_upper(), Color(0.3, 0.9, 1.0)])
+	draw_string(font, at + Vector2(8, 18), tag[0], HORIZONTAL_ALIGNMENT_LEFT, w - 16, 14, tag[1])
+	draw_multiline_string(font, at + Vector2(8, 36), body, HORIZONTAL_ALIGNMENT_LEFT, w - 16, 13, -1, Color(0.85, 0.88, 0.92))
 
 
 ## One line of a conveyor for the panel: items per minute, which way on the
@@ -342,7 +366,7 @@ func _draw_panel(font: Font) -> void:
 	lines.append("HP %d%%" % roundi(float(r.hp) * 100.0))
 	var st: int = r.status
 	if st != 0:
-		lines.append("Status: %s" % Battle.status_name(st))
+		lines.append("Status: %s (?)" % Battle.status_name(st))
 	var out_mw := Battle.power_output(r.kind)
 	if out_mw > 0.0:
 		lines.append("Supplies %s MW%s" % [mw(out_mw), "" if r.built else " once built"])
@@ -434,6 +458,10 @@ func _draw_panel(font: Font) -> void:
 	for i in lines.size():
 		var at := box.position + Vector2(150.0 + (i / ceili(lines.size() / 2.0)) * col_w, 62 + (i % ceili(lines.size() / 2.0)) * 18)
 		draw_string(font, at, lines[i], HORIZONTAL_ALIGNMENT_LEFT, col_w - 8, 13, Color(0.85, 0.88, 0.92))
+		if lines[i].begins_with("Status: "):
+			var hit := Rect2(at - Vector2(0, 14), Vector2(col_w - 8, 18))
+			if hit.has_point(get_local_mouse_position()):
+				_draw_status_tip(font, st, hit)
 
 
 const ICONS := preload("res://scripts/icons.gd")
