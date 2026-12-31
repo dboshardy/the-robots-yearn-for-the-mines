@@ -70,7 +70,7 @@ impl SiteStyle {
         match self {
             SiteStyle::Canyon => "rock ring with two passes",
             SiteStyle::Plain => "rich ore, open on all sides",
-            SiteStyle::Ridge => "ridge toward the Hive, crystals near",
+            SiteStyle::Ridge => "ridge toward the enemy, crystals near",
             SiteStyle::Broken => "outcrops, extra small deposits",
         }
     }
@@ -104,17 +104,103 @@ pub struct MapInfo {
     pub hive_radius: f32,
     pub biome: Biome,
     pub craters: Craters,
+    /// Ore in each landing site's vein when the map was made. A large drill
+    /// at richness 1 is paced to empty this much (`economy::drill_rate`).
+    pub vein: f32,
 }
 
-/// Win condition: ore held in the Core's store at once.
-pub const EXTRACTION_TARGET: f32 = 10_000.0;
-/// Ore in each site's major vein: three times the target, so the colony
-/// cannot spend freely on defenses and still win from one vein.
-pub const MAJOR_VEIN: f32 = EXTRACTION_TARGET * 3.0;
+/// Map size, as a mission file names it. Each has its `[map.*]` section in
+/// the tuning file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum MapSize {
+    #[default]
+    Small = 0,
+    Medium = 1,
+    Large = 2,
+}
+
+/// What a map size sets.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SizeStats {
+    /// Length of a side, meters.
+    pub width: f32,
+    /// Landing sites.
+    pub sites: usize,
+    /// Ore the landlord takes, unless the mission file says.
+    pub quota: f32,
+}
+
+/// Limits on a map's width, meters, and on its landing sites (one number
+/// key each).
+pub const WIDTH_RANGE: (f32, f32) = (400.0, 1536.0);
+pub const SITES_MAX: usize = 9;
+
+impl SizeStats {
+    /// Half the width, on whole navigation, fog and flow cells.
+    pub fn half(&self) -> f32 {
+        (self.width / 16.0).round() * 8.0
+    }
+}
+
+impl MapSize {
+    pub const ALL: [MapSize; 3] = [MapSize::Small, MapSize::Medium, MapSize::Large];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            MapSize::Small => "small",
+            MapSize::Medium => "medium",
+            MapSize::Large => "large",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<MapSize> {
+        Self::ALL.into_iter().find(|s| s.key() == key)
+    }
+
+    pub const fn default_stats(self) -> SizeStats {
+        let (width, sites, quota) = match self {
+            MapSize::Small => (512.0, 4, 10_000.0),
+            MapSize::Medium => (768.0, 5, 15_000.0),
+            MapSize::Large => (1024.0, 6, 20_000.0),
+        };
+        SizeStats {
+            width,
+            sites,
+            quota,
+        }
+    }
+}
+
+/// Ore in each landing site's vein, as a share of the quota: the rest has to
+/// come from deposits between the bases.
+pub const SITE_VEIN: f32 = 0.6;
+/// Ore in each deposit between the bases.
+pub const FIELD_ORE: f32 = 15_000.0;
+/// Ore, crystal deposits and ridges on a map of `MapSize::Small`'s area;
+/// larger maps get more in proportion.
+const FIELDS: f32 = 7.0;
+const CRYSTALS: f32 = 3.0;
+const RIDGES: f32 = 6.0;
+
+/// What a map is generated from, besides its seed.
+#[derive(Clone, Debug)]
+pub struct MapPlan {
+    pub half: f32,
+    pub sites: usize,
+    /// Ore in each landing site's vein.
+    pub vein: f32,
+    /// Ore in each deposit between the bases.
+    pub field_ore: f32,
+    /// `None`: from the seed.
+    pub biome: Option<Biome>,
+    /// `None`: the biome's default.
+    pub craters: Option<Craters>,
+    pub water: Option<f32>,
+}
 
 /// Distance from a site to its major ore deposit.
 pub const DEPOSIT_OFFSET: f32 = 24.0;
-const SITES: usize = 4;
 
 impl MapInfo {
     /// Generates the map plan and the terrain that goes with it; the biome
@@ -132,6 +218,33 @@ impl MapInfo {
         craters: Option<Craters>,
         water: Option<f32>,
     ) -> (MapInfo, Terrain) {
+        let small = MapSize::Small.default_stats();
+        MapInfo::generate_plan(
+            seed,
+            &MapPlan {
+                half,
+                sites: small.sites,
+                vein: small.quota * SITE_VEIN,
+                field_ore: FIELD_ORE,
+                biome,
+                craters,
+                water,
+            },
+        )
+    }
+
+    pub fn generate_plan(seed: u64, p: &MapPlan) -> (MapInfo, Terrain) {
+        let &MapPlan {
+            half,
+            sites: site_count,
+            vein,
+            field_ore,
+            biome,
+            craters,
+            water,
+        } = p;
+        let area = (half / (MapSize::Small.default_stats().width / 2.0)).powi(2);
+        let per_area = |n: f32| (n * area).round() as u32;
         let biome = biome.unwrap_or_else(|| Biome::from_seed(seed));
         let craters = craters.unwrap_or_else(|| biome.default_craters());
         let water = water.unwrap_or_else(|| biome.default_water());
@@ -148,7 +261,7 @@ impl MapInfo {
         let mut pos: Vec<V2> = Vec::new();
         let (mut min_hive, mut min_gap) = (half * 0.95, half * 0.6);
         let mut tries = 0;
-        while pos.len() < SITES {
+        while pos.len() < site_count {
             tries += 1;
             if tries % 400 == 0 {
                 // Relax the rules a little if the map is crowded.
@@ -177,7 +290,7 @@ impl MapInfo {
 
         let mut plan = TerrainPlan {
             anchor: hive_center,
-            ridges: 6,
+            ridges: per_area(RIDGES) as _,
             biome,
             craters,
             water,
@@ -197,9 +310,9 @@ impl MapInfo {
             };
             let dp = p + side * DEPOSIT_OFFSET;
             let (radius, amount, richness) = match style {
-                SiteStyle::Plain => (10.0, MAJOR_VEIN, 1.5),
-                SiteStyle::Ridge => (8.0, MAJOR_VEIN, 0.9),
-                _ => (9.0, MAJOR_VEIN, 1.0),
+                SiteStyle::Plain => (10.0, vein, 1.5),
+                SiteStyle::Ridge => (8.0, vein, 0.9),
+                _ => (9.0, vein, 1.0),
             };
             let deposit = deposits.len();
             deposits.push(Deposit {
@@ -302,19 +415,19 @@ impl MapInfo {
             }
             None
         };
-        for _ in 0..7 {
+        for _ in 0..per_area(FIELDS) {
             if let Some(q) = place_free(&mut rng, 75.0, &deposits) {
                 deposits.push(Deposit {
                     kind: Resource::Ore,
                     pos: q,
                     radius: 6.0,
-                    amount: 15_000.0,
+                    amount: field_ore,
                     richness: 0.8,
                 });
                 plan.clear.push((q, 12.0));
             }
         }
-        for _ in 0..3 {
+        for _ in 0..per_area(CRYSTALS) {
             if let Some(q) = place_free(&mut rng, 110.0, &deposits) {
                 deposits.push(Deposit {
                     kind: Resource::Crystal,
@@ -371,6 +484,7 @@ impl MapInfo {
                 hive_radius,
                 biome,
                 craters,
+                vein,
             },
             terrain,
         )
@@ -394,13 +508,14 @@ impl MapInfo {
                 kind: Resource::Ore,
                 pos: core + V2::new(0.0, DEPOSIT_OFFSET),
                 radius: 9.0,
-                amount: MAJOR_VEIN,
+                amount: 30_000.0,
                 richness: 1.0,
             }],
             hive_center: V2::new(half - 40.0, 0.0),
             hive_radius: 36.0,
             biome: Biome::Cratered,
             craters: Craters::None,
+            vein: MapSize::Small.default_stats().quota * SITE_VEIN,
         }
     }
 
@@ -551,7 +666,7 @@ mod tests {
     fn sites_are_clear_reachable_and_far_from_the_hive() {
         for seed in [1u64, 2, 3, 42, 777] {
             let (m, t) = MapInfo::generate(seed, 256.0);
-            assert_eq!(m.sites.len(), SITES);
+            assert_eq!(m.sites.len(), 4);
             let reach = t.reachable_from(m.hive_center);
             for s in &m.sites {
                 for a in 0..16 {

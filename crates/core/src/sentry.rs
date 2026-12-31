@@ -12,8 +12,18 @@ use crate::kinds::Team;
 use crate::world::World;
 use crate::TICK_HZ;
 
-/// A wave counts as over this long after launch, seconds.
+/// A wave counts as over this long after launch, seconds, or later when its
+/// lead unit needs longer to walk to the Core (`wave_timeout`).
 pub const WAVE_TIMEOUT_S: f32 = 150.0;
+/// Path length over straight distance, and seconds to fight, allowed for.
+const DETOUR: f32 = 1.4;
+const FIGHT_S: f32 = 60.0;
+
+/// Seconds until a wave launched `dist` from the Core, its lead unit walking
+/// at `speed`, counts as over.
+pub fn wave_timeout(dist: f32, speed: f32) -> f32 {
+    WAVE_TIMEOUT_S.max(dist * DETOUR / speed.max(0.1) + FIGHT_S)
+}
 /// Scores below this were beaten far out; above `CLOSE` got close.
 pub const FAR: f32 = 0.5;
 pub const CLOSE: f32 = 0.8;
@@ -183,9 +193,10 @@ impl World {
             }
         }
         let tick = self.tick;
-        let timeout = (WAVE_TIMEOUT_S * TICK_HZ as f32) as u64;
+        let speed = self.spawner.config.race.lead().stats().speed;
         let mut over = Vec::new();
         for (k, r) in self.sentry.records.iter().enumerate() {
+            let timeout = (wave_timeout(r.spawn_dist, speed) * TICK_HZ as f32) as u64;
             if r.gone >= r.count || tick.saturating_sub(r.launched_tick) >= timeout {
                 over.push(k);
             }

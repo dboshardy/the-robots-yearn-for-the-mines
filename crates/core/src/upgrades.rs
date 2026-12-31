@@ -9,8 +9,8 @@
 //! An upgrade is ordered on a built structure: its crystals are paid at
 //! once, a worker carries the kit to it, and it draws its ore from the same
 //! source as construction while it keeps working. Research runs at the
-//! Core, one topic at a time, paid up front: crystals, and for combat
-//! robotics also ore.
+//! Core, one topic at a time, paid up front: turret topics in crystals, wall
+//! and conveyor topics in ore, combat robotics in both.
 
 use crate::economy::{Source, Status, ITEM_GAP};
 use crate::kinds::{Team, UnitKind};
@@ -60,12 +60,28 @@ pub fn robotics_level(kind: UnitKind) -> u8 {
     }
 }
 
-/// Ore, crystals and seconds for combat robotics levels 1 to 3. The tuning
-/// file overrides these (`[research.robotics_N]`).
-pub const ROBOTICS_COST: [(f32, f32, f32); 3] = [
+/// Ore, crystals and seconds of each level of one topic.
+pub type LevelCosts = [(f32, f32, f32); 3];
+
+/// Turret topics are paid in crystals, wall and conveyor topics in ore,
+/// combat robotics in both.
+const TURRET_COST: LevelCosts = [(0.0, 150.0, 30.0), (0.0, 300.0, 60.0), (0.0, 500.0, 90.0)];
+const WORKS_COST: LevelCosts = [(300.0, 0.0, 30.0), (600.0, 0.0, 60.0), (1000.0, 0.0, 90.0)];
+const ROBOTICS_COST: LevelCosts = [
     (600.0, 250.0, 120.0),
     (900.0, 250.0, 120.0),
     (1200.0, 400.0, 150.0),
+];
+/// Costs per topic, by `Research`. The tuning file overrides these
+/// (`[research.<key>_<level>]`).
+pub const RESEARCH_COST: [LevelCosts; Research::COUNT] = [
+    TURRET_COST,
+    TURRET_COST,
+    TURRET_COST,
+    WORKS_COST,
+    WORKS_COST,
+    WORKS_COST,
+    ROBOTICS_COST,
 ];
 
 impl Research {
@@ -96,16 +112,22 @@ impl Research {
         }
     }
 
+    /// Name in the tuning file.
+    pub fn key(self) -> &'static str {
+        match self {
+            Research::Range => "turret_range",
+            Research::Damage => "turret_damage",
+            Research::Armor => "turret_armor",
+            Research::WallDurability => "wall_durability",
+            Research::BeltSpeed => "conveyor_speed",
+            Research::BeltDurability => "conveyor_durability",
+            Research::Robotics => "robotics",
+        }
+    }
+
     /// Ore, crystals and seconds for a level (1 to 3).
     pub fn cost(self, level: u8) -> (f32, f32, f32) {
-        if self == Research::Robotics {
-            return crate::tuning::get().robotics_cost[(level.clamp(1, 3) - 1) as usize];
-        }
-        match level {
-            1 => (0.0, 150.0, 30.0),
-            2 => (0.0, 300.0, 60.0),
-            _ => (0.0, 500.0, 90.0),
-        }
+        crate::tuning::get().research_cost[self as usize][(level.clamp(1, 3) - 1) as usize]
     }
 }
 
@@ -959,6 +981,21 @@ mod tests {
             what: UpKind::Level,
         });
         assert!(w.structure(mg).unwrap().upgrade.is_none());
+    }
+
+    #[test]
+    fn wall_and_conveyor_research_takes_ore_alone() {
+        for r in Research::ALL {
+            let ore_only = matches!(
+                r,
+                Research::WallDurability | Research::BeltSpeed | Research::BeltDurability
+            );
+            for level in 1..=3 {
+                let (ore, crystals, _) = r.cost(level);
+                assert_eq!(crystals == 0.0, ore_only, "{}", r.name());
+                assert!(ore + crystals > 0.0);
+            }
+        }
     }
 
     #[test]

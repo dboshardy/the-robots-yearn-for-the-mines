@@ -1,12 +1,11 @@
 //! How a battle is won: extraction (hold the map's ore quota) or conquest
-//! (destroy every Hive nest). A won battle goes on until the player leaves
+//! (destroy every Hive nest, or Ascendant gate). A won battle goes on until the player leaves
 //! ([`World::leave`]) or the Core falls. On leaving, the landlord takes the
 //! quota from the Core's store and the player keeps the rest.
 //!
-//! Nests are Hive units of kind [`UnitKind::Nest`] placed on the spawn
-//! nodes at landing. A destroyed nest's node stops spawning.
+//! Nests are enemy units of kind `Nest` (Hive) or `Gate` (Ascendant) placed
+//! on the spawn nodes at landing. A destroyed nest's node stops spawning.
 
-use crate::kinds::UnitKind;
 use crate::units::UnitId;
 use crate::world::{Event, World};
 
@@ -43,7 +42,7 @@ impl World {
     pub fn quota(&self) -> f32 {
         self.mission
             .quota
-            .unwrap_or_else(|| crate::tuning::get().extraction_target)
+            .unwrap_or_else(|| crate::tuning::get().map[self.mission.size as usize].quota)
     }
 
     /// Whether the player may leave now: any time after the battle is won.
@@ -73,7 +72,7 @@ impl World {
         let spots: Vec<_> = self.spawner.nodes.iter().map(|n| n.pos).collect();
         for p in spots {
             let before = self.units.len();
-            self.spawn_group(UnitKind::Nest, p, 1, 0.0);
+            self.spawn_group(self.spawner.config.race.nest(), p, 1, 0.0);
             if let Some(&id) = self.units.id.get(before) {
                 self.nests.push(id);
             }
@@ -93,7 +92,7 @@ impl World {
                     .filter_map(|id| self.units.index_of(*id))
                     .find(|&i| self.units.pos[i].dist(*p) < 1.0)
                     .map_or(0.0, |i| {
-                        (self.units.hp[i] / crate::kinds::UnitKind::Nest.stats().max_hp).max(0.0)
+                        (self.units.hp[i] / self.units.kind[i].stats().max_hp).max(0.0)
                     });
                 [p.x, p.y, hp]
             })
@@ -219,7 +218,7 @@ mod tests {
         assert_eq!(w.nests.len(), w.spawner.nodes.len());
         for (id, n) in w.nests.iter().zip(&w.spawner.nodes) {
             let i = w.units.index_of(*id).unwrap();
-            assert_eq!(w.units.kind[i], UnitKind::Nest);
+            assert_eq!(w.units.kind[i], crate::kinds::UnitKind::Nest);
             assert_eq!(w.units.team[i], Team::Hive);
             assert!(w.units.pos[i].dist(n.pos) < 0.5);
         }
@@ -305,7 +304,7 @@ mod tests {
         assert!(w.sentry.scored >= 20);
         assert!(!w.won);
         assert_eq!(w.victory, Victory::None);
-        w.bank.ore = crate::tuning::get().extraction_target;
+        w.bank.ore = w.quota();
         run(&mut w, 0.1);
         assert_eq!(w.victory, Victory::Extraction);
     }

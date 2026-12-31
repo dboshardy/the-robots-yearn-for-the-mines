@@ -1,7 +1,7 @@
 class_name MapLayer
 extends Node3D
 ## What the map shows besides terrain and structures: ore and crystal
-## deposits, the Hive area with its nests, and the landing sites until the
+## deposits, the enemy area with its nests or gates, and the landing sites until the
 ## colony has landed.
 
 const M := preload("res://scripts/models.gd")
@@ -40,13 +40,14 @@ func build(battle: Battle) -> void:
 			add_child(mi)
 		_ring(battle, Vector2(d.x, d.z), r,
 			Color(0.74, 0.45, 0.22, 0.35) if d.kind == "ore" else Color(0.62, 0.42, 0.92, 0.35), 0.15)
-	# The Hive area and its nests.
+	# The enemy area and its nests or gates.
 	var h := battle.hive_area()
-	_ring(battle, Vector2(h.x, h.y), h.z, Color(0.9, 0.2, 0.3, 0.5), 0.6)
-	_disc(battle, Vector2(h.x, h.y), h.z, Color(0.6, 0.1, 0.2, 0.18))
+	var tint := Aliens.color(battle)
+	_ring(battle, Vector2(h.x, h.y), h.z, Color(tint, 0.5), 0.6)
+	_disc(battle, Vector2(h.x, h.y), h.z, Color(tint.darkened(0.35), 0.18))
 	for p in battle.spawn_nodes():
 		var mi := MeshInstance3D.new()
-		mi.mesh = M.get_mesh("nest")
+		mi.mesh = M.get_mesh(Aliens.nest(battle))
 		mi.material_override = K.toon_material()
 		mi.position = Vector3(p.x, battle.height_at(p.x, p.y), p.y)
 		mi.rotation.y = randf() * TAU
@@ -60,7 +61,7 @@ func build(battle: Battle) -> void:
 		label.pixel_size = 0.0005
 		label.font_size = 40
 		label.outline_size = 10
-		label.modulate = Color(1.0, 0.55, 0.6)
+		label.modulate = tint.lightened(0.5)
 		label.position = mi.position + Vector3(0, 7.0, 0)
 		label.visible = false
 		add_child(label)
@@ -107,11 +108,11 @@ func update_nests(battle: Battle) -> void:
 		_nest_hp[i] = hp
 		var label := _nest_labels[i]
 		if hp <= 0.0:
-			_nests[i].mesh = M.get_mesh("nest_ruin")
+			_nests[i].mesh = M.get_mesh(Aliens.nest(battle) + "_ruin")
 			label.visible = false
 		else:
 			label.visible = hp < 0.999
-			label.text = "Nest %d%%" % ceili(hp * 100.0)
+			label.text = "%s %d%%" % [Aliens.nest(battle).capitalize(), ceili(hp * 100.0)]
 
 
 ## Hides the site markers once the colony has landed.

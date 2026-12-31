@@ -514,6 +514,26 @@ mod tests {
         assert!(mag(&w, gun) > 100.0, "{}", mag(&w, gun));
     }
 
+    #[test]
+    fn a_large_drill_empties_a_landing_site_vein_in_the_set_time() {
+        let mut w = base();
+        let vein = w.map.vein;
+        let at = V2::new(-80.0, -80.0);
+        drill(&mut w, StructKind::DrillLarge, at, vein);
+        // Two conveyors: one carries less than the drill digs.
+        for p in [V2::new(-80.0, -40.0), V2::new(-40.0, -80.0)] {
+            let depot = put(&mut w, StructKind::Depot, p);
+            w.structures[depot as usize].as_mut().unwrap().eco.target[0] = 30_000;
+            join(&mut w, at, p);
+        }
+        let minutes = crate::tuning::get().large_drill_minutes;
+        run(&mut w, minutes * 60.0 * 0.95);
+        let left = |w: &World| w.deposits.last().unwrap().amount;
+        assert!(left(&w) > 1.0);
+        run(&mut w, minutes * 60.0 * 0.07);
+        assert!(left(&w) < 1.0, "{} left", left(&w));
+    }
+
     /// Ore a second a turret of `kind` passes from four drill lines to four
     /// depots.
     fn passed(kind: StructKind) -> f32 {

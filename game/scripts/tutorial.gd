@@ -65,7 +65,7 @@ const FULL_STEPS := [
 		"Tunnelers dig under walls and surface inside. Press B, then E (Seismic sensor) and place it near the walls: it marks where a tunnel will come up, so your guns are ready.",
 		"seismic"],
 	["10. How to win",
-		"The top left shows your goals. Quota: hold 10,000 ore in the Core at once. Conquest: destroy every Hive nest. Then leave, or keep mining: the landlord takes the quota and ore above it is yours, but if the Core falls you lose it all.",
+		"The top left shows your goals. Quota: hold 10,000 ore in the Core at once; the deposit at the base holds 6,000, so mine others too. Conquest: destroy every Hive nest. Then leave, or keep mining: the landlord takes the quota and ore above it is yours, but if the Core falls you lose it all.",
 		""],
 	["11. After the battle",
 		"When you leave or the Core falls, the battle report opens: resources over time, kills per weapon, structures lost per side of the Core. F7 shows it at any time. F1 shows this guide again. Good luck.",
