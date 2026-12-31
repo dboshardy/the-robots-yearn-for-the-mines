@@ -62,6 +62,10 @@ pub struct StructView {
     pub built: bool,
     /// Construction progress, 0 to 1.
     pub progress: f32,
+    /// Conveyor sites: built from the end toward the start. Conveyor and
+    /// hub sites: a worker stands by.
+    pub from_end: bool,
+    pub helped: bool,
     pub status: Status,
     /// Magazine fill, 0 to 1 (guns).
     pub mag: f32,
@@ -147,6 +151,8 @@ impl StructView {
             on_wall: s.on_wall,
             built: e.built,
             progress: e.progress(),
+            from_end: e.from_end,
+            helped: e.helped,
             status: e.status,
             mag: s.kind.weapon().map_or(0.0, |w| {
                 if magazine(w) > 0.0 {

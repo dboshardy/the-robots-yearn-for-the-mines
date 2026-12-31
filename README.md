@@ -74,6 +74,9 @@ rebuild (`crates/core/src/tuning.rs`):
 - `[rules]`: ore for the Extraction victory; waves and the loss limit for
   Stability.
 - `[lines]`: ore per meter of walls, conveyors and trenches; ore per mine;
+  meters of conveyor built per second without a worker
+  (`conveyor_build_speed`) and how many times faster conveyors and hubs build
+  with one near (`worker_build_factor`);
   items per second small, medium and large turrets pass on.
 - `[power]`: MW per meter of conveyor and electrified wall, MW per energy
   mine; conveyor speed and item gap factors with full power.

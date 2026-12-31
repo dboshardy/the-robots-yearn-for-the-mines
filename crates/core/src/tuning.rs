@@ -53,6 +53,10 @@ pub struct Tuning {
     pub wall_ore_per_m: f32,
     pub belt_ore_per_m: f32,
     pub trench_ore_per_m: f32,
+    /// Conveyor building: meters per second with no worker near, and how
+    /// many times faster conveyors and hubs build with one.
+    pub belt_build_speed: f32,
+    pub worker_build_factor: f32,
     pub mine_ore: f32,
     pub laser_mine_ore: f32,
     pub arc_mine_ore: f32,
@@ -92,6 +96,8 @@ impl Tuning {
             wall_ore_per_m: crate::structures::WALL_ORE_PER_M,
             belt_ore_per_m: crate::structures::BELT_ORE_PER_M,
             trench_ore_per_m: crate::structures::TRENCH_ORE_PER_M,
+            belt_build_speed: crate::economy::BELT_BUILD_SPEED,
+            worker_build_factor: crate::economy::WORKER_BUILD_FACTOR,
             mine_ore: crate::structures::MINE_ORE,
             laser_mine_ore: crate::structures::LASER_MINE_ORE,
             arc_mine_ore: crate::structures::ARC_MINE_ORE,
@@ -127,6 +133,10 @@ impl Tuning {
         s += &format!("mine_ore = {}\n", self.mine_ore);
         s += &format!("laser_mine_ore = {}\n", self.laser_mine_ore);
         s += &format!("arc_mine_ore = {}\n", self.arc_mine_ore);
+        s += "# Meters of conveyor built per second with no worker near, and how many\n";
+        s += "# times faster conveyors and hubs build with one (1 or more).\n";
+        s += &format!("conveyor_build_speed = {}\n", self.belt_build_speed);
+        s += &format!("worker_build_factor = {}\n", self.worker_build_factor);
         s += "# Items a second a turret passes on, on its ammunition line and on its\n";
         s += "# resource line, by turret size. A plain conveyor line carries 4,\n";
         s += "# 7.5 with full power.\n";
@@ -315,6 +325,13 @@ fn set(t: &mut Tuning, section: Section, key: &str, v: f32) -> Result<(), String
             "wall_ore_per_m" => t.wall_ore_per_m = v,
             "conveyor_ore_per_m" => t.belt_ore_per_m = v,
             "trench_ore_per_m" => t.trench_ore_per_m = v,
+            "conveyor_build_speed" => t.belt_build_speed = v,
+            "worker_build_factor" => {
+                if v < 1.0 {
+                    return Err("worker_build_factor: must be 1 or more".into());
+                }
+                t.worker_build_factor = v;
+            }
             "mine_ore" => t.mine_ore = v,
             "laser_mine_ore" => t.laser_mine_ore = v,
             "arc_mine_ore" => t.arc_mine_ore = v,

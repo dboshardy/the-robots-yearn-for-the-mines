@@ -3,7 +3,8 @@ extends Node3D
 ## Draws the game core's structures: walls as runs of wall pieces, conveyors
 ## as belts, guns turning toward their aim (interpolated between ticks), the
 ## Core and buildings. Construction sites are drawn as a cyan blueprint that
-## rises as they build. Nodes are created and removed as structures appear,
+## rises from the ground as they build. Conveyor sites lie in place as a faint
+## outline, and the finished part extends from the end they are built from. Nodes are created and removed as structures appear,
 ## finish and die.
 
 const M := preload("res://scripts/models.gd")
@@ -28,10 +29,13 @@ var battle: Battle
 ## queue, queue_t, start_free, end_free, fire, site, filter, priority, stock_ore,
 ## stock_ammo, target_ore, target_ammo, level, speed_level, addon,
 ## mines_armed, mines, upgrading, up_addon, up_progress, up_kit, ability_cd,
-## barrage, spacing, ammo, ammo_rate, max_rate, ammo_stall, res_stall, mw}.
+## barrage, spacing, ammo, ammo_rate, max_rate, ammo_stall, res_stall, mw,
+## from_end, helped}.
 var records := {}
 var _built := {}  # id -> look the node was made for (built, level, add-on)
 static var _blueprint: StandardMaterial3D
+static var _outline: StandardMaterial3D
+var _growing := {}  # id of a conveyor site -> its pieces (see _belt_run)
 var _nodes := {}  # id -> Node3D
 var _guns := {}  # id -> Node3D that turns
 var _rotors := {}  # id -> Node3D of a built wind turbine's blades
@@ -44,6 +48,7 @@ func reset() -> void:
 	_guns.clear()
 	_rotors.clear()
 	_built.clear()
+	_growing.clear()
 	records.clear()
 
 
@@ -103,6 +108,8 @@ func upload(battle: Battle) -> void:
 			"ammo_stall": f[i + 47],
 			"res_stall": f[i + 48],
 			"mw": f[i + 49],
+			"from_end": (int(f[i + 50]) & 1) != 0,
+			"helped": (int(f[i + 50]) & 2) != 0,
 		}
 		records[id] = r
 		seen[id] = true
@@ -112,12 +119,21 @@ func upload(battle: Battle) -> void:
 			_nodes.erase(id)
 			_guns.erase(id)
 			_rotors.erase(id)
+			_growing.erase(id)
 		if not _nodes.has(id):
 			_create(id, r, battle)
 			_built[id] = look
 		if not r.built:
 			var h: float = 0.12 + 0.88 * float(r.progress)
-			(_nodes[id] as Node3D).scale = Vector3(1, h, 1)
+			if _growing.has(id):
+				_grow(_growing[id], float(r.progress), r.from_end)
+			elif r.kind in ["wall", "trench", "mine_field", "laser_field", "arc_field"]:
+				# The node of these sits at the world origin: scale each
+				# piece on its own ground, not the node.
+				for piece: Node3D in _nodes[id].get_children():
+					piece.scale.y = h
+			else:
+				(_nodes[id] as Node3D).scale = Vector3(1, h, 1)
 	for id in _nodes.keys():
 		if not seen.has(id):
 			_nodes[id].queue_free()
@@ -125,6 +141,7 @@ func upload(battle: Battle) -> void:
 			_guns.erase(id)
 			_rotors.erase(id)
 			_built.erase(id)
+			_growing.erase(id)
 			records.erase(id)
 
 
@@ -162,7 +179,16 @@ func _create(id: int, r: Dictionary, battle: Battle) -> void:
 				steps = maxi(steps, ceili(length))
 			for lane in lanes:
 				var off := side * (lane - (lanes - 1) * 0.5)
-				_belt_run(root, a + off, b + off, steps, mat, battle, int(r.speed_level), over)
+				if r.built:
+					_belt_run(root, a + off, b + off, steps, mat, battle, int(r.speed_level), over)
+				else:
+					# The outline of the whole conveyor, and the finished
+					# part over it.
+					var parts: Array = _growing.get_or_add(id, [])
+					for solid in [false, true]:
+						_belt_run(root, a + off, b + off, steps,
+							K.toon_material() if solid else _outline_material(), battle,
+							int(r.speed_level), over, parts, solid)
 		"wall":
 			var a: Vector2 = r.a
 			var b: Vector2 = r.b
@@ -238,7 +264,7 @@ static func _look(r: Dictionary) -> String:
 
 
 func _belt_run(root: Node3D, a: Vector2, b: Vector2, steps: int, mat: Material, battle: Battle,
-		speed: int, over: Array = []) -> void:
+		speed: int, over: Array = [], parts: Array = [], solid := false) -> void:
 	var d := b - a
 	var length := d.length()
 	if length < 0.01:
@@ -271,6 +297,8 @@ func _belt_run(root: Node3D, a: Vector2, b: Vector2, steps: int, mat: Material, 
 		mi.rotation = Vector3(0, -atan2(flat.y, flat.x), atan2(p1.y - p0.y, flat.length()))
 		mi.scale = Vector3((p1 - p0).length() + 0.05, 1, 1)
 		root.add_child(mi)
+		parts.append({"node": mi, "solid": solid, "p0": p0, "p1": p1,
+			"s0": _along(p0, a, dir) / length, "s1": _along(p1, a, dir) / length})
 	# Trestles about 4 m apart where the deck stands clear of the ground.
 	var yaw := -atan2(d.y, d.x)
 	var next := 0.0
@@ -288,6 +316,35 @@ func _belt_run(root: Node3D, a: Vector2, b: Vector2, steps: int, mat: Material, 
 		tr.rotation = Vector3(0, yaw, 0)
 		tr.scale = Vector3(1, clear, 1)
 		root.add_child(tr)
+		parts.append({"node": tr, "solid": solid, "s0": s / length, "s1": s / length})
+
+
+## Shows a conveyor site finished up to `progress` (0 to 1) of its length,
+## from its start or its end: the finished part solid, the rest as outline.
+static func _grow(parts: Array, progress: float, from_end: bool) -> void:
+	for part: Dictionary in parts:
+		var lo := 0.0
+		var hi := progress
+		if part.solid == from_end:
+			lo = 1.0 - progress if from_end else progress
+			hi = 1.0
+		elif from_end:
+			hi = 1.0 - progress
+		var node: Node3D = part.node
+		if not part.has("p0"):
+			node.visible = part.s0 >= lo and part.s0 <= hi
+			continue
+		var t0 := maxf(lo, part.s0)
+		var t1 := minf(hi, part.s1)
+		node.visible = t1 - t0 > 1e-4
+		if not node.visible:
+			continue
+		# The stretch of this piece inside [lo, hi].
+		var span: float = part.s1 - part.s0
+		var q0: Vector3 = part.p0.lerp(part.p1, (t0 - part.s0) / span)
+		var q1: Vector3 = part.p0.lerp(part.p1, (t1 - part.s0) / span)
+		node.position = (q0 + q1) * 0.5
+		node.scale.x = q0.distance_to(q1) + 0.05
 
 
 static func _along(p: Vector3, a: Vector2, dir: Vector2) -> float:
@@ -443,6 +500,13 @@ static func _blueprint_material() -> StandardMaterial3D:
 		_blueprint.albedo_color = Color(0.3, 0.9, 1.0, 0.45)
 		_blueprint.cull_mode = BaseMaterial3D.CULL_DISABLED
 	return _blueprint
+
+
+static func _outline_material() -> StandardMaterial3D:
+	if _outline == null:
+		_outline = _blueprint_material().duplicate()
+		_outline.albedo_color.a = 0.2
+	return _outline
 
 
 ## Nearest structure id to a ground point within `radius`, or -1. Walls count

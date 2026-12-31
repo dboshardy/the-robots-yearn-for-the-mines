@@ -48,6 +48,7 @@ const TAGS := {
 	12: ["OUT OF REACH", Color(1.0, 0.75, 0.2)],
 	13: ["LOW POWER", Color(1.0, 0.45, 0.35)],
 	14: ["NO ROUTE OUT", Color(1.0, 0.45, 0.35)],
+	15: ["WAITING", Color(0.7, 0.7, 0.7)],
 }
 const SITE_TAGS := {
 	1: ["SELF-SUSTAINING", Color(0.45, 1.0, 0.5)],
@@ -363,6 +364,8 @@ func _draw_panel(font: Font) -> void:
 		lines.append("%d selected: orders go to all" % inspect_group.size())
 	if not r.built:
 		lines.append("Under construction %d%%" % roundi(float(r.progress) * 100.0))
+		if r.kind in ["conveyor", "hub"] and int(r.status) == 1:
+			lines.append("Worker present: builds faster" if r.helped else "No worker near: builds slower")
 	lines.append("HP %d%%" % roundi(float(r.hp) * 100.0))
 	var st: int = r.status
 	if st != 0:

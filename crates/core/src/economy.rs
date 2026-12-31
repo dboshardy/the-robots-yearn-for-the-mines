@@ -18,6 +18,11 @@
 //! bot) carries the builder kit to it, then the site builds itself, drawing
 //! ore from the Core's store as it goes. Workers also repair damage, and
 //! conveyors first.
+//!
+//! The network (conveyors and hubs) joined to the Core needs no kit: it
+//! builds outward from the nearest finished part, one piece after another,
+//! and faster while a worker stands by it. A conveyor the Hive destroyed
+//! still waits for a worker to start its repair.
 
 use std::collections::VecDeque;
 
@@ -81,6 +86,14 @@ pub const ITEM_GAP: f32 = 0.5;
 pub const AMMO_PER_CRATE: f32 = 25.0;
 /// Ore a site draws per second while it builds itself.
 pub const BUILD_RATE: f32 = 25.0;
+/// Meters of conveyor built per second with no worker near.
+pub const BELT_BUILD_SPEED: f32 = 4.0;
+/// How many times faster the network builds with a worker near. Hubs build
+/// at [`BUILD_RATE`] with a worker, and this many times slower without.
+pub const WORKER_BUILD_FACTOR: f32 = 3.0;
+/// A worker this close to a conveyor's line or a hub's edge speeds it up,
+/// meters.
+pub const HELP_REACH: f32 = 6.0;
 /// HP a worker restores per second, and the ore each HP costs.
 pub const REPAIR_RATE: f32 = 40.0;
 pub const REPAIR_ORE_PER_HP: f32 = 0.05;
@@ -288,6 +301,8 @@ pub enum Status {
     /// Output is full and no conveyor leaving carries it to anything that
     /// takes it.
     NoRoute = 14,
+    /// A conveyor or hub the finished network has not reached yet.
+    Waiting = 15,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -404,6 +419,14 @@ pub struct Eco {
     pub built: bool,
     /// A worker delivered the builder kit.
     pub kit: bool,
+    /// Conveyors and hubs: the finished network has not reached it yet.
+    pub waits: bool,
+    /// Conveyors: it is built from its end toward its start.
+    pub from_end: bool,
+    /// Conveyors: destroyed by the Hive; a worker has to start the repair.
+    pub wreck: bool,
+    /// Conveyors and hubs being built: a worker stands by.
+    pub helped: bool,
     /// Ore spent on construction, of `cost`.
     pub paid: f32,
     pub cost: f32,
@@ -524,6 +547,11 @@ fn held(e: &Eco, line: usize) -> u16 {
         .filter(|it| it.line() == line)
         .map(|it| e.out[*it as usize])
         .sum()
+}
+
+/// Conveyors and hubs: they build outward from the finished network.
+pub fn is_network(kind: StructKind) -> bool {
+    matches!(kind, StructKind::Conveyor | StructKind::Hub)
 }
 
 pub fn is_worker(kind: UnitKind) -> bool {
@@ -1087,6 +1115,7 @@ impl World {
         s.hp = s.max_hp() * 0.1;
         s.eco.built = false;
         s.eco.kit = false;
+        s.eco.wreck = true;
         s.eco.paid = 0.0;
         s.eco.claimed = 0;
         s.eco.last_hit = tick;
@@ -1307,6 +1336,57 @@ impl World {
             );
         }
         self.on_net = on;
+        self.recompute_growth(&adj);
+    }
+
+    /// Where the network can grow: follows it outward from the Core through
+    /// finished conveyors and hubs (and any other building, finished or
+    /// not), and notes for each unfinished conveyor and hub whether it is
+    /// reached and, for conveyors, from which end. Reached from both ends, it
+    /// grows from the one fewer steps from the Core. Conveyors not joined
+    /// to the Core grow from a finished end, once a worker starts them.
+    fn recompute_growth(&mut self, adj: &[Vec<u32>]) {
+        let mut via: Vec<Option<u32>> = vec![None; self.structures.len()];
+        let mut queue: std::collections::VecDeque<u32> = self.core_id.into_iter().collect();
+        while let Some(id) = queue.pop_front() {
+            if !self
+                .structure(id)
+                .is_some_and(|s| s.eco.built || !is_network(s.kind))
+            {
+                continue;
+            }
+            for &x in &adj[id as usize] {
+                if via[x as usize].is_none() && Some(x) != self.core_id {
+                    via[x as usize] = Some(id);
+                    queue.push_back(x);
+                }
+            }
+        }
+        for id in 0..self.structures.len() as u32 {
+            let Some(s) = self.structure(id) else {
+                continue;
+            };
+            if s.eco.built || !is_network(s.kind) {
+                continue;
+            }
+            let ends = s.eco.belt.as_ref().map(|b| (b.from, b.to));
+            let from = via[id as usize];
+            let waits = self.on_net(id) && from.is_none();
+            let done = |l: Link| match l {
+                Link::None => false,
+                Link::Node(x) | Link::Belt(x) => self.eco(x).is_some_and(|e| e.built),
+            };
+            let from_end = ends.is_some_and(|(a, b)| match from {
+                Some(x) => b == Link::Node(x) || b == Link::Belt(x),
+                None => done(b) && !done(a),
+            });
+            let e = self.eco_mut(id).expect("site exists");
+            e.waits = waits;
+            // A piece already started keeps its direction.
+            if e.paid <= 0.0 {
+                e.from_end = from_end;
+            }
+        }
     }
 
     /// Whether a structure is joined to the Core by conveyor.
@@ -1380,6 +1460,10 @@ impl World {
     fn construct(&mut self) {
         let debug = self.debug;
         let mut finished = false;
+        let workers: Vec<V2> = (0..self.units.len())
+            .filter(|&i| is_worker(self.units.kind[i]))
+            .map(|i| self.units.pos[i])
+            .collect();
         for id in 0..self.structures.len() as u32 {
             let (kind, pos) = match self.structure(id) {
                 Some(s) if !s.eco.built => (s.kind, s.pos),
@@ -1393,6 +1477,18 @@ impl World {
                 continue;
             }
             let src = self.source_for(kind, pos);
+            let network = is_network(kind);
+            if network {
+                let joined = self.on_net(id);
+                let s = self.structures[id as usize].as_mut().expect("site exists");
+                s.eco.helped = false;
+                if s.eco.waits && !s.eco.wreck {
+                    s.eco.status = Status::Waiting;
+                    continue;
+                }
+                // The network brings its own materials.
+                s.eco.kit |= joined && !s.eco.wreck;
+            }
             let s = self.structures[id as usize].as_ref().expect("site exists");
             if !s.eco.kit {
                 let st = if src.is_none() {
@@ -1408,10 +1504,30 @@ impl World {
                 continue;
             };
             let left = (s.eco.cost - s.eco.paid).max(0.0);
-            let spend = (BUILD_RATE * TICK_DT).min(left).min(self.source_ore(src));
+            let mut rate = BUILD_RATE;
+            let mut helped = false;
+            if network {
+                let reach = HELP_REACH
+                    + if kind == StructKind::Hub {
+                        half_side(kind)
+                    } else {
+                        0.0
+                    };
+                helped = workers
+                    .iter()
+                    .any(|&p| point_segment(p, s.a, s.b).0 <= reach);
+                let t = crate::tuning::get();
+                let factor = t.worker_build_factor;
+                rate = match &s.eco.belt {
+                    Some(b) => s.eco.cost / b.len.max(0.1) * t.belt_build_speed,
+                    None => BUILD_RATE / factor,
+                } * if helped { factor } else { 1.0 };
+            }
+            let spend = (rate * TICK_DT).min(left).min(self.source_ore(src));
             self.spend(src, spend);
             let s = self.structures[id as usize].as_mut().expect("site exists");
             s.eco.paid += spend;
+            s.eco.helped = helped;
             s.hp = (s.hp + s.max_hp() * 0.9 * spend / s.eco.cost.max(1.0)).min(s.max_hp());
             if s.eco.paid >= s.eco.cost - 1e-3 {
                 s.finish();
@@ -1765,7 +1881,12 @@ impl World {
             let depot_near = stocked.iter().any(|d| d.dist(s.pos) <= DEPOT_REACH);
             let e = &mut s.eco;
             if !e.built {
-                if !e.kit && !matches!(e.status, Status::NeedsKit | Status::OutOfReach) {
+                if !e.kit
+                    && !matches!(
+                        e.status,
+                        Status::NeedsKit | Status::OutOfReach | Status::Waiting
+                    )
+                {
                     e.status = Status::NeedsKit;
                 }
                 continue;
@@ -2008,8 +2129,12 @@ impl World {
             }
             if !s.eco.built {
                 s.eco.kit = true;
-                s.eco.claimed = 0;
-                self.units.job[i] = 0;
+                s.eco.wreck = false;
+                // Workers stay by conveyors and hubs until they are built.
+                if !is_network(s.kind) || s.eco.waits {
+                    s.eco.claimed = 0;
+                    self.units.job[i] = 0;
+                }
             } else if let Some(u) = s.upgrade.as_mut().filter(|u| !u.kit) {
                 u.kit = true;
                 s.eco.claimed = 0;
@@ -2049,7 +2174,18 @@ impl World {
             }
             let belt = s.kind == StructKind::Conveyor;
             if !s.eco.built {
-                if !s.eco.kit && !debug {
+                // Just placed: not known yet whether the network reaches it.
+                let unknown = is_network(s.kind) && self.links_dirty;
+                if debug || unknown {
+                    continue;
+                }
+                if is_network(s.kind) && self.on_net(s.id) && !s.eco.wreck {
+                    // Builds on its own: help after sites that cannot start
+                    // without a worker.
+                    if !s.eco.waits {
+                        jobs.push((2, s.id));
+                    }
+                } else if !s.eco.kit {
                     jobs.push((if belt { 0 } else { 1 }, s.id));
                 }
             } else if s.upgrade.is_some_and(|u| !u.kit) {
@@ -2083,24 +2219,46 @@ impl World {
                     && self.units.order[i] == Order::Idle
             })
             .collect();
-        for (_, id) in jobs {
-            if free.is_empty() {
+        // Workers helping a conveyor or hub that builds on its own leave it
+        // for a site that cannot start without them.
+        let mut helpers: Vec<usize> = (0..self.units.len())
+            .filter(|&i| {
+                let job = self.units.job[i];
+                job != 0
+                    && is_worker(self.units.kind[i])
+                    && self.structure(job - 1).is_some_and(|s| {
+                        is_network(s.kind) && !s.eco.built && !s.eco.wreck && self.on_net(s.id)
+                    })
+            })
+            .collect();
+        for (rank, id) in jobs {
+            if free.is_empty() && rank <= 1 {
+                free.append(&mut helpers);
+            }
+            if free.is_empty() || (rank > 1 && free.iter().all(|&i| self.units.job[i] != 0)) {
                 break;
             }
             let s = self.structure(id).expect("listed structure exists");
             let (k, _) = free
                 .iter()
                 .enumerate()
+                .filter(|&(_, &i)| rank <= 1 || self.units.job[i] == 0)
                 .map(|(k, &i)| (k, self.units.pos[i].dist2(s.pos)))
                 .min_by(|a, b| a.1.total_cmp(&b.1))
-                .expect("free is not empty");
+                .expect("a worker is free");
             let i = free.swap_remove(k);
             let spot = self.work_spot(s, self.units.pos[i]);
+            let left = self.units.job[i];
             self.units.job[i] = id + 1;
             self.units.job_at[i] = spot;
             self.units.order[i] = Order::Move(spot);
             self.units.waypoints[i].clear();
             let bits = self.units.id[i].to_bits();
+            if left != 0 {
+                if let Some(e) = self.eco_mut(left - 1) {
+                    e.claimed = 0;
+                }
+            }
             if let Some(e) = self.eco_mut(id) {
                 e.claimed = bits;
             }
@@ -2464,6 +2622,159 @@ mod tests {
             .count();
         assert_eq!(bots, 1);
         assert!(w.bank.ore < before + 3.0 * (BOT_TIME + 1.0));
+    }
+
+    /// Removes every worker, so nothing speeds construction up.
+    fn no_workers(w: &mut World) {
+        for i in (0..w.units.len()).rev() {
+            if is_worker(w.units.kind[i]) {
+                w.units.remove_at(i);
+            }
+        }
+    }
+
+    /// Core at the origin with a chain of two hubs to its east, laid from
+    /// the far end: (Core, near conveyor, near hub, far conveyor, far hub).
+    fn chain() -> (World, [u32; 5]) {
+        let mut w = World::flat(5);
+        w.bank.ore = 5000.0;
+        let core = w
+            .place_built(StructKind::Core, V2::ZERO, V2::ZERO, 0.0)
+            .unwrap();
+        let (n, f) = (V2::new(40.0, 0.0), V2::new(80.0, 0.0));
+        let far = put(&mut w, StructKind::Hub, f, f);
+        let near = put(&mut w, StructKind::Hub, n, n);
+        let far_belt = put(&mut w, StructKind::Conveyor, f, n);
+        let near_belt = put(&mut w, StructKind::Conveyor, n, V2::ZERO);
+        (w, [core, near_belt, near, far_belt, far])
+    }
+
+    #[test]
+    fn the_network_builds_outward_from_the_core_without_workers() {
+        let (mut w, ids) = chain();
+        no_workers(&mut w);
+        let mut done: Vec<u32> = Vec::new();
+        for _ in 0..60 * crate::TICK_HZ {
+            step(&mut w);
+            let going = ids
+                .iter()
+                .filter(|&&i| {
+                    let e = &w.structure(i).unwrap().eco;
+                    !e.built && e.paid > 0.0
+                })
+                .count();
+            assert!(going <= 1, "pieces of one chain build one at a time");
+            for &i in &ids {
+                if w.structure(i).unwrap().eco.built && !done.contains(&i) {
+                    done.push(i);
+                }
+            }
+        }
+        assert_eq!(done, ids, "built in order from the Core");
+    }
+
+    #[test]
+    fn a_conveyor_grows_from_the_end_the_network_reaches() {
+        let (mut w, ids) = chain();
+        no_workers(&mut w);
+        step(&mut w);
+        let near = w.structure(ids[1]).unwrap();
+        // Both were drawn from the far side toward the Core.
+        assert_eq!(near.eco.belt.as_ref().unwrap().to, Link::Node(ids[0]));
+        assert!(near.eco.from_end && near.eco.paid > 0.0);
+        let far = w.structure(ids[3]).unwrap();
+        assert!(far.eco.waits && far.eco.paid == 0.0);
+        assert_eq!(far.eco.status, Status::Waiting);
+        run(&mut w, 40.0);
+        let far = w.structure(ids[3]).unwrap();
+        assert!(far.eco.built && far.eco.from_end);
+    }
+
+    #[test]
+    fn a_worker_near_speeds_the_network_up() {
+        let paid = |worker: bool| {
+            let (mut w, ids) = chain();
+            no_workers(&mut w);
+            if worker {
+                w.apply(&Command::Spawn {
+                    kind: UnitKind::Bot,
+                    center: V2::new(20.0, 3.0),
+                    count: 1,
+                    spread: 0.0,
+                });
+            }
+            run(&mut w, 1.0);
+            let e = &w.structure(ids[1]).unwrap().eco;
+            assert_eq!(e.helped, worker);
+            e.paid
+        };
+        let (alone, helped) = (paid(false), paid(true));
+        assert!(
+            (helped / alone - WORKER_BUILD_FACTOR).abs() < 0.3,
+            "{alone} alone, {helped} with a worker"
+        );
+    }
+
+    #[test]
+    fn a_free_worker_comes_to_help_and_stays_until_it_is_built() {
+        let (mut w, ids) = chain();
+        no_workers(&mut w);
+        w.apply(&Command::Spawn {
+            kind: UnitKind::Bot,
+            center: V2::new(20.0, 14.0),
+            count: 1,
+            spread: 0.0,
+        });
+        let mut helped = false;
+        for _ in 0..20 * crate::TICK_HZ {
+            step(&mut w);
+            let e = &w.structure(ids[1]).unwrap().eco;
+            if e.built {
+                break;
+            }
+            assert!(!helped || e.helped, "the worker left before it was built");
+            helped |= e.helped;
+        }
+        assert!(helped && w.structure(ids[1]).unwrap().eco.built);
+    }
+
+    #[test]
+    fn a_helper_leaves_for_a_site_that_needs_a_kit() {
+        let (mut w, ids) = chain();
+        no_workers(&mut w);
+        w.apply(&Command::Spawn {
+            kind: UnitKind::Bot,
+            center: V2::new(20.0, 3.0),
+            count: 1,
+            spread: 0.0,
+        });
+        run(&mut w, 1.0);
+        assert_eq!(w.units.job[0], ids[1] + 1);
+        let p = V2::new(20.0, 16.0);
+        let gun = put(&mut w, StructKind::MachineGun, p, p);
+        run(&mut w, 0.6);
+        assert_eq!(w.units.job[0], gun + 1);
+        assert_eq!(w.structure(ids[1]).unwrap().eco.claimed, 0);
+    }
+
+    #[test]
+    fn a_wrecked_conveyor_waits_for_a_worker() {
+        let (mut w, ids) = chain();
+        no_workers(&mut w);
+        run(&mut w, 60.0);
+        w.structures[ids[1] as usize].as_mut().unwrap().hp = 0.0;
+        run(&mut w, 20.0);
+        let e = &w.structure(ids[1]).unwrap().eco;
+        assert!(!e.built && e.paid == 0.0);
+        assert_eq!(e.status, Status::NeedsKit);
+        w.apply(&Command::Spawn {
+            kind: UnitKind::Bot,
+            center: V2::new(20.0, 10.0),
+            count: 1,
+            spread: 0.0,
+        });
+        run(&mut w, 20.0);
+        assert!(w.structure(ids[1]).unwrap().eco.built);
     }
 
     #[test]

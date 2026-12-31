@@ -21,6 +21,10 @@ trench_ore_per_m = 2
 mine_ore = 10
 laser_mine_ore = 30
 arc_mine_ore = 20
+# Meters of conveyor built per second with no worker near, and how many
+# times faster conveyors and hubs build with one (1 or more).
+conveyor_build_speed = 4
+worker_build_factor = 3
 # Items a second a turret passes on, on its ammunition line and on its
 # resource line, by turret size. A plain conveyor line carries 4,
 # 7.5 with full power.
