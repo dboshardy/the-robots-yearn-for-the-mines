@@ -171,3 +171,35 @@ static func draw_glyph(ci: CanvasItem, action: String, r: Rect2, col: Color) -> 
 			ci.draw_line(c, c + Vector2(s * 0.45, 0), col, w)
 		_:
 			ci.draw_circle(c, s * 0.3, col)
+
+
+## Draws the picture of a resource (ore, crystal, ammo or power) into `r`,
+## in the colors the items have on conveyors.
+static func draw_resource(ci: CanvasItem, key: String, r: Rect2) -> void:
+	var at := func(x: float, y: float) -> Vector2: return r.position + Vector2(x, y) * r.size
+	match key:
+		"ore":
+			# A rock with a lit top face.
+			ci.draw_colored_polygon(PackedVector2Array([at.call(0.05, 0.62), at.call(0.22, 0.25), at.call(0.55, 0.1),
+				at.call(0.88, 0.3), at.call(0.97, 0.68), at.call(0.7, 0.92), at.call(0.25, 0.9)]), Palette.ORE)
+			ci.draw_colored_polygon(PackedVector2Array([at.call(0.22, 0.25), at.call(0.55, 0.1), at.call(0.88, 0.3),
+				at.call(0.5, 0.48)]), Palette.ORE.lightened(0.4))
+			ci.draw_colored_polygon(PackedVector2Array([at.call(0.5, 0.48), at.call(0.88, 0.3), at.call(0.97, 0.68),
+				at.call(0.7, 0.92)]), Palette.ORE.darkened(0.3))
+		"crystal":
+			# A tall cut stone, one side lit.
+			ci.draw_colored_polygon(PackedVector2Array([at.call(0.5, 0.0), at.call(0.82, 0.32), at.call(0.5, 1.0), at.call(0.18, 0.32)]),
+				Palette.CRYSTAL)
+			ci.draw_colored_polygon(PackedVector2Array([at.call(0.5, 0.0), at.call(0.5, 1.0), at.call(0.18, 0.32)]),
+				Palette.CRYSTAL.lightened(0.4))
+		"ammo":
+			# Three rounds side by side.
+			for k in 3:
+				var x := 0.08 + k * 0.31
+				ci.draw_colored_polygon(PackedVector2Array([at.call(x, 0.36), at.call(x + 0.03, 0.18), at.call(x + 0.11, 0.05),
+					at.call(x + 0.19, 0.18), at.call(x + 0.22, 0.36)]), Palette.AMMO.lightened(0.45))
+				ci.draw_rect(Rect2(at.call(x, 0.4), Vector2(0.22, 0.55) * r.size), Palette.AMMO)
+		"power":
+			ci.draw_colored_polygon(PackedVector2Array([at.call(0.62, 0.0), at.call(0.15, 0.58), at.call(0.46, 0.58)]), Palette.ASC_GLOW)
+			ci.draw_colored_polygon(PackedVector2Array([at.call(0.38, 1.0), at.call(0.85, 0.42), at.call(0.54, 0.42)]), Palette.ASC_GLOW)
+			ci.draw_colored_polygon(PackedVector2Array([at.call(0.46, 0.58), at.call(0.15, 0.58), at.call(0.54, 0.42), at.call(0.85, 0.42)]), Palette.ASC_GLOW)

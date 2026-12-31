@@ -3,12 +3,13 @@ extends PanelContainer
 ## F3 overlay: frame rate, tick time per stage, threads, unit counts.
 
 var battle: Battle
+## The overlay sits below the HUD's top left text.
+var hud: Hud
 var _label := Label.new()
 
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	position = Vector2(12, 92)
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0, 0, 0, 0.6)
 	sb.set_content_margin_all(8)
@@ -21,6 +22,7 @@ func _ready() -> void:
 func _process(_delta: float) -> void:
 	if not visible or battle == null:
 		return
+	position = Vector2(12, hud.top_end + 10.0)
 	var s := battle.stats()
 	if s.is_empty():
 		_label.text = "Waiting for first tick"

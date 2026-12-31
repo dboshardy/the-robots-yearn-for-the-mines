@@ -273,6 +273,11 @@ battle starts from a random seed and a panel at the top lists the errors.
   runs (amber ammunition, brown ore and crystals). The five busiest are labeled. The conveyor panel shows the same
   figures. At its limit: add a line (U) or speed (S); backed up: look
   downstream.
+- Resource cells (top left, `game/scripts/resource_bar.gd`): ore, crystals,
+  ammunition and power, each with the amount and its change over the last
+  minute (power: MW free). Bars: ore toward the extraction target, rounds of
+  magazine space, MW used of supply. Ammunition turns yellow below 50% and
+  red below 25%. Hover a cell for details.
 - Production panel (P): last minute and total per statistic, a bar per
   whole minute for the last 30 minutes, and capacity per minute of what is
   built: ore the drills can mine against ore the munitions plants can
