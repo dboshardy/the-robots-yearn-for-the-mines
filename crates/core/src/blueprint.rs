@@ -136,7 +136,7 @@ pub fn copy(views: &[StructView], p: V2, q: V2) -> Vec<Piece> {
 impl World {
     /// [`copy`] over this world's structures.
     pub fn copy_blueprint(&self, p: V2, q: V2) -> Vec<Piece> {
-        copy(&self.views(), p, q)
+        copy(&self.own_views(), p, q)
     }
 
     /// Places every piece of a blueprint turned `turns` quarter turns and
@@ -180,7 +180,11 @@ impl World {
             if self.on_net(id) {
                 continue;
             }
-            let views: Vec<StructView> = self.views().into_iter().filter(|v| v.id != id).collect();
+            let views: Vec<StructView> = self
+                .own_views()
+                .into_iter()
+                .filter(|v| v.id != id)
+                .collect();
             let Some(plan) =
                 crate::economy::plan_link(&self.terrain, &self.cell_kind, &views, kind, pos)
             else {

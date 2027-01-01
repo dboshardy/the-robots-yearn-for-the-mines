@@ -31,7 +31,7 @@ impl World {
         let room = h + WALL_MIN + 1.0;
         let mut best: Option<(f32, u32, V2)> = None;
         for s in self.structures.iter().flatten() {
-            if s.kind != StructKind::Conveyor || !s.eco.built {
+            if s.side != self.side || s.kind != StructKind::Conveyor || !s.eco.built {
                 continue;
             }
             if plan.from == Link::Belt(s.id) || plan.to == Link::Belt(s.id) {
@@ -102,7 +102,7 @@ impl World {
             Ok(h) => h,
             Err(_) => {
                 // Put the line back as it was, and bridge instead.
-                let back = plan_belt(&self.terrain, &self.cell_kind, &self.views(), oa, ob);
+                let back = plan_belt(&self.terrain, &self.cell_kind, &self.own_views(), oa, ob);
                 if let Ok(back) = back {
                     let id = self.add_belt(back, true);
                     self.copy_belt(&o, id, 0.0, f32::MAX);
@@ -119,21 +119,21 @@ impl World {
         let hc = self.structure(hub).map_or(p, |h| h.pos);
         // The crossed line, in two built halves.
         let mut cut = 0.0;
-        if let Ok(p1) = plan_belt(&self.terrain, &self.cell_kind, &self.views(), oa, hc) {
+        if let Ok(p1) = plan_belt(&self.terrain, &self.cell_kind, &self.own_views(), oa, hc) {
             cut = p1.len;
             let id = self.add_belt(p1, true);
             self.copy_belt(&o, id, 0.0, cut);
         }
-        if let Ok(p2) = plan_belt(&self.terrain, &self.cell_kind, &self.views(), hc, ob) {
+        if let Ok(p2) = plan_belt(&self.terrain, &self.cell_kind, &self.own_views(), hc, ob) {
             let id = self.add_belt(p2, true);
             let start = o.a.dist(ob) - self.structure(id).map_or(0.0, |s| s.a.dist(s.b));
             self.copy_belt(&o, id, start.max(cut), f32::MAX);
         }
         // The new line, in two halves to build.
         let (na, nb) = (plan.a, plan.b);
-        let first = plan_belt(&self.terrain, &self.cell_kind, &self.views(), na, hc)
+        let first = plan_belt(&self.terrain, &self.cell_kind, &self.own_views(), na, hc)
             .map(|p| self.add_belt(p, false));
-        if let Ok(p2) = plan_belt(&self.terrain, &self.cell_kind, &self.views(), hc, nb) {
+        if let Ok(p2) = plan_belt(&self.terrain, &self.cell_kind, &self.own_views(), hc, nb) {
             self.add_belt(p2, false);
         }
         self.links_dirty = true;

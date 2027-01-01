@@ -544,6 +544,10 @@ impl FireOrder {
 #[derive(Clone, Debug)]
 pub struct Structure {
     pub id: u32,
+    /// Who owns it: 0 the player, 1 and up the other miners (see `miners`).
+    pub side: u8,
+    /// Another miner's: the player has seen it.
+    pub seen: bool,
     pub kind: StructKind,
     /// Center (point structures) or midpoint (walls).
     pub pos: V2,
@@ -623,6 +627,8 @@ impl Structure {
         }
         Structure {
             id,
+            side: crate::miners::PLAYER,
+            seen: false,
             kind,
             pos,
             a,

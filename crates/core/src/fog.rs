@@ -5,8 +5,9 @@
 //! darkens the ground by it and hides Hive units outside visible cells. Guns
 //! see as far as they shoot, so fog never stops a gun from firing.
 
-use crate::kinds::{Team, UnitKind};
+use crate::kinds::UnitKind;
 use crate::math::V2;
+use crate::miners::PLAYER;
 use crate::structures::StructKind;
 use crate::units::UnitId;
 use crate::world::World;
@@ -138,11 +139,14 @@ impl World {
         }
         let u = &self.units;
         for i in 0..u.len() {
-            if u.team[i] == Team::Colony {
+            if u.side[i] == PLAYER {
                 fog.stamp(u.pos[i], unit_sight(u.kind[i]));
             }
         }
         for s in self.structures.iter().flatten() {
+            if s.side != PLAYER {
+                continue;
+            }
             if s.kind.is_line() || s.kind == StructKind::Conveyor {
                 // Along the line, every 8 m.
                 let len = s.a.dist(s.b);
@@ -159,6 +163,7 @@ impl World {
         for (p, _) in flares {
             fog.stamp(p, FLARE_RADIUS);
         }
+        self.find_miners();
     }
 
     /// A scout throws a flare at a point within its reach.
@@ -166,7 +171,10 @@ impl World {
         let Some(i) = self.units.index_of(id) else {
             return;
         };
-        if self.units.kind[i] != UnitKind::Scout || self.units.flare_cd[i] > 0.0 {
+        if self.units.side[i] != PLAYER
+            || self.units.kind[i] != UnitKind::Scout
+            || self.units.flare_cd[i] > 0.0
+        {
             return;
         }
         if self.units.pos[i].dist(at) > FLARE_REACH {

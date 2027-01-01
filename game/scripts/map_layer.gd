@@ -13,6 +13,8 @@ var _site_nodes: Array[Node3D] = []
 var _nests: Array[MeshInstance3D] = []
 var _nest_labels: Array[Label3D] = []
 var _nest_hp: Array[float] = []
+## Per other miner: a label over its Core, and a fallen Core's wreck shown.
+var _miner_labels: Array[Label3D] = []
 
 
 func build(battle: Battle) -> void:
@@ -22,6 +24,7 @@ func build(battle: Battle) -> void:
 	_nests.clear()
 	_nest_labels.clear()
 	_nest_hp.clear()
+	_miner_labels.clear()
 	for d in battle.deposits():
 		var model := "ore_deposit" if d.kind == "ore" else "crystal_deposit"
 		var r: float = d.radius
@@ -113,6 +116,32 @@ func update_nests(battle: Battle) -> void:
 		else:
 			label.visible = hp < 0.999
 			label.text = "%s %d%%" % [Aliens.nest(battle).capitalize(), ceili(hp * 100.0)]
+
+
+## Names each other miner's Core once it has been seen (it is in `others`),
+## with its level and HP.
+func update_miners(battle: Battle, others: StructureLayer) -> void:
+	var miners := battle.miners()
+	while _miner_labels.size() < miners.size():
+		var label := Label3D.new()
+		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		label.no_depth_test = true
+		label.fixed_size = true
+		label.pixel_size = 0.0005
+		label.font_size = 40
+		label.outline_size = 10
+		label.modulate = StructureLayer.OTHER.lightened(0.4)
+		add_child(label)
+		_miner_labels.append(label)
+	for i in _miner_labels.size():
+		var label := _miner_labels[i]
+		label.visible = i < miners.size() and not bool(miners[i].fallen) and others.core_at(miners[i].at)
+		if label.visible:
+			var m: Dictionary = miners[i]
+			label.position = m.at + Vector3(0, 12.0, 0)
+			label.text = "Miner, level %d" % int(m.level)
+			if float(m.core_hp) < 0.999:
+				label.text += "   Core %d%%" % ceili(float(m.core_hp) * 100.0)
 
 
 ## Hides the site markers once the colony has landed.

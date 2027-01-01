@@ -94,6 +94,7 @@ impl World {
                 to,
                 target: if ws.splash > 0.0 { 0 } else { unit },
                 structure,
+                side: crate::miners::ALIENS,
                 t: 0.0,
                 flight: (from.dist(to) / ws.speed.max(1.0)).max(TICK_DT * 0.5),
                 damage: ws.damage,

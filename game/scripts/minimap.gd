@@ -9,6 +9,7 @@ const WARN_S := 30.0
 
 var battle: Battle
 var structures: Node
+var others: Node
 var selection: Node
 var rig: Node3D
 var alerts: Node
@@ -123,6 +124,14 @@ func _draw() -> void:
 
 
 func _draw_structures() -> void:
+	if others:
+		for id in others.records:
+			var s: Dictionary = others.records[id]
+			if s.kind == "wall":
+				draw_line(to_map(s.a.x, s.a.y), to_map(s.b.x, s.b.y), StructureLayer.OTHER, 1.5)
+			elif s.kind != "conveyor":
+				var r := 3.0 if s.kind == "core" else 1.5
+				draw_rect(Rect2(to_map(s.pos.x, s.pos.z) - Vector2(r, r), Vector2(r, r) * 2.0), StructureLayer.OTHER)
 	if structures == null:
 		return
 	for id in structures.records:

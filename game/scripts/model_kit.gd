@@ -11,6 +11,7 @@ extends RefCounted
 
 static var _toon: ShaderMaterial
 static var _toon_unit: ShaderMaterial
+static var _toon_miner: ShaderMaterial
 
 
 ## Material for static objects (MeshInstance3D).
@@ -18,6 +19,14 @@ static func toon_material() -> ShaderMaterial:
 	if _toon == null:
 		_toon = _make("res://shaders/toon.gdshader", "res://shaders/outline.gdshader")
 	return _toon
+
+
+## The same in another miner's color.
+static func miner_material() -> ShaderMaterial:
+	if _toon_miner == null:
+		_toon_miner = _make("res://shaders/toon.gdshader", "res://shaders/outline.gdshader")
+		_toon_miner.set_shader_parameter("other_miner", 1.0)
+	return _toon_miner
 
 
 ## Material for MultiMesh units, interpolated between game ticks.

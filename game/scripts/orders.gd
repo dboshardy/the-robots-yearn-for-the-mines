@@ -13,7 +13,7 @@ extends Node3D
 ## Guns: F free fire, H hold fire. A then drag around the gun: field of
 ## fire, from where the drag starts to where it ends, out to the farthest
 ## point dragged (at most the gun's range). C then click: cover point.
-## T then click near a Hive unit: focus on it. Mortars: S then click: fire
+## T then click near an enemy: focus on it. Mortars: S then click: fire
 ## at that spot; Shift-click adds more spots, shelled in turn.
 ## Hubs: F cycles what passes (anything, ore only, ammunition only), O
 ## switches between splitting evenly and filling outputs in order.
@@ -122,10 +122,10 @@ func card() -> Array:
 	if build.placing() or (blueprints and blueprints.active()):
 		return out
 	if not selection.selected.is_empty():
-		out.append(["RMB", "Move", "Right click a point (Shift: add a waypoint). M then click works too.", "move"])
+		out.append(["RMB", "Move", "Right click a point (Shift: add a waypoint), or another miner's structure to attack it. M then click moves too.", "move"])
 		out.append(["H", "Hold ground", "Stay here and fight anything that comes close.", "hold"])
 		out.append(["T", "Patrol", "Then click: walk back and forth between here and there, firing on the way.", "patrol"])
-		out.append(["G", "Guard", "Then click a structure: stand by it and go after the Hive near it.", "guard"])
+		out.append(["G", "Guard", "Then click a structure: stand by it and go after enemies near it.", "guard"])
 		out.append(["R", "Retreat", "Walk back to the Core at once.", "retreat"])
 		_ability_card(out)
 		return out
@@ -149,7 +149,7 @@ func card() -> Array:
 		out.append(["H", "Hold fire", "Never fire.", "holdfire"])
 		out.append(["A", "Field of fire", "Then drag around the gun from one edge of the arc to the other. Fires only inside it.", "field"])
 		out.append(["C", "Cover point", "Then click: targets near that point come first.", "cover"])
-		out.append(["T", "Focus target", "Then click a Hive unit: shoot it first.", "focus"])
+		out.append(["T", "Focus target", "Then click an enemy unit or another miner's structure: shoot it first.", "focus"])
 		if Battle.takes_ammo_types(r.kind):
 			var next := (int(r.ammo) + 1) % AMMO_TIPS.size()
 			out.append(["W", Battle.ammo_name(int(r.ammo)).capitalize(), "Loaded: %s Press to load %s: %s" % [
@@ -703,7 +703,7 @@ func _pending_text() -> String:
 		"guard": return "Click a structure to guard"
 		"field": return "Drag around the gun from one edge of the arc to the other"
 		"cover": return "Click the point to cover"
-		"focus": return "Click a Hive unit to focus on"
+		"focus": return "Click an enemy unit or structure to focus on"
 		"barrage": return "Click a point in range for the barrage"
 		"flare": return "Click where the flare goes (within 80 m of a scout)"
 		"spot": return "Click a spot to shell (Shift-click for more, Enter to finish)" if _spots.is_empty() else "%d spots: click the last one, or Enter" % _spots.size()

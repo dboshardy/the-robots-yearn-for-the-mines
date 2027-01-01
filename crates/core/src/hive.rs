@@ -10,6 +10,7 @@
 
 use crate::kinds::{Team, UnitKind};
 use crate::math::{hash_unit, point_segment, V2};
+use crate::miners::PLAYER;
 use crate::structures::StructKind;
 use crate::units::{Order, UnitId};
 use crate::weapons::{Projectile, WeaponKind};
@@ -159,6 +160,7 @@ impl World {
                 to,
                 target,
                 structure,
+                side: crate::miners::ALIENS,
                 t: 0.0,
                 flight: (from.dist(to) / ws.speed).max(TICK_DT * 0.5),
                 damage: ws.damage,
@@ -243,12 +245,13 @@ impl World {
             .structures
             .iter()
             .flatten()
-            .filter(|s| s.kind.weapon().is_some() && s.eco.built)
+            .filter(|s| s.side == PLAYER && s.kind.weapon().is_some() && s.eco.built)
             .map(|s| s.pos)
             .collect();
         let mut best: Option<(usize, f32, V2, usize)> = None;
         for s in self.structures.iter().flatten() {
-            if s.kind == StructKind::Wall
+            if s.side != PLAYER
+                || s.kind == StructKind::Wall
                 || s.kind.on_ground()
                 || s.kind == StructKind::Core
                 || s.kind == StructKind::Conveyor
@@ -284,7 +287,8 @@ impl World {
                 let p = u.pos[i];
                 let close = self.core_id.is_some() && p.dist(self.core_pos) <= DIG_START_CORE
                     || self.structures.iter().flatten().any(|s| {
-                        s.kind != StructKind::Conveyor
+                        s.side == PLAYER
+                            && s.kind != StructKind::Conveyor
                             && point_segment(p, s.a, s.b).0 <= DIG_START_STRUCT
                     });
                 if close {
@@ -330,7 +334,8 @@ impl World {
             .structures
             .iter()
             .flatten()
-            .filter(|s| s.kind == StructKind::Seismic && s.eco.built && sensing)
+            .filter(|s| s.side == PLAYER && s.kind == StructKind::Seismic)
+            .filter(|s| s.eco.built && sensing)
             .map(|s| s.pos)
             .collect();
         let seed = self.seed;

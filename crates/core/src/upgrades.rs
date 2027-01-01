@@ -487,7 +487,7 @@ impl World {
                 continue;
             };
             let Some(u) = s.upgrade else { continue };
-            if !u.kit {
+            if s.side != self.side || !u.kit {
                 continue;
             }
             let (kind, pos) = (s.kind, s.pos);
@@ -544,18 +544,11 @@ impl World {
                 s.upgrade = Some(job);
             }
         }
-        if self.mods_dirty {
-            self.refresh_mods();
-        }
-        if self.traps_dirty {
-            self.rebuild_traps();
-        }
     }
 
     /// Recomputes every structure's stat multipliers, belt speed and lines,
-    /// keeping each one's HP fraction.
+    /// keeping each one's HP fraction. The side being stepped only.
     pub fn refresh_mods(&mut self) {
-        self.mods_dirty = false;
         let res = self.research.clone();
         let powered = self.power.share(crate::power::Tier::Conveyor);
         let (fast, tight) = {
@@ -566,6 +559,9 @@ impl World {
             )
         };
         for s in self.structures.iter_mut().flatten() {
+            if s.side != self.side {
+                continue;
+            }
             let frac = s.hp / s.max_hp();
             let up = bonus(s.level);
             let mut m = Mods::default();
@@ -621,7 +617,7 @@ impl World {
         self.traps_dirty = false;
         let n = self.terrain.n * self.terrain.n;
         let mut slow = vec![0u8; n];
-        let core = self.core_pos;
+        let cores = self.core_spots();
         for s in self.structures.iter().flatten() {
             if s.kind != StructKind::Wall || !s.eco.built {
                 continue;
@@ -631,7 +627,7 @@ impl World {
                 Addon::Obstacles => 2,
                 _ => continue,
             };
-            let out = wall_out(s, core);
+            let out = wall_out(s, cores[s.side as usize]);
             for off in [STRIP_OFFSET, STRIP_OFFSET + 1.5] {
                 let a = s.a + out * off;
                 let b = s.b + out * off;
@@ -699,9 +695,9 @@ impl World {
         if !self.tick.is_multiple_of(4) {
             return;
         }
-        let core = self.core_pos;
-        let powered = self.power.share(crate::power::Tier::Defense);
-        let mut blasts: Vec<(WeaponKind, V2, V2, usize)> = Vec::new();
+        let cores = self.core_spots();
+        let shares = self.defense_shares();
+        let mut blasts: Vec<(WeaponKind, V2, V2, usize, u8)> = Vec::new();
         let tick = self.tick;
         for s in self.structures.iter_mut().flatten() {
             let field = s.kind.is_field();
@@ -711,6 +707,8 @@ impl World {
             if !s.mines.contains(&true) {
                 continue;
             }
+            let (side, core) = (s.side, cores[s.side as usize]);
+            let powered = shares[s.side as usize];
             // Energy mines need power to go off.
             let energy = matches!(s.kind, StructKind::LaserField | StructKind::ArcField);
             if energy && powered < crate::power::MIN_SHARE {
@@ -738,17 +736,18 @@ impl World {
                 let u = &self.units;
                 let near = self.grid.nearest(*p, r, &u.pos, |j| {
                     j < u.len()
-                        && u.team[j] == Team::Hive
+                        && u.side[j] != side
                         && (w != WeaponKind::Claymore || (u.pos[j] - *p).dot(out) > 0.0)
                 });
                 if let Some(j) = near {
                     s.mines[k] = false;
                     s.eco.last_hit = tick;
-                    blasts.push((w, *p, out, j));
+                    blasts.push((w, *p, out, j, side));
                 }
             }
         }
-        for (w, p, out, first) in blasts {
+        for (w, p, out, first, side) in blasts {
+            let powered = shares[side as usize];
             let ws = w.stats();
             let damage = match w {
                 WeaponKind::LaserMine | WeaponKind::ArcMine => ws.damage * powered,
@@ -776,7 +775,7 @@ impl World {
             let mut hit = Vec::new();
             self.grid.for_each_near(p, reach + 1.0, |j| {
                 let j = j as usize;
-                if j >= u.len() || u.team[j] != Team::Hive {
+                if j >= u.len() || u.side[j] == side {
                     return;
                 }
                 let d = u.pos[j] - p;
@@ -823,6 +822,9 @@ impl World {
             let Some(mag) = self.units.kind[i].magazine() else {
                 continue;
             };
+            if self.units.side[i] != self.side {
+                continue;
+            }
             if self.units.ammo[i] > mag * 0.5 {
                 continue;
             }
@@ -832,7 +834,8 @@ impl World {
                 .structures
                 .iter()
                 .flatten()
-                .filter(|d| d.kind == StructKind::Depot && d.eco.built)
+                .filter(|d| d.side == self.side && d.kind == StructKind::Depot)
+                .filter(|d| d.eco.built)
                 .filter(|d| d.eco.store[ammo] > 0)
                 .filter(|d| d.pos.dist(p) <= crate::economy::DEPOT_REACH)
                 .map(|d| d.id)
@@ -849,7 +852,8 @@ impl World {
                 .structures
                 .iter()
                 .flatten()
-                .filter(|g| g.kind.weapon().is_some() && g.eco.built)
+                .filter(|g| g.side == self.side && g.kind.weapon().is_some())
+                .filter(|g| g.eco.built)
                 .filter(|g| g.pos.dist(p) <= UNIT_REFILL_REACH)
                 .filter(|g| {
                     let w = g.kind.weapon().expect("armed");

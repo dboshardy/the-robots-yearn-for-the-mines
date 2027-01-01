@@ -21,6 +21,7 @@ use std::sync::Once;
 
 use crate::kinds::{KindStats, UnitKind};
 use crate::map::MapSize;
+use crate::sentry::Difficulty;
 use crate::structures::StructKind;
 use crate::upgrades::Research;
 use crate::weapons::{WeaponKind, WeaponStats};
@@ -68,14 +69,23 @@ pub struct Tuning {
     pub map: [crate::map::SizeStats; 3],
     /// Ore in each landing site's vein, as a share of the quota.
     pub site_vein: f32,
-    /// Ore in each deposit between the bases.
-    pub field_ore: f32,
+    /// Ore in all deposits together, in quotas per miner on the map.
+    pub ore_per_miner: f32,
+    /// Most minutes one large drill may need to empty a deposit.
+    pub deposit_minutes: f32,
+    /// Lowest and highest level of other miners, by `Difficulty`.
+    pub miner_level: [(u8, u8); 6],
+    /// Share of a light, heavy and energy round's damage that a structure of
+    /// another miner takes.
+    pub siege: [f32; 3],
     /// Minutes a large drill takes to empty a landing site's vein.
     pub large_drill_minutes: f32,
 }
 
 /// Turret sizes, as `StructKind::turret_size` numbers them.
 const TURRET_SIZES: [&str; 3] = ["small", "medium", "large"];
+/// Damage classes, in the order of `siege`.
+const SIEGE_CLASSES: [&str; 3] = ["light", "heavy", "energy"];
 
 impl Tuning {
     /// The values in code.
@@ -108,7 +118,10 @@ impl Tuning {
             turret_line_rate: crate::structures::TURRET_LINE_RATE,
             map: MapSize::ALL.map(MapSize::default_stats),
             site_vein: crate::map::SITE_VEIN,
-            field_ore: crate::map::FIELD_ORE,
+            ore_per_miner: crate::map::ORE_PER_MINER,
+            deposit_minutes: crate::map::DEPOSIT_MINUTES,
+            miner_level: crate::miners::LEVELS,
+            siege: crate::miners::SIEGE,
             large_drill_minutes: crate::economy::LARGE_DRILL_MINUTES,
         }
     }
@@ -124,25 +137,42 @@ impl Tuning {
              # current value against a new maximum.\n\n",
         );
         s += "[rules]\n";
-        s += "# Ore in each landing site's vein, as a share of the quota, and in each\n";
-        s += "# deposit between the bases. Both apply from the next battle.\n";
+        s += "# Ore in all deposits of a map together: quotas per miner on it, the player\n";
+        s += "# included. The vein of each landing site a miner takes holds site_vein of\n";
+        s += "# a quota; every other deposit gets an equal share of the rest. A map gets\n";
+        s += "# more deposits when one large drill at full power would need longer than\n";
+        s += "# deposit_minutes for one. All three apply from the next battle.\n";
         s += &format!("site_vein = {}\n", self.site_vein);
-        s += &format!("field_ore = {}\n", self.field_ore);
+        s += &format!("ore_per_miner = {}\n", self.ore_per_miner);
+        s += &format!("deposit_minutes = {}\n", self.deposit_minutes);
         s += "# Minutes a large drill takes to empty a landing site's vein, at full\n";
         s += "# power and richness 1 (open plain 1.5, ridge 0.9, others 1).\n";
         s += &format!("large_drill_minutes = {}\n\n", self.large_drill_minutes);
         s += "# Map sizes: length of a side in meters, landing sites, and the ore quota\n";
-        s += "# unless the mission file sets one. Width and sites apply from the next\n";
-        s += "# battle.\n";
+        s += "# unless the mission file sets one, and the fewest and most other miners (the\n";
+        s += "# seed picks). All but the quota apply from the next battle.\n";
         for (size, m) in MapSize::ALL.into_iter().zip(&self.map) {
             s += &format!(
-                "[map.{}]\nwidth = {}\nsites = {}\nquota = {}\n\n",
+                "[map.{}]\nwidth = {}\nsites = {}\nquota = {}\nminers_min = {}\nminers_max = {}\n\n",
                 size.key(),
                 m.width,
                 m.sites,
-                m.quota
+                m.quota,
+                m.miners.0,
+                m.miners.1
             );
         }
+        s += "# Other miners: lowest and highest level of their bases (0 to 5) at each\n";
+        s += "# difficulty, and the share of a light (machine gun), heavy (autocannon,\n";
+        s += "# mortar, lance) and energy round's damage their structures take, and yours\n";
+        s += "# take from them.\n[miners]\n";
+        for (d, (lo, hi)) in Difficulty::ALL.into_iter().zip(self.miner_level) {
+            s += &format!("{0}_min = {lo}\n{0}_max = {hi}\n", d.name());
+        }
+        for (c, v) in SIEGE_CLASSES.iter().zip(self.siege) {
+            s += &format!("{c}_damage = {v}\n");
+        }
+        s += "\n";
         s +=
             "[lines]\n# Ore per meter of walls, conveyors and trenches; ore per mine in a field.\n";
         s += &format!("wall_ore_per_m = {}\n", self.wall_ore_per_m);
@@ -300,6 +330,7 @@ enum Section {
     Map(MapSize),
     Lines,
     Power,
+    Miners,
     Unit(UnitKind),
     Weapon(WeaponKind),
     Structure(StructKind),
@@ -313,6 +344,7 @@ impl Section {
             None if head == "rules" => Section::Rules,
             None if head == "lines" => Section::Lines,
             None if head == "power" => Section::Power,
+            None if head == "miners" => Section::Miners,
             Some(("map", n)) => MapSize::from_key(n).map_or(Section::Bad, Section::Map),
             Some(("unit", n)) => UnitKind::from_name(n).map_or(Section::Bad, Section::Unit),
             Some(("weapon", n)) => WeaponKind::ALL
@@ -343,7 +375,9 @@ fn set(t: &mut Tuning, section: Section, key: &str, v: f32) -> Result<(), String
         Section::Bad => return Ok(()),
         Section::Rules => match key {
             "site_vein" => t.site_vein = v,
-            "field_ore" => t.field_ore = v,
+            "ore_per_miner" => t.ore_per_miner = v,
+            "deposit_minutes" if v < 1.0 => return Err("deposit_minutes: 1 or more".into()),
+            "deposit_minutes" => t.deposit_minutes = v,
             "large_drill_minutes" => {
                 if v < 0.1 {
                     return Err("large_drill_minutes: must be 0.1 or more".into());
@@ -366,6 +400,13 @@ fn set(t: &mut Tuning, section: Section, key: &str, v: f32) -> Result<(), String
                 "sites" => m.sites = v as usize,
                 "quota" if v < 1.0 => return Err("quota: 1 or more".into()),
                 "quota" => m.quota = v,
+                "miners_min" | "miners_max"
+                    if v.fract() != 0.0 || v > crate::miners::MINERS_MAX as f32 =>
+                {
+                    return Err(format!("{key}: 0 to {}", crate::miners::MINERS_MAX))
+                }
+                "miners_min" => m.miners.0 = v as u32,
+                "miners_max" => m.miners.1 = v as u32,
                 _ => return Err(unknown()),
             }
         }
@@ -388,6 +429,30 @@ fn set(t: &mut Tuning, section: Section, key: &str, v: f32) -> Result<(), String
             "large_turret_rate" => t.turret_line_rate[2] = v,
             _ => return Err(unknown()),
         },
+        Section::Miners => {
+            if let Some(k) = SIEGE_CLASSES
+                .iter()
+                .position(|c| key.strip_suffix("_damage") == Some(*c))
+            {
+                t.siege[k] = v;
+                return Ok(());
+            }
+            let (name, high) = match (key.strip_suffix("_min"), key.strip_suffix("_max")) {
+                (Some(n), _) => (n, false),
+                (_, Some(n)) => (n, true),
+                _ => return Err(unknown()),
+            };
+            let d = Difficulty::from_name(name).ok_or_else(unknown)?;
+            if v.fract() != 0.0 || v > crate::miners::LEVEL_MAX as f32 {
+                return Err(format!("{key}: 0 to {}", crate::miners::LEVEL_MAX));
+            }
+            let e = &mut t.miner_level[d as usize];
+            if high {
+                e.1 = v as u8;
+            } else {
+                e.0 = v as u8;
+            }
+        }
         Section::Power => match key {
             "conveyor_mw_per_m" => t.belt_mw_per_m = v,
             "electric_wall_mw_per_m" => t.shock_wall_mw_per_m = v,

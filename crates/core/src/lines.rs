@@ -204,7 +204,7 @@ impl World {
                 _ => {}
             }
         }
-        let core: Vec<u32> = self.core_id.into_iter().collect();
+        let core = self.core_ids();
 
         // Ammunition: away from the plants.
         let open = vec![0i8; net.edges.len()];
@@ -312,7 +312,7 @@ impl World {
     /// nothing ahead takes them any more after lines turned. Ore and
     /// crystals go to the Core's store; ammunition is dropped.
     pub(crate) fn clear_strays(&mut self) {
-        let mut back = [0u32; 3];
+        let mut back = vec![[0u32; 3]; self.bases.len() + 1];
         for id in 0..self.structures.len() {
             let Some(s) = &self.structures[id] else {
                 continue;
@@ -328,6 +328,7 @@ impl World {
             let Some(s) = self.structures[id].as_mut() else {
                 continue;
             };
+            let back = &mut back[s.side as usize];
             if let Some(b) = s.eco.belt.as_mut() {
                 for (line, keep) in b.lines.iter_mut().zip(keep) {
                     if !std::mem::take(&mut line.turned) {
@@ -350,8 +351,11 @@ impl World {
                 }
             }
         }
-        self.bank.ore += back[Item::Ore as usize] as f32;
-        self.bank.crystals += back[Item::Crystal as usize] as f32;
+        for (side, back) in back.into_iter().enumerate() {
+            let bank = self.bank_mut(side as u8);
+            bank.ore += back[Item::Ore as usize] as f32;
+            bank.crystals += back[Item::Crystal as usize] as f32;
+        }
     }
 
     /// Item bits the end of a conveyor's line takes.
@@ -663,7 +667,7 @@ mod tests {
         let plan = crate::economy::plan_link(
             &w.terrain,
             &w.cell_kind,
-            &w.views(),
+            &w.own_views(),
             StructKind::DrillSmall,
             V2::new(-12.0, -60.0),
         )

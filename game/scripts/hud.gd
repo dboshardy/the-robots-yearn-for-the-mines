@@ -12,6 +12,8 @@ var battle: Battle
 var report: Control
 var camera: Camera3D
 var structures: StructureLayer
+## The other miners' structures.
+var others: StructureLayer
 ## Text for the build bar (set by BuildTool).
 var build_text := ""
 ## Landing sites (from MapLayer) while choosing where to land.
@@ -56,7 +58,7 @@ const SITE_TAGS := {
 	3: ["UNDER CONSTRUCTION", Color(0.3, 0.9, 1.0)],
 }
 const POWER_NAMES := {"reactor": "nuclear", "solar_array": "solar", "wind_turbine": "wind"}
-const ORDER_NAMES := ["idle", "moving", "holding", "patrolling", "guarding"]
+const ORDER_NAMES := ["idle", "moving", "holding", "patrolling", "guarding", "attacking"]
 ## Units that carry a magazine (game_core::kinds::UnitKind::magazine).
 const ARMED_UNITS := ["walker", "anti_swarm", "heavy_walker"]
 const UNIT_NAMES := {
@@ -157,6 +159,7 @@ func _draw() -> void:
 	else:
 		_draw_top(font, s)
 	if structures:
+		_draw_miner_hp()
 		_draw_tags(font)
 		_draw_panel(font)
 	card_rects = []
@@ -244,7 +247,7 @@ func _draw_site_picker(font: Font) -> void:
 	var h := 64.0 + sites.size() * 58.0
 	var r := Rect2(Vector2(size.x - w - 14, 14), Vector2(w, h))
 	draw_rect(r, Color(0, 0, 0, 0.72))
-	draw_string(font, r.position + Vector2(16, 28), "Choose a landing site: click a marker or press 1-%d.  Quota: %s ore" % [sites.size(), ResourceBar.num(float(battle.stats().quota))],
+	draw_string(font, r.position + Vector2(16, 28), "Land: click a marker or press 1-%d.  Quota: %s ore.  Other miners: %d" % [sites.size(), ResourceBar.num(float(battle.stats().quota)), int(battle.stats().other_miners)],
 		HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(0.6, 1.0, 0.7))
 	var mission := battle.mission_name()
 	var hint := "%s, %d m.  %s" % [_biome_text(), roundi(battle.terrain_half() * 2.0),
@@ -264,6 +267,23 @@ func _draw_site_picker(font: Font) -> void:
 			float(st.richness), int(st.ore_near), crystal, POWER_NAMES.get(st.generator, "")]
 		draw_string(font, Vector2(r.position.x + 34, y + 22), detail, HORIZONTAL_ALIGNMENT_LEFT, -1, 13,
 			Color(0.8, 0.85, 0.9))
+
+
+## HP bars over other miners' damaged structures.
+func _draw_miner_hp() -> void:
+	if others == null:
+		return
+	for id in others.records:
+		var r: Dictionary = others.records[id]
+		var f: float = r.hp
+		if f >= 0.999 or not r.built or r.kind in ["core", "conveyor"]:
+			continue
+		var p: Vector3 = r.pos + Vector3(0, 6.5 if r.on_wall else 4.5, 0)
+		if camera.is_position_behind(p):
+			continue
+		var rect := Rect2(camera.unproject_position(p) - Vector2(17, 2.5), Vector2(34, 5))
+		draw_rect(rect.grow(1), Color(0, 0, 0, 0.7))
+		draw_rect(Rect2(rect.position, Vector2(34.0 * f, 5)), StructureLayer.OTHER)
 
 
 func _draw_tags(font: Font) -> void:
