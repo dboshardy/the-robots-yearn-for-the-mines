@@ -1432,9 +1432,9 @@ impl Battle {
                     0.0,
                     count as f32,
                 ],
-                // 16 the Hive changed its attack (`Tactic` in [1], surge
-                // waves in [9]).
-                Event::HiveTactic { tactic, at } => [
+                // 16 the Hive changed its attack (`Tactic` in [1], factor
+                // on the next waves' size in [9]).
+                Event::HiveTactic { tactic, at, size } => [
                     16.0,
                     tactic as u8 as f32,
                     at[0],
@@ -1444,7 +1444,7 @@ impl Battle {
                     0.0,
                     0.0,
                     0.0,
-                    game_core::tuning::get().surge_waves as f32,
+                    size,
                 ],
                 Event::UnderAttack { id, kind, at } => [
                     8.0,
@@ -2006,6 +2006,8 @@ impl Battle {
             "adapt" => s.adapt,
             "flanking" => s.flanking,
             "surge_waves" => s.surge_waves as i64,
+            "surge_size" => s.surge_size,
+            "adapt_rate" => s.adapt_rate,
             "ore" => s.ore,
             "crystals" => s.crystals,
             "power_metered" => s.power.metered,

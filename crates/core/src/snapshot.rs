@@ -274,11 +274,15 @@ pub struct Snapshot {
     pub sentry_mult: f32,
     pub sentry_score: Option<f32>,
     /// Hive tactics: whether it adapts, progress to its next change (0 to
-    /// 1), whether waves take a way around, and surge waves still to come.
+    /// 1), how fast the wave score fell as a multiple of the designed rate,
+    /// whether waves take a way around, surge waves still to come and their
+    /// size factor.
     pub adapts: bool,
     pub adapt: f32,
+    pub adapt_rate: f32,
     pub flanking: bool,
     pub surge_waves: u32,
+    pub surge_size: f32,
     /// Conveyor per navigation cell (see `World::belt_occ`).
     pub belt_occ: Arc<Vec<u32>>,
     /// Items on belts, `ITEM_FLOATS` each.
@@ -458,7 +462,9 @@ impl Snapshot {
             sentry_score: world.sentry.last_score,
             adapts: world.adapts(),
             adapt: (world.tactics.pressure / crate::tuning::get().adapt_after.max(1e-3)).min(1.0),
+            adapt_rate: world.tactics.rate(),
             flanking: world.tactics.current != 0,
+            surge_size: world.spawner.surge_size,
             surge_waves: world
                 .spawner
                 .nodes

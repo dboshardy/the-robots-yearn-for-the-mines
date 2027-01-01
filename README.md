@@ -432,14 +432,25 @@ The player's color scheme is unchanged; everything of another miner is orange.
   1 - score (see Sentry) to a meter, divided by the number of nests: the
   farther from the Core it was stopped, the more. At `after` (0.4) the Hive
   responds and the meter starts again, counting only waves launched after
-  the change. Responses alternate:
+  the change. Responses:
   1. Change direction: waves walk through waypoints around the base and turn
      in from the side with the least fire on the way (60 to 150 degrees from
      the nests' own direction). After two flanks, the next change goes back
      to the shortest path. The trickle always takes the shortest path. A
      wave on a longer way has more than 150 s before it counts as over.
-  2. Surge: each nest's next `surge_waves` (2) waves are `surge_size` (2.5)
-     times as large, on top of the Sentry multiplier.
+  2. Surge: each nest's next `surge_waves` (2) waves are larger, on top of
+     the Sentry multiplier. Only after a change of direction, and only when
+     the scores fell.
+
+  The size of a response is proportional to how fast the scores fell. They
+  are averaged over rounds of one wave per nest, surge waves left out.
+  `drop` (0.15) is the fall from one round to the next that the design
+  expects; r is the largest fall since the last response divided by `drop`.
+  A surge is 1 + (`surge_size` - 1) x r times as large: 2.5 at r = 1, 4 at
+  r = 2. Below r = 0.2 there is none, and the Hive changes direction. Above
+  r = 1 a change of direction enlarges the next waves as well, by 1 +
+  (`surge_size` - 1) x (r - 1). `surge_max` (5) is the limit of both.
+
   The alert log names each change; the top-left panel shows the attack in
   use and the meter. Difficulty Off turns tactics off. Console:
   `tactic direct|flank|surge`.

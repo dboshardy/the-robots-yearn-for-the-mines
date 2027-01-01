@@ -85,6 +85,10 @@ pub struct Tuning {
     pub adapt_after: f32,
     pub surge_mult: f32,
     pub surge_waves: u32,
+    /// Fall of the wave score per round the design expects, and the limit
+    /// on a surge's size factor when it falls faster.
+    pub adapt_drop: f32,
+    pub surge_max: f32,
 }
 
 /// Turret sizes, as `StructKind::turret_size` numbers them.
@@ -131,6 +135,8 @@ impl Tuning {
             adapt_after: crate::tactics::ADAPT_AFTER,
             surge_mult: crate::tactics::SURGE_MULT,
             surge_waves: crate::tactics::SURGE_WAVES,
+            adapt_drop: crate::tactics::ADAPT_DROP,
+            surge_max: crate::tactics::SURGE_MAX,
         }
     }
 
@@ -172,12 +178,18 @@ impl Tuning {
         }
         s += "# How the Hive answers waves that are beaten back. Each wave adds how far\n";
         s += "# out it was stopped (1 at its nest, 0 at the Core, shared between the nests);\n";
-        s += "# at `after` the Hive changes direction or surges. A surge multiplies the\n";
-        s += "# size of each nest's next surge_waves waves by surge_size.\n";
+        s += "# at `after` the Hive changes direction or surges. A surge at the\n";
+        s += "# designed rate multiplies each nest's next surge_waves waves by surge_size.\n";
+        s += "# drop: how much the wave score (0 at the nest, 1 at the Core) is expected to\n";
+        s += "# fall from one round of waves to the next. When it falls r times as fast, a\n";
+        s += "# surge adds r times as much, and from r = 1 a change of direction enlarges\n";
+        s += "# waves too, by r - 1 times as much. Both up to surge_max.\n";
         s += "[adapt]\n";
         s += &format!("after = {}\n", self.adapt_after);
         s += &format!("surge_size = {}\n", self.surge_mult);
-        s += &format!("surge_waves = {}\n\n", self.surge_waves);
+        s += &format!("surge_waves = {}\n", self.surge_waves);
+        s += &format!("drop = {}\n", self.adapt_drop);
+        s += &format!("surge_max = {}\n\n", self.surge_max);
         s += "# Other miners: lowest and highest level of their bases (0 to 5) at each\n";
         s += "# difficulty, and the share of a light (machine gun), heavy (autocannon,\n";
         s += "# mortar, lance) and energy round's damage their structures take, and yours\n";
@@ -408,6 +420,9 @@ fn set(t: &mut Tuning, section: Section, key: &str, v: f32) -> Result<(), String
             "after" => t.adapt_after = v,
             "surge_size" => t.surge_mult = v,
             "surge_waves" => t.surge_waves = v.round() as u32,
+            "drop" if v < 0.01 => return Err("drop: must be 0.01 or more".into()),
+            "drop" => t.adapt_drop = v,
+            "surge_max" => t.surge_max = v,
             _ => return Err(unknown()),
         },
         Section::Map(size) => {

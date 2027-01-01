@@ -117,7 +117,9 @@ func on_event(type: int, sub: int, at: Vector3, extra: float) -> void:
 			if sub == 1:
 				text = "%s: next waves go around the defenses" % Aliens.name_of(battle)
 			elif sub == 2:
-				text = "%s surge: the next %d waves are larger" % [Aliens.name_of(battle), int(extra)]
+				text = "%s surge" % Aliens.name_of(battle)
+			if extra > 1.0:
+				text += ", next waves x%.1f" % extra
 			add(text, at, C_WAVE)
 		17:
 			add("Another miner's base found", at, C_MINER)

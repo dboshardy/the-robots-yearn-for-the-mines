@@ -79,10 +79,12 @@ pub enum Event {
         /// The side it goes for.
         prey: u8,
     },
-    /// The Hive changed its attack (see `tactics`); `at` is a nest.
+    /// The Hive changed its attack (see `tactics`); `at` is a nest, `size`
+    /// the factor on the next waves' size.
     HiveTactic {
         tactic: crate::tactics::Tactic,
         at: [f32; 3],
+        size: f32,
     },
     /// The player found another miner's base.
     MinerFound { at: [f32; 3] },

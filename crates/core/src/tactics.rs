@@ -5,12 +5,21 @@
 //! pressure meter: 1 for a wave killed at its nest, 0 for one that reached
 //! the Core, shared between the nests. When the meter reaches
 //! `Tuning::adapt_after` the Hive responds and the meter starts again,
-//! counting only waves launched after the change. Responses alternate:
+//! counting only waves launched after the change. Two responses:
 //!
 //! 1. Change direction: later waves walk through waypoints around the base
 //!    and turn in from another side, the one with the least fire on the way.
 //!    After two flanks have been beaten, waves go back to the shortest path.
-//! 2. Surge: each nest's next `surge_waves` waves are `surge_mult` as large.
+//! 2. Surge: each nest's next `surge_waves` waves are larger. Only after a
+//!    change of direction, and only if the scores fell.
+//!
+//! The size of a response is proportional to how fast the scores fell. They
+//! are averaged over rounds (one wave per nest). `Tuning::adapt_drop` is the
+//! fall from one round to the next that the design expects, and `r` the
+//! largest fall since the last response divided by it. A surge adds `r`
+//! times what `surge_mult` adds. A change of direction enlarges the next
+//! waves only when the scores fell faster than designed, by `r - 1` times
+//! that. `Tuning::surge_max` is the limit.
 //!
 //! Units launched before a change keep the route they set out on.
 //!
@@ -35,6 +44,11 @@ use crate::TICK_HZ;
 pub const ADAPT_AFTER: f32 = 0.4;
 pub const SURGE_MULT: f32 = 2.5;
 pub const SURGE_WAVES: u32 = 2;
+pub const ADAPT_DROP: f32 = 0.15;
+pub const SURGE_MAX: f32 = 5.0;
+/// A surge needs the score to fall at this share of the designed rate; less
+/// is chance.
+const SURGE_FROM: f32 = 0.2;
 
 /// Flanks tried before waves return to the shortest path.
 const FLANKS: usize = 2;
@@ -176,11 +190,42 @@ pub struct Tactics {
     /// Waves launched before this tick do not count.
     changed: u64,
     next_route: u32,
+    /// Scores of the waves of this round so far: sum and count.
+    round: (f32, u32),
+    /// Average score of the last full round.
+    last_round: Option<f32>,
+    /// Largest fall of that average since the last response.
+    fall: f32,
+    /// The last response was a change of direction.
+    may_surge: bool,
 }
 
 impl Tactics {
     pub fn route(&self, id: u32) -> Option<&Route> {
         self.routes.iter().find(|r| id != 0 && r.id == id)
+    }
+
+    /// How fast the wave score fell since the last response, as a multiple
+    /// of the designed rate.
+    pub fn rate(&self) -> f32 {
+        self.fall / crate::tuning::get().adapt_drop.max(1e-3)
+    }
+
+    /// Adds a wave's score to its round of `nests` waves. Returns whether
+    /// that ended the round.
+    fn count_round(&mut self, score: f32, nests: usize) -> bool {
+        self.round.0 += score;
+        self.round.1 += 1;
+        if (self.round.1 as usize) < nests {
+            return false;
+        }
+        let mean = self.round.0 / self.round.1 as f32;
+        if let Some(last) = self.last_round {
+            self.fall = self.fall.max(last - mean);
+        }
+        self.last_round = Some(mean);
+        self.round = (0.0, 0);
+        true
     }
 }
 
@@ -277,15 +322,24 @@ impl World {
     /// Counts a scored wave: `score` 0 if it died at its nest, 1 if it
     /// reached the Core.
     pub(crate) fn wave_scored(&mut self, launched: u64, score: f32) {
-        if !self.adapts() || launched < self.tactics.changed || self.spawner.nodes.is_empty() {
+        let nests = self.player_nests().len();
+        if !self.adapts() || nests == 0 {
             return;
         }
-        self.tactics.pressure += (1.0 - score) / self.player_nests().len().max(1) as f32;
+        // Surge waves get closer because they are larger. The fall back
+        // after them is not the player's doing, so rounds leave them out.
+        let round_over = self.spawner.last_surge.is_none_or(|t| launched > t)
+            && self.tactics.count_round(score, nests);
+        if launched < self.tactics.changed {
+            return;
+        }
+        self.tactics.pressure += (1.0 - score) / nests as f32;
         let surging = self.spawner.nodes.iter().any(|n| n.surge_waves > 0);
-        if self.tactics.pressure < crate::tuning::get().adapt_after - 1e-3 || surging {
+        let full = self.tactics.pressure >= crate::tuning::get().adapt_after - 1e-3;
+        if !full || !round_over || surging {
             return;
         }
-        let next = if self.tactics.responses % 2 == 1 {
+        let next = if self.tactics.may_surge && self.tactics.rate() >= SURGE_FROM {
             Tactic::Surge
         } else if self.tactics.tried.len() >= FLANKS {
             Tactic::Direct
@@ -328,12 +382,25 @@ impl World {
             },
             Tactic::Surge => {}
         }
-        if did == Tactic::Surge {
+        let tuning = crate::tuning::get();
+        // In proportion to how fast the score fell. One ordered without a
+        // fall (console, or no way around left) has the designed size.
+        let r = self.tactics.rate();
+        let steps = match did {
+            Tactic::Surge if r < SURGE_FROM => 1.0,
+            Tactic::Surge => r,
+            _ => (r - 1.0).max(0.0),
+        };
+        let most = tuning.surge_max.max(tuning.surge_mult);
+        let size = (1.0 + (tuning.surge_mult - 1.0) * steps).min(most);
+        if size != 1.0 {
+            self.spawner.surge_size = size;
             for k in nests {
-                let n = &mut self.spawner.nodes[k];
-                n.surge_waves = crate::tuning::get().surge_waves;
+                self.spawner.nodes[k].surge_waves = tuning.surge_waves;
             }
         }
+        self.tactics.may_surge = did != Tactic::Surge;
+        self.tactics.fall = 0.0;
         self.tactics.pressure = 0.0;
         self.tactics.changed = self.tick;
         self.tactics.responses += 1;
@@ -341,6 +408,7 @@ impl World {
         self.queued_events.push(Event::HiveTactic {
             tactic: did,
             at: [at.x, y, at.y],
+            size,
         });
     }
 
@@ -568,34 +636,86 @@ mod tests {
         );
     }
 
-    #[test]
-    fn responses_alternate_between_new_directions_and_surges() {
-        let mut w = field();
+    /// Scores one wave per entry; returns the responses: tactic, route, size.
+    fn responses(w: &mut World, scores: &[f32]) -> Vec<(Tactic, u32, f32)> {
         let mut seen = Vec::new();
-        for _ in 0..6 {
+        for &score in scores {
             w.tick += 1;
-            w.wave_scored(w.tick, 0.0);
+            w.wave_scored(w.tick, score);
             for e in w.queued_events.drain(..) {
-                if let Event::HiveTactic { tactic, .. } = e {
-                    seen.push((tactic, w.tactics.current));
+                if let Event::HiveTactic { tactic, size, .. } = e {
+                    seen.push((tactic, w.tactics.current, size));
                 }
             }
             for n in &mut w.spawner.nodes {
                 n.surge_waves = 0;
             }
         }
+        seen
+    }
+
+    #[test]
+    fn steady_scores_bring_new_directions_and_falling_ones_surges() {
         use Tactic::*;
+        let order = |scores: &[f32]| -> Vec<(Tactic, u32)> {
+            let seen = responses(&mut field(), scores);
+            seen.into_iter().map(|(t, route, _)| (t, route)).collect()
+        };
         assert_eq!(
-            seen,
-            [
-                (Flank, 1),
-                (Surge, 1),
-                (Flank, 2),
-                (Surge, 2),
-                (Direct, 0),
-                (Surge, 0)
-            ]
+            order(&[0.5; 4]),
+            [(Flank, 1), (Flank, 2), (Direct, 0), (Flank, 3)]
         );
+        // Never two surges in a row.
+        assert_eq!(
+            order(&[0.5, 0.4, 0.3, 0.2, 0.1]),
+            [(Flank, 1), (Surge, 1), (Flank, 2), (Surge, 2), (Direct, 0)]
+        );
+    }
+
+    #[test]
+    fn the_response_is_proportional_to_how_fast_the_score_falls() {
+        let size = |may_surge: bool, fall: f32| {
+            let mut w = field();
+            w.tactics.may_surge = may_surge;
+            w.tactics.last_round = Some(0.9);
+            w.tactics.pressure = 0.4;
+            let (tactic, _, size) = responses(&mut w, &[0.9 - fall])[0];
+            assert_eq!(w.tactics.rate(), 0.0, "starts again");
+            (tactic, (size * 1000.0).round() / 1000.0)
+        };
+        use Tactic::*;
+        let d = ADAPT_DROP;
+        // A surge adds half as much at half the designed rate, twice as much
+        // at twice, up to the limit.
+        assert_eq!(size(true, d * 0.5), (Surge, 1.75));
+        assert_eq!(size(true, d), (Surge, 2.5));
+        assert_eq!(size(true, d * 2.0), (Surge, 4.0));
+        assert_eq!(size(true, 0.9), (Surge, SURGE_MAX));
+        // No fall, or a score that rises: no surge.
+        assert_eq!(size(true, 0.0), (Flank, 1.0));
+        assert_eq!(size(true, -0.1), (Flank, 1.0));
+        // A new direction comes in larger only above the designed rate.
+        assert_eq!(size(false, d), (Flank, 1.0));
+        assert_eq!(size(false, d * 1.5), (Flank, 1.75));
+        assert_eq!(size(false, d * 2.0), (Flank, 2.5));
+    }
+
+    #[test]
+    fn rounds_average_the_nests_and_leave_surges_out() {
+        let mut w = field();
+        let n = w.spawner.nodes[0].clone();
+        w.spawner.nodes.push(n);
+        // Nests at different distances from the guns are no fall.
+        for score in [0.9, 0.5, 0.5, 0.9] {
+            w.wave_scored(1, score);
+        }
+        assert_eq!(w.tactics.rate(), 0.0);
+        // Nor is the return to normal after a surge.
+        w.spawner.last_surge = Some(20);
+        for (launched, score) in [(19, 1.0), (20, 1.0), (21, 0.7), (21, 0.7)] {
+            w.wave_scored(launched, score);
+        }
+        assert!(w.tactics.rate() < 0.01);
     }
 
     #[test]
