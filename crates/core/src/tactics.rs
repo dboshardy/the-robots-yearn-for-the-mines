@@ -46,6 +46,8 @@ const EDGE: f32 = 36.0;
 /// A waypoint counts as reached this close to it, meters.
 const REACHED: f32 = 12.0;
 const GOAL_RADIUS: f32 = 6.0;
+/// Ways closer together than this are the same one to a wave, meters.
+const WAY_WIDTH: f32 = 10.0;
 /// Bearings a flank may come in at, degrees from the nests' own.
 const OFFSETS: [f32; 8] = [60.0, -60.0, 90.0, -90.0, 120.0, -120.0, 150.0, -150.0];
 /// Slowest pace a flanking wave is given time for, as a share of its lead
@@ -117,6 +119,45 @@ impl Route {
             };
         }
     }
+
+    /// Moves waypoints out of dead ends. Where the way on from a waypoint
+    /// goes back along the way in, units leaving it would meet the ones
+    /// still coming and block them, so it moves to where the two ways part.
+    /// Returns whether any moved; the fields are then out of date.
+    fn leave_dead_ends(&mut self, t: &Terrain, core: &FlowField, start: V2) -> bool {
+        let mut moved = false;
+        let mut from = start;
+        for k in 0..self.points.len() {
+            let f = &self.fields[k];
+            let mut way_in = walk(f, t, from, f.dist_at(t, from).min(2000.0) * 1.5);
+            way_in.push(self.points[k]);
+            let on = self.fields.get(k + 1).map_or(core, |f| f.as_ref());
+            let back = walk(on, t, self.points[k], 400.0)
+                .into_iter()
+                .take_while(|q| way_in.iter().any(|p| p.dist(*q) < WAY_WIDTH))
+                .last();
+            from = self.points[k];
+            if let Some(q) = back.filter(|q| q.dist(from) > REACHED) {
+                self.points[k] = t.nearest_open(q).unwrap_or(q);
+                moved = true;
+            }
+        }
+        moved
+    }
+}
+
+/// The way `f` leads from `p`, a point every 2 m, for at most `max` meters.
+fn walk(f: &FlowField, t: &Terrain, mut p: V2, max: f32) -> Vec<V2> {
+    let mut way = vec![p];
+    for _ in 0..(max / 2.0) as usize {
+        let d = f.sample(t, p);
+        if d == V2::ZERO || f.dist_at(t, p) < GOAL_RADIUS {
+            break;
+        }
+        p += d * 2.0;
+        way.push(p);
+    }
+    way
 }
 
 #[derive(Clone, Default)]
@@ -455,6 +496,9 @@ impl World {
         };
         route.build(&self.terrain, &self.hive_cost, &self.core_field);
         let start = self.open_point(from);
+        if route.leave_dead_ends(&self.terrain, &self.core_field, start) {
+            route.build(&self.terrain, &self.hive_cost, &self.core_field);
+        }
         route.length = route.fields[0].dist_at(&self.terrain, start) + route.rest[0];
         route.length.is_finite().then_some((route, to))
     }
@@ -580,6 +624,29 @@ mod tests {
                 "came in at {b} rad, into the guns ({range} m)"
             );
         }
+    }
+
+    #[test]
+    fn a_waypoint_in_a_dead_end_moves_to_where_the_way_on_parts() {
+        let t = Terrain::flat(160.0);
+        let cost = vec![1.0; t.blocked.len()];
+        let start = V2::new(60.0, 0.0);
+        let route = |to: V2| {
+            let core = FlowField::toward_with(&t, &cost, to, GOAL_RADIUS);
+            let mut r = Route {
+                id: 1,
+                points: vec![V2::ZERO],
+                fields: Vec::new(),
+                rest: Vec::new(),
+                length: 0.0,
+            };
+            r.build(&t, &cost, &core);
+            (r.leave_dead_ends(&t, &core, start), r.points[0])
+        };
+        // On to the far side: stays. Back past the start: moves there.
+        assert_eq!(route(V2::new(-100.0, 0.0)), (false, V2::ZERO));
+        let (moved, p) = route(V2::new(120.0, 0.0));
+        assert!(moved && p.x > 50.0, "{p:?}");
     }
 
     #[test]
