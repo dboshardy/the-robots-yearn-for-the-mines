@@ -42,6 +42,11 @@ pub struct Mission {
     /// Ore the landlord takes from this map (see `World::quota`); `None`:
     /// the map size's in the tuning file.
     pub quota: Option<f32>,
+    /// Other miners on the map, and the level of their bases (0 to 5);
+    /// `None`: from the seed, within the map size's and the difficulty's
+    /// range in the tuning file.
+    pub miners: Option<u32>,
+    pub miner_level: Option<u8>,
     pub start_ore: f32,
     pub start_crew: u32,
     pub start_walkers: u32,
@@ -66,6 +71,8 @@ impl Mission {
             craters: None,
             water: None,
             quota: None,
+            miners: None,
+            miner_level: None,
             start_ore: crate::economy::START_ORE,
             start_crew: 6,
             start_walkers: 4,
@@ -73,6 +80,18 @@ impl Mission {
             ascendant: SpawnConfig::ascendant(),
             nests: Vec::new(),
         }
+    }
+
+    /// Other miners on the map: as many as the file says, else from the seed
+    /// within the map size's range. Each needs a landing site.
+    pub fn other_miners(&self) -> u32 {
+        let size = &crate::tuning::get().map[self.size as usize];
+        let n = self.miners.unwrap_or_else(|| {
+            let (lo, hi) = size.miners;
+            let span = hi.max(lo) - lo + 1;
+            lo + (crate::math::mix64(self.seed ^ 0x3173) >> 32) as u32 % span
+        });
+        n.min(size.sites as u32 - 1)
     }
 
     /// The map's enemy.
@@ -278,6 +297,20 @@ fn set(
                 }
                 m.quota = Some(q);
             }
+            "miners" => {
+                let n = num(&v)? as u32;
+                if n > crate::miners::MINERS_MAX {
+                    return Err(format!("0 to {}", crate::miners::MINERS_MAX));
+                }
+                m.miners = Some(n);
+            }
+            "miner_level" => {
+                let n = num(&v)?;
+                if n > crate::miners::LEVEL_MAX as f64 {
+                    return Err(format!("0 to {}", crate::miners::LEVEL_MAX));
+                }
+                m.miner_level = Some(n as u8);
+            }
             _ => return unknown(),
         },
         "start" => match key {
@@ -442,16 +475,21 @@ mod tests {
         assert_eq!(w.quota(), 20_000.0);
         assert_eq!(w.spawner.config.first_wave_s, 99.0);
         assert_eq!(w.spawner.config.mix, vec![(6, UnitKind::Colossus, 3)]);
-        for s in &w.map.sites {
-            assert_eq!(w.deposits[s.deposit].amount, 12_000.0);
-        }
         w.land(5);
+        assert_eq!(w.deposits[w.map.sites[5].deposit].amount, 12_000.0);
         let gates = |w: &crate::world::World| {
             (0..w.units.len())
                 .filter(|&i| w.units.kind[i] == UnitKind::Gate)
                 .count()
         };
         assert_eq!((gates(&w), w.nests_total), (1, 1));
+        // A large map has one or two other miners; the file can say.
+        assert_eq!(w.bases.len() as u32, m.other_miners());
+        assert!((1..=2).contains(&m.other_miners()));
+        let none = parse("[mission]\nminers = 0\nminer_level = 3\n").unwrap();
+        assert_eq!((none.other_miners(), none.miner_level), (0, Some(3)));
+        assert!(parse("[mission]\nminers = 3\n").is_err());
+        assert!(parse("[mission]\nminer_level = 6\n").is_err());
         // The same nest is off a small map, and a small map has 4 sites.
         assert!(parse("[nest.1]\nx = 500\nz = 0\n").is_err());
         assert!(parse("[mission]\nsite = 5\n").is_err());

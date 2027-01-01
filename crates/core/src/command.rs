@@ -145,3 +145,24 @@ pub enum Command {
     /// How strongly the sentry adjusts wave sizes.
     Difficulty(crate::sentry::Difficulty),
 }
+
+impl Command {
+    /// The structure it changes, if it is about one.
+    pub fn structure(&self) -> Option<u32> {
+        match *self {
+            Command::SetAmmo { id, .. }
+            | Command::Upgrade { id, .. }
+            | Command::CancelUpgrade(id)
+            | Command::Barrage { id, .. }
+            | Command::FireOrder { id, .. }
+            | Command::FocusAt { id, .. }
+            | Command::HubRule { id, .. }
+            | Command::BeltFilter { id, .. }
+            | Command::DepotTarget { id, .. }
+            | Command::Demolish(id)
+            | Command::QueueUnit { factory: id, .. }
+            | Command::CancelUnit(id) => Some(id),
+            _ => None,
+        }
+    }
+}

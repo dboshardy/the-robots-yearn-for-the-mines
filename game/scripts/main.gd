@@ -47,6 +47,8 @@ static var _titled := false
 var battle := Battle.new()
 var units: UnitLayer
 var structures: StructureLayer
+## The other miners' structures.
+var others: StructureLayer
 var items: ItemLayer
 var map_layer: MapLayer
 var inspector: Inspector
@@ -95,6 +97,11 @@ func _ready() -> void:
 	structures.name = "Structures"
 	structures.battle = battle
 	add_child(structures)
+	others = StructureLayer.new()
+	others.name = "OtherMiners"
+	others.battle = battle
+	others.others = true
+	add_child(others)
 	var effects := Effects.new()
 	effects.name = "Effects"
 	add_child(effects)
@@ -131,6 +138,7 @@ func _exit_tree() -> void:
 
 func _start_battle(threads: int) -> void:
 	structures.reset()
+	others.reset()
 	fx.reset()
 	if tunnels:
 		tunnels.reset()
@@ -197,6 +205,14 @@ func _after_start() -> void:
 	rig.distance = _fit_camera()
 	rig.position = Vector3(0, 0, rig.map_half * 0.1)
 	rig.target_distance = rig.distance
+	# The difficulty sets how far along other miners are: before landing.
+	if _args.has("tutorial"):
+		# The tutorial's waves come from its mission file alone.
+		battle.set_escalation(10.0, 1.25)
+	else:
+		wave_editor.apply_saved()
+	if _args.has("difficulty"):
+		battle.set_difficulty(_args["difficulty"])
 	if _args.has("fortress"):
 		battle.fortress()
 	elif _args.has("site"):
@@ -209,13 +225,6 @@ func _after_start() -> void:
 		battle.set_debug(true)
 	if _args.has("nospawn"):
 		battle.set_spawning(false)
-	if _args.has("tutorial"):
-		# The tutorial's waves come from its mission file alone.
-		battle.set_escalation(10.0, 1.25)
-	else:
-		wave_editor.apply_saved()
-	if _args.has("difficulty"):
-		battle.set_difficulty(_args["difficulty"])
 	if _args.has("escalate"):
 		var e: PackedStringArray = (_args["escalate"] as String).split(",")
 		battle.set_escalation(float(e[0]), float(e[1]) if e.size() > 1 else 1.5)
@@ -288,7 +297,9 @@ func _process(_delta: float) -> void:
 	if battle.poll():
 		units.upload(battle)
 		structures.upload(battle)
+		others.upload(battle)
 		map_layer.update_nests(battle)
+		map_layer.update_miners(battle, others)
 		var st := battle.stats()
 		if not _landed and int(st.get("landed", -1)) >= 0:
 			_on_landed(int(st.landed))
@@ -494,6 +505,7 @@ func _build_ui() -> void:
 	hud = Hud.new()
 	hud.battle = battle
 	hud.structures = structures
+	hud.others = others
 	overlay.hud = hud
 	hud.restart_requested.connect(func() -> void: _start_battle(int(_args.get("threads", "0"))))
 	layer.add_child(hud)
@@ -502,6 +514,7 @@ func _build_ui() -> void:
 	var icons := FarIcons.new()
 	icons.battle = battle
 	icons.structures = structures
+	icons.others = others
 	icons.rig = rig
 	layer.add_child(icons)
 	layer.move_child(icons, 0)
@@ -519,6 +532,7 @@ func _build_ui() -> void:
 	minimap = MINIMAP.new()
 	minimap.battle = battle
 	minimap.structures = structures
+	minimap.others = others
 	minimap.rig = rig
 	minimap.alerts = alerts
 	layer.add_child(minimap)
@@ -547,6 +561,7 @@ func _build_ui() -> void:
 	selection.battle = battle
 	selection.camera = rig.camera
 	selection.box = box
+	selection.others = others
 	add_child(selection)
 	hud.camera = rig.camera
 	# Added after Selection so it sees clicks first while building.

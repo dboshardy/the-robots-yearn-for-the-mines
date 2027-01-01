@@ -25,7 +25,12 @@ const STRIP_OFFSETS := [3.0, 4.5]
 const MINE_OFFSET := 1.5
 const MINE_SPACING := {ADDON_CLAYMORE: 6.0, ADDON_BETTY: 5.0}
 
+## Color of everything another miner owns.
+const OTHER := Color(1.0, 0.55, 0.1)
+
 var battle: Battle
+## Draws the other miners' structures instead of the player's.
+var others := false
 ## Latest structure records by id: {kind, pos, a, b, yaw, aim, prev_aim, hp,
 ## on_wall, built, progress, status, mag, free_ports, ammo_flow, res_flow,
 ## queue, queue_t, start_free, end_free, fire, site, filter, priority, stock_ore,
@@ -56,7 +61,7 @@ func reset() -> void:
 
 ## Reads the latest structures. Call after `battle.poll()` returns true.
 func upload(battle: Battle) -> void:
-	var f := battle.structures()
+	var f := battle.miner_structures() if others else battle.structures()
 	var n := Battle.STRUCT_FLOATS
 	var seen := {}
 	for i in range(0, f.size(), n):
@@ -163,7 +168,7 @@ func _create(id: int, r: Dictionary, battle: Battle) -> void:
 	root.name = "S%d_%s" % [id, r.kind]
 	add_child(root)
 	_nodes[id] = root
-	var mat: Material = K.toon_material() if r.built else _blueprint_material()
+	var mat: Material = _built_material() if r.built else _blueprint_material()
 	match r.kind:
 		"conveyor":
 			var a: Vector2 = r.a
@@ -189,7 +194,7 @@ func _create(id: int, r: Dictionary, battle: Battle) -> void:
 					var parts: Array = _growing.get_or_add(id, [])
 					for solid in [false, true]:
 						_belt_run(root, a + off, b + off, steps,
-							K.toon_material() if solid else _outline_material(), battle,
+							_built_material() if solid else _outline_material(), battle,
 							int(r.speed_level), over, parts, solid)
 		"wall":
 			var a: Vector2 = r.a
@@ -514,11 +519,45 @@ static func _blueprint_material() -> StandardMaterial3D:
 	return _blueprint
 
 
+func _built_material() -> Material:
+	return K.miner_material() if others else K.toon_material()
+
+
 static func _outline_material() -> StandardMaterial3D:
 	if _outline == null:
 		_outline = _blueprint_material().duplicate()
 		_outline.albedo_color.a = 0.2
 	return _outline
+
+
+## Whether a Core is shown at `at`.
+func core_at(at: Vector3) -> bool:
+	for id in records:
+		var r: Dictionary = records[id]
+		if r.kind == "core" and Vector2(r.pos.x - at.x, r.pos.z - at.z).length() < 2.0:
+			return true
+	return false
+
+
+## The structure a unit could shoot under a ground point (its footprint plus
+## 1 m), or -1: no conveyors, trenches or mine fields.
+func target_at(p: Vector2) -> int:
+	var best := -1
+	var best_d := INF
+	for id in records:
+		var r: Dictionary = records[id]
+		if r.kind in ["conveyor", "trench", "mine_field", "laser_field", "arc_field"]:
+			continue
+		var d: float
+		if r.kind == "wall":
+			d = p.distance_to(Geometry2D.get_closest_point_to_segment(p, r.a, r.b)) - 1.0
+		else:
+			var q := (p - Vector2(r.pos.x, r.pos.z)).abs()
+			d = maxf(q.x, q.y) - Battle.footprint(r.kind) * 0.5
+		if d <= 1.0 and d < best_d:
+			best_d = d
+			best = id
+	return best
 
 
 ## Nearest structure id to a ground point within `radius`, or -1. Walls count

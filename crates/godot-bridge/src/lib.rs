@@ -19,7 +19,7 @@ use game_core::math::V2;
 use game_core::mission::Mission;
 use game_core::power::{load_of, upgrade_load_for};
 use game_core::runner::{default_threads, Control, Runner};
-use game_core::snapshot::{Snapshot, INSTANCE_FLOATS, ITEM_FLOATS};
+use game_core::snapshot::{Snapshot, StructView, INSTANCE_FLOATS, ITEM_FLOATS};
 use game_core::structures::{
     field_mines, field_rect, FireOrder, PlaceError, StructKind, MINE_SPACING, MINE_SPACING_MAX,
     MINE_SPACING_MIN,
@@ -49,6 +49,7 @@ pub struct Battle {
     mission: String,
     mission_site: i64,
     aliens: Option<Race>,
+    other_miners: i64,
     paused: bool,
     base: Base<RefCounted>,
 }
@@ -71,6 +72,7 @@ impl Battle {
         self.mission = m.name.clone();
         self.mission_site = m.site as i64;
         self.aliens = Some(m.race());
+        self.other_miners = m.other_miners() as i64;
     }
 }
 
@@ -1212,8 +1214,43 @@ impl Battle {
         let Some(s) = &self.snap else {
             return PackedFloat32Array::new();
         };
-        let mut out = Vec::with_capacity(s.structures.len() * Self::STRUCT_FLOATS as usize);
-        for v in &s.structures {
+        Self::struct_floats(&s.structures)
+    }
+
+    /// The other miners' structures the player has seen, in the layout of
+    /// `structures`.
+    #[func]
+    fn miner_structures(&self) -> PackedFloat32Array {
+        let Some(s) = &self.snap else {
+            return PackedFloat32Array::new();
+        };
+        Self::struct_floats(&s.miner_structures)
+    }
+
+    /// The other miners' bases, once landed: per miner a dictionary with
+    /// `at` (Vector3, where its Core stands or stood), `level` (0 to 5),
+    /// `found` (the player has seen it), `fallen` and `core_hp` (0 to 1).
+    #[func]
+    fn miners(&self) -> VarArray {
+        let mut out = VarArray::new();
+        for m in self.snap.iter().flat_map(|s| &s.miners) {
+            out.push(
+                &vdict! {
+                    "at" => Vector3::new(m.at[0], m.at[1], m.at[2]),
+                    "level" => m.level as i64,
+                    "found" => m.found,
+                    "fallen" => m.fallen,
+                    "core_hp" => m.core_hp,
+                }
+                .to_variant(),
+            );
+        }
+        out
+    }
+
+    fn struct_floats(views: &[StructView]) -> PackedFloat32Array {
+        let mut out = Vec::with_capacity(views.len() * Self::STRUCT_FLOATS as usize);
+        for v in views {
             out.extend_from_slice(&[
                 v.id as f32,
                 v.kind as u8 as f32,
@@ -1289,10 +1326,13 @@ impl Battle {
     /// Events since the last call, `EVENT_FLOATS` floats each: type, sub,
     /// x0, y0, z0, x1, y1, z1, a, b. Types: 0 shot (sub weapon, from, to, a ammunition),
     /// 1 impact (sub weapon, at), 2 unit died (sub unit kind, at, a heading,
-    /// b weapon), 3 structure died (sub kind, at, b id), 4 melee strike (at),
+    /// b weapon), 3 structure died (sub kind, at, b id); both with x1 1 when it
+    /// was another miner's, 4 melee strike (at),
     /// 5 ability used (sub: 0 overdrive, 1 sprint, 2 emergency repair, at),
     /// 6 flare lit (at), ... 14 shield (sub 1 down, at, a radius, b
-    /// fraction left), 15 a Hive unit burning (at, a its radius).
+    /// fraction left), 15 a Hive unit burning (at, a its radius), 17 another
+    /// miner's base found (at), 18 its Core destroyed (at, b structures
+    /// taken over).
     #[func]
     fn take_events(&self) -> PackedFloat32Array {
         let Some(r) = &self.runner else {
@@ -1333,6 +1373,7 @@ impl Battle {
                 ],
                 Event::UnitDied {
                     kind,
+                    side,
                     at,
                     heading,
                     weapon,
@@ -1342,19 +1383,34 @@ impl Battle {
                     at[0],
                     at[1],
                     at[2],
-                    0.0,
+                    other_miner(side),
                     0.0,
                     0.0,
                     heading,
                     weapon as u8 as f32,
                 ],
-                Event::StructureDied { id, kind, at } => [
+                Event::MinerFound { at } => {
+                    [17.0, 0.0, at[0], at[1], at[2], 0.0, 0.0, 0.0, 0.0, 0.0]
+                }
+                Event::MinerFallen { at, structures } => [
+                    18.0,
+                    0.0,
+                    at[0],
+                    at[1],
+                    at[2],
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    structures as f32,
+                ],
+                Event::StructureDied { id, kind, side, at } => [
                     3.0,
                     kind as u8 as f32,
                     at[0],
                     at[1],
                     at[2],
-                    0.0,
+                    other_miner(side),
                     0.0,
                     0.0,
                     0.0,
@@ -1957,6 +2013,7 @@ impl Battle {
             "generator" => s.generator.map_or("", |k| k.name()),
             "ammo" => s.ammo,
             "ammo_cap" => s.ammo_cap,
+            "other_miners" => self.other_miners,
             "landed" => s.landed.map_or(-1, |l| l as i64),
             "debug" => s.debug,
             "waves_sent" => s.waves_sent as i64,
@@ -2042,7 +2099,8 @@ impl Battle {
         self.fire(id, FireOrder::Hold);
     }
 
-    /// Focus on the Hive unit nearest (x, z), within 6 m.
+    /// Focus on the enemy unit nearest (x, z), within 6 m, else on another
+    /// miner's structure there.
     #[func]
     fn fire_focus_at(&self, id: i64, x: f32, z: f32) {
         if let Some(r) = &self.runner {
@@ -2191,6 +2249,21 @@ impl Battle {
         }
     }
 
+    /// Attack another miner's structure.
+    #[func]
+    fn order_attack(&self, ids: PackedInt64Array, structure: i64) {
+        if let Some(r) = &self.runner {
+            r.command(Command::Order {
+                units: to_ids(&ids),
+                order: Order::Attack {
+                    id: structure as u32,
+                    at: V2::ZERO,
+                },
+                queue: false,
+            });
+        }
+    }
+
     /// Walk back to the Core.
     #[func]
     fn order_retreat(&self, ids: PackedInt64Array) {
@@ -2199,7 +2272,7 @@ impl Battle {
         }
     }
 
-    /// Each Colony unit's order: 0 idle, 1 move, 2 hold, 3 patrol, 4 guard,
+    /// Each Colony unit's order: 0 idle, 1 move, 2 hold, 3 patrol, 4 guard, 5 attack,
     /// in the order of `colony_ids`.
     #[func]
     fn colony_orders(&self) -> PackedByteArray {
@@ -2315,6 +2388,12 @@ impl Battle {
             r.send(Control::SetSpeed(self.speed));
         }
     }
+}
+
+/// Event flag: 1 when `side` is another miner.
+fn other_miner(side: u8) -> f32 {
+    use game_core::miners::{ALIENS, PLAYER};
+    f32::from(u8::from(side != PLAYER && side != ALIENS))
 }
 
 fn to_ids(ids: &PackedInt64Array) -> Vec<UnitId> {

@@ -8,6 +8,7 @@ use crate::economy::{
     magazine, Item, Link, SiteStatus, Status, ALL_ITEMS, LINES, LINE_AMMO, LINE_OFFSET, PROD_STATS,
 };
 use crate::kinds::{Team, UnitKind};
+use crate::miners::{ALIENS, PLAYER};
 use crate::structures::FireOrder;
 use crate::structures::{StructKind, Structure};
 use crate::tick::StageTimes;
@@ -18,6 +19,8 @@ use std::sync::Arc;
 
 /// Floats per instance: 12 for the transform, 4 for custom data.
 pub const INSTANCE_FLOATS: usize = 16;
+/// Added to the wounds of another miner's units, for their color.
+pub const OTHER_MINER: f32 = 512.0;
 
 #[derive(Clone, Debug, Default)]
 pub struct RenderBatch {
@@ -36,7 +39,7 @@ pub struct ColonyUnit {
     pub kind: UnitKind,
     pub pos: [f32; 3],
     pub prev: [f32; 3],
-    /// 0 idle, 1 move, 2 hold, 3 patrol, 4 guard.
+    /// 0 idle, 1 move, 2 hold, 3 patrol, 4 guard, 5 attack.
     pub order: u8,
     /// Ammunition carried, 0 to 1 (1 for units that never run dry).
     pub ammo: f32,
@@ -240,6 +243,9 @@ pub struct Snapshot {
     /// tick and last tick as (x, ground height, z).
     pub colony: Vec<ColonyUnit>,
     pub structures: Vec<StructView>,
+    /// The other miners' structures the player has seen, and their bases.
+    pub miner_structures: Vec<StructView>,
+    pub miners: Vec<crate::miners::MinerView>,
     /// Arcing shells in flight, (x, height, z).
     pub shells: Vec<[f32; 3]>,
     /// What happened this tick.
@@ -336,7 +342,7 @@ impl Snapshot {
         let mut per_kind: Vec<Vec<u32>> = vec![Vec::new(); UnitKind::COUNT];
         // Hive units outside the Colony's sight are not drawn.
         for (i, k) in u.kind.iter().enumerate() {
-            if u.team[i] == Team::Hive && !world.fog.visible(u.pos[i]) {
+            if u.side[i] != PLAYER && !world.fog.visible(u.pos[i]) {
                 continue;
             }
             per_kind[*k as usize].push(i as u32);
@@ -371,7 +377,13 @@ impl Snapshot {
                             p.y,
                             pp.x - p.x,
                             pp.y - p.y,
-                            u.wounds[i] as f32,
+                            // Another miner's unit: drawn in their color.
+                            u.wounds[i] as f32
+                                + if u.side[i] == PLAYER || u.side[i] == ALIENS {
+                                    0.0
+                                } else {
+                                    OTHER_MINER
+                                },
                             crate::math::angle_diff(u.prev_heading[i], u.heading[i]),
                         ]);
                     });
@@ -383,7 +395,7 @@ impl Snapshot {
             })
             .collect();
         let colony = (0..u.len())
-            .filter(|&i| u.team[i] == Team::Colony)
+            .filter(|&i| u.side[i] == PLAYER)
             .map(|i| {
                 let at = |p: crate::math::V2| [p.x, world.terrain.height_at(p), p.y];
                 ColonyUnit {
@@ -403,6 +415,7 @@ impl Snapshot {
                         crate::units::Order::Hold { .. } => 2,
                         crate::units::Order::Patrol { .. } => 3,
                         crate::units::Order::Guard { .. } => 4,
+                        crate::units::Order::Attack { .. } => 5,
                     },
                 }
             })
@@ -417,7 +430,9 @@ impl Snapshot {
             hive_units: world.count_team(Team::Hive),
             batches,
             colony,
-            structures: world.views(),
+            structures: world.own_views(),
+            miner_structures: world.views(|s| world.shows(s)),
+            miners: world.miner_views(),
             shells: world
                 .projectiles
                 .iter()
@@ -508,7 +523,7 @@ fn belt_items(world: &World) -> Vec<f32> {
     let mut out = Vec::new();
     for s in world.structures.iter().flatten() {
         let Some(b) = &s.eco.belt else { continue };
-        if !s.eco.built {
+        if !s.eco.built || s.side != PLAYER && !world.shows(s) {
             continue;
         }
         let d = (s.b - s.a).norm();

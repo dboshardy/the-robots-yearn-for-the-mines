@@ -4,7 +4,7 @@ extends Node3D
 ##
 ## Left-drag: box select. Left-click: select one. Double-click: select every
 ## unit of that kind on screen. Shift adds to the selection. Right-click: move
-## there (Shift: add a waypoint). H: hold ground. Esc: clear.
+## there (Shift: add a waypoint), or attack another miner's structure. H: hold ground. Esc: clear.
 
 const RING_SIZE := {
 	"walker": 1.9, "crew": 0.6, "drone": 0.8, "scout": 0.8, "anti_swarm": 1.3, "heavy_walker": 2.6,
@@ -12,10 +12,13 @@ const RING_SIZE := {
 const CLICK_PX := 24.0
 const DRAG_PX := 6.0
 const MOVE_COLOR := Color(0.35, 1.0, 0.45)
+const ATTACK_COLOR := Color(1.0, 0.3, 0.2)
 const HOLD_COLOR := Color(1.0, 0.85, 0.25)
 
 var battle: Battle
 var camera: Camera3D
+## The other miners' structures (StructureLayer).
+var others: StructureLayer
 ## Draws the drag box; a Control in a CanvasLayer.
 var box: Control
 
@@ -74,8 +77,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed and not selected.is_empty():
 			var hit = ground_hit(mb.position)
 			if hit != null:
-				battle.order_move(selected_ids(), hit.x, hit.z, mb.shift_pressed)
-				_marker(hit, MOVE_COLOR)
+				var foe := others.target_at(Vector2(hit.x, hit.z)) if others else -1
+				if foe >= 0:
+					battle.order_attack(selected_ids(), foe)
+				else:
+					battle.order_move(selected_ids(), hit.x, hit.z, mb.shift_pressed)
+				_marker(hit, ATTACK_COLOR if foe >= 0 else MOVE_COLOR)
 	elif event is InputEventMouseMotion and _pressing:
 		var mm := event as InputEventMouseMotion
 		if not _dragging and mm.position.distance_to(_press_at) > DRAG_PX:

@@ -11,6 +11,7 @@
 
 use crate::kinds::UnitKind;
 use crate::math::{hash_unit, V2};
+use crate::miners::PLAYER;
 use crate::structures::StructKind;
 #[cfg(test)]
 use crate::units::Order;
@@ -124,6 +125,9 @@ impl World {
             let Some(a) = Ability::of_unit(self.units.kind[i]) else {
                 continue;
             };
+            if self.units.side[i] != PLAYER {
+                continue;
+            }
             if self.units.ability_cd[i] > 0.0 {
                 continue;
             }
@@ -144,7 +148,7 @@ impl World {
 
     fn emergency_repair(&mut self, at: V2) {
         for s in self.structures.iter_mut().flatten() {
-            if !s.eco.built {
+            if s.side != PLAYER || !s.eco.built {
                 continue;
             }
             let d = if s.kind.is_line() || s.kind == StructKind::Conveyor {
@@ -215,7 +219,9 @@ impl World {
                     continue;
                 }
                 s.eco.mag -= per;
-                self.prod.add(crate::economy::P_AMMO_USED, per);
+                if s.side == PLAYER {
+                    self.prod.add(crate::economy::P_AMMO_USED, per);
+                }
             }
             let k = (BARRAGE_SHELLS - b.left) as u64;
             let key = ((s.id as u64) << 8) | k;
@@ -224,12 +230,17 @@ impl World {
             let to = b.at + V2::from_angle(ang) * r;
             s.aim = (b.at - s.pos).angle();
             let base = self.terrain.height_at(s.pos) + s.base_height();
-            shells.push((s.barrel().tip(s.pos, base, s.aim), to, s.mods.damage));
+            shells.push((
+                s.side,
+                s.barrel().tip(s.pos, base, s.aim),
+                to,
+                s.mods.damage,
+            ));
             b.left -= 1;
             b.next += interval;
             s.barrage = (b.left > 0).then_some(b);
         }
-        for (tip, to, dmg) in shells {
+        for (side, tip, to, dmg) in shells {
             let ws = WeaponKind::Mortar.stats();
             let to_y = self.terrain.height_at(to) + 0.5;
             self.events.push(Event::Shot {
@@ -245,6 +256,7 @@ impl World {
                 to,
                 target: 0,
                 structure: 0,
+                side,
                 t: 0.0,
                 flight: ws.flight,
                 damage: ws.damage * dmg,

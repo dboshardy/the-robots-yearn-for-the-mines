@@ -161,6 +161,9 @@ impl World {
     pub fn count_power(&mut self) {
         let (mut supply, mut used) = (0.0, 0.0);
         for s in self.structures.iter().flatten() {
+            if s.side != self.side {
+                continue;
+            }
             if s.eco.built {
                 supply += s.kind.power_output();
             }
@@ -176,7 +179,10 @@ impl World {
         let mut share = [1.0; TIERS];
         if !self.free_power() {
             let mut need = [0.0f32; TIERS];
-            for s in self.structures.iter().flatten().filter(|s| s.eco.built) {
+            for s in self.structures.iter().flatten() {
+                if s.side != self.side || !s.eco.built {
+                    continue;
+                }
                 need[tier(s.kind) as usize] += load(s);
             }
             let mut left = self.power.supply;

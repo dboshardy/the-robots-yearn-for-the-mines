@@ -72,11 +72,15 @@ Other targets: `make help`. The ones you will use most:
 rebuild (`crates/core/src/tuning.rs`):
 
 - `[rules]`: ore in each landing site's vein as a share of the quota
-  (`site_vein`), ore in each deposit between the bases (`field_ore`), and the
-  minutes a large drill takes to empty a landing site's vein
-  (`large_drill_minutes`).
-- `[map.small]`, `[map.medium]`, `[map.large]`: width, landing sites and
-  quota of each map size.
+  (`site_vein`), ore in all deposits together in quotas per miner on the map
+  (`ore_per_miner`), the most minutes one large drill may need for a deposit
+  (`deposit_minutes`), and the minutes it takes to empty a landing site's
+  vein (`large_drill_minutes`).
+- `[map.small]`, `[map.medium]`, `[map.large]`: width, landing sites, quota
+  and the fewest and most other miners of each map size.
+- `[miners]`: lowest and highest base level of other miners at each
+  difficulty (`normal_min`, `normal_max` and so on), and the share of a light,
+  heavy and energy round's damage that structures take when miners fight.
 - `[lines]`: ore per meter of walls, conveyors and trenches; ore per mine;
   meters of conveyor built per second without a worker
   (`conveyor_build_speed`) and how many times faster conveyors and hubs build
@@ -140,8 +144,12 @@ restart; it is not reloaded while playing.
   missing: from the seed), `craters` (`none`, `light`, `medium` or `heavy`;
   missing: the biome's default), `water` (percent of the ground under
   water, 0 to 40; missing: the biome's default), `quota` (ore the landlord
-  takes; missing: the map size's in the tuning file). The tutorial and
-  the first mission are `cratered` with a quota of 10,000.
+  takes; missing: the map size's in the tuning file), `miners` (other
+  miners on the map, 0 to 2; missing: from the seed within the map size's
+  range), `miner_level` (how far their bases are built, 0 to 5; missing:
+  from the difficulty). The tutorial and the first mission are `cratered`
+  with a quota of 10,000; the first mission has one other miner, the
+  tutorial none.
 - `[start]`: ore in the Core's store, crew and walkers that land.
 - `[hive]`: seconds to the first wave and between waves, jitter; wave sizes
   and when breachers, warriors and tunnelers join (these two apply only
@@ -164,15 +172,19 @@ battle starts from a random seed and a panel at the top lists the errors.
 
 ## Map sizes and enemies
 
-| Size | Width | Landing sites | Quota | Landing site vein |
-|---|---|---|---|---|
-| Small | 512 m | 4 | 10,000 | 6,000 |
-| Medium | 768 m | 5 | 15,000 | 9,000 |
-| Large | 1,024 m | 6 | 20,000 | 12,000 |
+| Size | Width | Landing sites | Other miners | Quota | Landing site vein |
+|---|---|---|---|---|---|
+| Small | 512 m | 4 | 0 to 1 | 10,000 | 6,000 |
+| Medium | 768 m | 5 | 0 to 2 | 15,000 | 9,000 |
+| Large | 1,024 m | 6 | 1 to 2 | 20,000 | 12,000 |
 
-- The vein is 60% of the quota, also when a mission file sets the quota. The
-  rest comes from deposits between the bases (15,000 ore each).
-- Deposits, crystals and ridges keep the same density on every size.
+- All ore deposits of a map together hold miners × quota × 3, where miners
+  counts the player. The vein of a site where a miner lands is 60% of the
+  quota, also when a mission file sets the quota. The rest is split evenly
+  over all other ore deposits, the veins of unused sites included.
+- No deposit takes one large drill at full power more than 30 minutes
+  (`deposit_minutes`). Deposits are added where the split would exceed that.
+- Crystals and ridges keep the same density on every size.
 - A large drill empties a landing site's vein in 20 minutes at richness 1 and
   full power, whatever the map size (richness: open plain 1.5, ridge 0.9,
   others 1). One conveyor carries 4 ore a second, 7.5 with full power, so
@@ -189,6 +201,28 @@ battle starts from a random seed and a panel at the top lists the errors.
   - With a wave curve active, a strider costs 25 supply and a colossus 80.
     Supply too small for a unit is saved for that gate's next wave. The
     editor's chances are for the Hive only.
+
+## Other miners
+
+`crates/core/src/miners.rs`. Other miners land on free landing sites and have
+their own Core, ore, power and conveyors. They defend and do not attack yet.
+The player's color scheme is unchanged; everything of another miner is orange.
+
+- Level 0 is a Core, a small drill and 2 machine guns. Level 1 adds a large
+  drill, a munitions plant, 6 machine guns and short walls; 2 a closed wall,
+  autocannons, mortars and scouts; 3 Gatling guns, flamethrowers, mine fields
+  and walkers; 4 lancers, arc projectors, heavy cannons and electrified
+  walls; 5 a second wall, level 3 guns and heavy walkers. The level comes
+  from the difficulty at landing (`[miners]` in the tuning file).
+- Their structures show once seen and stay shown.
+- Guns and units shoot another miner's units like aliens, and its structures
+  when no unit is in range. Right click a structure with units selected to
+  attack it, or use Focus (T) with a gun. Conveyors, trenches and mine fields
+  are not targets.
+- Destroying its Core hands over its remaining structures, units and deposits.
+  Its stored ore is lost. Captured structures need a conveyor to the player's
+  Core for shells and ore.
+- The aliens march on the player's Core only.
 
 ## Rules
 
@@ -617,7 +651,8 @@ Past about 200 m of camera distance, flat icons fade in over the models
 | F / H (gun shown) | free fire / hold fire |
 | A then drag around the gun (gun shown) | field of fire: the arc from where the drag starts to where it ends, out to the farthest point dragged |
 | C then left click (gun shown) | cover point: targets near it come first |
-| T then left click a Hive unit (gun shown) | focus target |
+| T then left click an enemy unit or another miner's structure (gun shown) | focus target |
+| Right click another miner's structure (units selected) | attack it |
 | W (machine gun, Gatling gun or autocannon shown) | next ammunition type |
 | Y (machine gun shown) | Gatling gun: rebuild it as a Gatling gun in place |
 | D (autocannon shown) | Double barrel: twice the rate of fire (180 ore) |

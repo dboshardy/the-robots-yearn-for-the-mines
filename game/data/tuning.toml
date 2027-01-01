@@ -6,31 +6,41 @@
 # current value against a new maximum.
 
 [rules]
-# Ore in each landing site's vein, as a share of the quota, and in each
-# deposit between the bases. Both apply from the next battle.
+# Ore in all deposits of a map together: quotas per miner on it, the player
+# included. The vein of each landing site a miner takes holds site_vein of
+# a quota; every other deposit gets an equal share of the rest. A map gets
+# more deposits when one large drill at full power would need longer than
+# deposit_minutes for one. All three apply from the next battle.
 site_vein = 0.6
-field_ore = 15000
+ore_per_miner = 3
+deposit_minutes = 30
 # Minutes a large drill takes to empty a landing site's vein, at full
 # power and richness 1 (open plain 1.5, ridge 0.9, others 1).
 large_drill_minutes = 20
 
 # Map sizes: length of a side in meters, landing sites, and the ore quota
-# unless the mission file sets one. Width and sites apply from the next
-# battle.
+# unless the mission file sets one, and the fewest and most other miners (the
+# seed picks). All but the quota apply from the next battle.
 [map.small]
 width = 512
 sites = 4
 quota = 10000
+miners_min = 0
+miners_max = 1
 
 [map.medium]
 width = 768
 sites = 5
 quota = 15000
+miners_min = 0
+miners_max = 2
 
 [map.large]
 width = 1024
 sites = 6
 quota = 20000
+miners_min = 1
+miners_max = 2
 
 # How the Hive answers waves that are beaten back. Each wave adds how far
 # out it was stopped (1 at its nest, 0 at the Core, shared between the nests);
@@ -40,6 +50,27 @@ quota = 20000
 after = 0.4
 surge_size = 2.5
 surge_waves = 2
+
+# Other miners: lowest and highest level of their bases (0 to 5) at each
+# difficulty, and the share of a light (machine gun), heavy (autocannon,
+# mortar, lance) and energy round's damage their structures take, and yours
+# take from them.
+[miners]
+off_min = 1
+off_max = 2
+easiest_min = 0
+easiest_max = 0
+easy_min = 0
+easy_max = 1
+normal_min = 1
+normal_max = 2
+hard_min = 2
+hard_max = 3
+hardest_min = 3
+hardest_max = 4
+light_damage = 0.25
+heavy_damage = 1
+energy_damage = 0.6
 
 [lines]
 # Ore per meter of walls, conveyors and trenches; ore per mine in a field.

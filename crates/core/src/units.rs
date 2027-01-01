@@ -41,6 +41,9 @@ pub enum Order {
     /// Stand by structure `id` at `at`; go for Hive units that come within
     /// [`GUARD_RANGE`] of it, then return. Becomes Hold if it is destroyed.
     Guard { id: u32, at: V2 },
+    /// Walk to `at` until the other miner's structure `id` is in range, then
+    /// shoot it before anything else. Becomes Hold once it is gone.
+    Attack { id: u32, at: V2 },
 }
 
 /// How far from a guarded structure guards go after the Hive, meters.
@@ -54,7 +57,7 @@ impl Order {
             Order::Move(t) => Some(t),
             Order::Hold { anchor, .. } => Some(anchor),
             Order::Patrol { a, b, back } => Some(if back { a } else { b }),
-            Order::Guard { at, .. } => Some(at),
+            Order::Guard { at, .. } | Order::Attack { at, .. } => Some(at),
         }
     }
 }
@@ -74,6 +77,9 @@ pub struct Units {
     pub id: Vec<UnitId>,
     pub kind: Vec<UnitKind>,
     pub team: Vec<Team>,
+    /// Who commands it (see `miners`): 0 the player, 1 and up the other
+    /// miners, `ALIENS` the Hive and the Ascendant. Sides fight each other.
+    pub side: Vec<u8>,
     pub pos: Vec<V2>,
     pub prev_pos: Vec<V2>,
     pub vel: Vec<V2>,
@@ -164,6 +170,10 @@ impl Units {
         self.id.push(id);
         self.kind.push(kind);
         self.team.push(stats.team);
+        self.side.push(match stats.team {
+            Team::Hive => crate::miners::ALIENS,
+            Team::Colony => crate::miners::PLAYER,
+        });
         self.pos.push(pos);
         self.prev_pos.push(pos);
         self.vel.push(V2::ZERO);
@@ -243,6 +253,11 @@ impl Units {
         self.last_hit[i] = weapon;
     }
 
+    /// Whether unit `i` carries a weapon or blows up (not nests).
+    pub fn armed(&self, i: usize) -> bool {
+        self.team[i] == Team::Hive || self.kind[i].weapon().is_some()
+    }
+
     /// Dense index of a live unit.
     pub fn index_of(&self, id: UnitId) -> Option<usize> {
         let s = id.slot as usize;
@@ -263,6 +278,7 @@ impl Units {
         self.id.swap_remove(i);
         self.kind.swap_remove(i);
         self.team.swap_remove(i);
+        self.side.swap_remove(i);
         self.pos.swap_remove(i);
         self.prev_pos.swap_remove(i);
         self.vel.swap_remove(i);

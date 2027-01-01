@@ -32,6 +32,7 @@ const SHAPES := {
 
 var battle: Battle
 var structures: StructureLayer
+var others: StructureLayer
 var rig: CameraRig
 var _alpha := 0.0
 var _font: Font
@@ -62,9 +63,11 @@ func _draw() -> void:
 	if cam == null:
 		return
 	var view := get_viewport_rect().grow(16)
-	if structures:
-		for id in structures.records:
-			var s: Dictionary = structures.records[id]
+	for layer: StructureLayer in [structures, others]:
+		if layer == null:
+			continue
+		for id in layer.records:
+			var s: Dictionary = layer.records[id]
 			var shape: String = SHAPES.get(s.kind, "")
 			if shape == "":
 				continue
@@ -73,7 +76,7 @@ func _draw() -> void:
 				continue
 			var p := cam.unproject_position(w)
 			if view.has_point(p):
-				var c := Color(DEFENSE, _alpha * (1.0 if s.built else 0.45))
+				var c := Color(StructureLayer.OTHER if layer.others else DEFENSE, _alpha * (1.0 if s.built else 0.45))
 				_shape(shape, p, c)
 	var kinds := battle.colony_kinds()
 	var pos := battle.colony_positions()

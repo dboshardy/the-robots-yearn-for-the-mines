@@ -24,6 +24,7 @@ pub mod kinds;
 pub mod lines;
 pub mod map;
 pub mod math;
+pub mod miners;
 pub mod mission;
 pub mod muzzle;
 pub mod power;

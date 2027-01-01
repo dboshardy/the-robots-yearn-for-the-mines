@@ -27,6 +27,10 @@ biome = "cratered"
 # above it is the player's on leaving. Missing: the map size's in
 # tuning.toml ([map.small] and so on).
 quota = 10000
+# Other miners on the map (0 to 2), each at a landing site the player does not
+# take, and the level of their bases (0 to 5). Missing: from the seed, within
+# the map size's and the difficulty's range in tuning.toml.
+miners = 1
 # 0: the player picks a landing site; 1 to 4: land there at once.
 site = 0
 # Difficulty, escalation and the wave curve are set in the wave editor (F6)
