@@ -747,6 +747,8 @@ impl World {
             }
         }
         for (w, p, out, first, side) in blasts {
+            self.units.striker = side;
+            let noticed = self.noticed(side, p);
             let powered = shares[side as usize];
             let ws = w.stats();
             let damage = match w {
@@ -759,10 +761,12 @@ impl World {
                 if first < u.len() {
                     u.hurt(first, damage, w);
                     let y = self.terrain.height_at(p);
-                    self.events.push(Event::Impact {
-                        weapon: w,
-                        at: [p.x, y + 0.8, p.y],
-                    });
+                    if noticed {
+                        self.events.push(Event::Impact {
+                            weapon: w,
+                            at: [p.x, y + 0.8, p.y],
+                        });
+                    }
                 }
                 continue;
             }
@@ -792,6 +796,9 @@ impl World {
             for j in hit {
                 u.hurt(j, damage, w);
             }
+            if !noticed {
+                continue;
+            }
             let at = if w == WeaponKind::Claymore {
                 p + out * 4.0
             } else {
@@ -803,6 +810,7 @@ impl World {
                 at: [at.x, y + 0.8, at.y],
             });
         }
+        self.units.striker = crate::miners::PLAYER;
     }
 
     /// Units that carry ammunition refill from depots in reach, or from a

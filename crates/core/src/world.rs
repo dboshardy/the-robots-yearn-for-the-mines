@@ -73,7 +73,12 @@ pub enum Event {
         at: [f32; 3],
     },
     /// A spawn node launched a wave of `count`.
-    WaveLaunched { at: [f32; 3], count: u32 },
+    WaveLaunched {
+        at: [f32; 3],
+        count: u32,
+        /// The side it goes for.
+        prey: u8,
+    },
     /// The Hive changed its attack (see `tactics`); `at` is a nest.
     HiveTactic {
         tactic: crate::tactics::Tactic,
@@ -134,6 +139,10 @@ pub struct World {
     /// Flow field toward the nearest wall cell, for Breachers; `None`
     /// without walls.
     pub wall_field: Option<Arc<FlowField>>,
+    /// The same for each other miner's base.
+    pub ways: Vec<crate::prey::Ways>,
+    /// The one whose turn it is to be rebuilt.
+    pub(crate) ways_turn: usize,
     /// Digs in progress.
     pub tunnels: Vec<crate::hive::Tunnel>,
     /// Adjusts wave sizes to how the player holds (see `sentry`).
@@ -354,6 +363,8 @@ impl World {
             core_pos,
             core_field,
             wall_field: None,
+            ways: Vec::new(),
+            ways_turn: 0,
             tunnels: Vec::new(),
             sentry: Default::default(),
             tactics: Default::default(),
@@ -620,14 +631,17 @@ impl World {
             }
             Command::Wave(count) => {
                 for (kind, at, n, spread) in self.spawner.wave_now(*count) {
+                    let prey = self.prey_from(at);
                     let from = self.units.len();
                     self.spawn_group(kind, at, n, spread);
+                    self.units.prey[from..].fill(prey);
                     self.take_route(from);
                     // Commands run before the tick clears its events.
                     let y = self.terrain.height_at(at);
                     self.queued_events.push(Event::WaveLaunched {
                         at: [at.x, y, at.y],
                         count: n,
+                        prey,
                     });
                 }
             }
@@ -1140,6 +1154,7 @@ impl World {
         self.spawner.start(self.tick);
         self.place_nests();
         self.land_miners(&taken[1..]);
+        self.measure_reach();
         self.fields_dirty = true;
     }
 
@@ -1279,37 +1294,21 @@ impl World {
     /// structure change, rebuilds the Core field and drops the rest.
     pub fn update_fields(&mut self) {
         use rayon::prelude::*;
-        if self.fields_dirty {
-            self.fields_dirty = false;
+        let changed = std::mem::take(&mut self.fields_dirty);
+        if changed {
             self.fields.clear();
-            let goal = self.core_pos;
-            self.core_field = Arc::new(FlowField::toward_with(
-                &self.terrain,
-                &self.hive_cost,
-                goal,
-                CORE_STANDOFF,
-            ));
-            let walls: Vec<usize> = (0..self.cell_kind.len())
-                .filter(|&c| self.cell_kind[c] == StructKind::Wall as u8)
-                .filter(|&c| {
-                    let id = self.occupant[c].wrapping_sub(1);
-                    self.structure(id).is_none_or(|s| s.side == PLAYER)
-                })
-                .collect();
-            self.wall_field = if walls.is_empty() {
-                None
-            } else {
-                Some(Arc::new(FlowField::build_with(
-                    &self.terrain,
-                    &self.hive_cost,
-                    &walls,
-                )))
-            };
+        }
+        self.update_ways(changed);
+        if changed {
             self.update_routes();
         }
         let mut needed: Vec<usize> = Vec::new();
         let u = &self.units;
         for i in 0..u.len() {
+            // Other miners' garrisons never leave the sight of their post.
+            if u.side[i] != PLAYER && matches!(u.order[i], Order::Hold { .. }) {
+                continue;
+            }
             if let Some(c) = u.order[i].goal().and_then(|p| self.terrain.cell_of(p)) {
                 needed.push(c);
             }
@@ -1354,7 +1353,8 @@ impl World {
         // Each node's wave this tick is one sentry wave.
         let mut waves: Vec<(V2, u32)> = Vec::new();
         for (kind, at, n, spread) in self.spawner.tick(tick) {
-            let id = if spread == crate::spawner::TRICKLE_SPREAD {
+            let prey = self.prey_from(at);
+            let id = if prey != PLAYER || spread == crate::spawner::TRICKLE_SPREAD {
                 0
             } else if let Some(&(_, id)) = waves.iter().find(|(p, _)| *p == at) {
                 id
@@ -1366,6 +1366,7 @@ impl World {
             };
             let from = self.units.len();
             self.spawn_group_tagged(kind, at, n, spread, id);
+            self.units.prey[from..].fill(prey);
             // The trickle always takes the shortest path.
             if id != 0 {
                 self.take_route(from);
@@ -1376,6 +1377,7 @@ impl World {
             self.events.push(Event::WaveLaunched {
                 at: [at.x, y, at.y],
                 count,
+                prey: self.prey_from(at),
             });
         }
     }

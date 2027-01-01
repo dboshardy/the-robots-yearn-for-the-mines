@@ -173,7 +173,13 @@ func _draw_threats() -> void:
 	var c := to_map(core.x, core.z)
 	for t in battle.threats():
 		var due: bool = float(t.next_wave_s) < WARN_S
-		var col := Color(1.0, 0.3, 0.2, 0.75 if due else 0.35)
+		var col := Color(1.0, 0.3, 0.2)
+		# Its waves go for another miner: no arc toward the player.
+		if not bool(t.at_player):
+			if not bool(t.seen):
+				continue
+			col = StructureLayer.OTHER
+		col.a = 0.75 if due else 0.35
 		if bool(t.seen):
 			var p := to_map(t.x, t.z)
 			draw_colored_polygon(PackedVector2Array([p + Vector2(0, -5), p + Vector2(5, 0), p + Vector2(0, 5), p + Vector2(-5, 0)]), col)

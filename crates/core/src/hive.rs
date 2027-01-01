@@ -10,7 +10,7 @@
 
 use crate::kinds::{Team, UnitKind};
 use crate::math::{hash_unit, point_segment, V2};
-use crate::miners::PLAYER;
+use crate::miners::{ALIENS, PLAYER};
 use crate::structures::StructKind;
 use crate::units::{Order, UnitId};
 use crate::weapons::{Projectile, WeaponKind};
@@ -56,6 +56,8 @@ pub struct Tunnel {
     pub id: u32,
     pub from: V2,
     pub exit: V2,
+    /// The side whose base it is dug into.
+    pub prey: u8,
     /// Dig front.
     pub head: V2,
     pub hp: f32,
@@ -147,12 +149,15 @@ impl World {
             let tip = barrel.tip(from, self.terrain.height_at(from), facing);
             let end = barrel.effect_end(from, facing, to);
             let to_y = self.terrain.height_at(to) + 0.8;
-            self.events.push(Event::Shot {
-                weapon: WeaponKind::Spit,
-                from: tip,
-                to: [end.x, to_y, end.y],
-                ammo: crate::weapons::Ammo::Standard,
-            });
+            if self.noticed(crate::miners::ALIENS, from) || self.noticed(crate::miners::ALIENS, to)
+            {
+                self.events.push(Event::Shot {
+                    weapon: WeaponKind::Spit,
+                    from: tip,
+                    to: [end.x, to_y, end.y],
+                    ammo: crate::weapons::Ammo::Standard,
+                });
+            }
             self.projectiles.push(Projectile {
                 weapon: WeaponKind::Spit,
                 from,
@@ -206,6 +211,9 @@ impl World {
                     .hurt(j, BREACH_UNIT_DAMAGE * cover, WeaponKind::Burst);
             }
         }
+        if !self.noticed(ALIENS, at) {
+            return;
+        }
         let y = self.terrain.height_at(at);
         self.events.push(Event::Impact {
             weapon: WeaponKind::Burst,
@@ -236,21 +244,21 @@ impl World {
     }
 
     /// Where a Tunneler at `from` digs to: beside the built structure inside
-    /// the base with the fewest guns near it (ties: nearest the Core), not a wall,
+    /// the base of side `prey` with the fewest guns near it (ties: nearest the Core), not a wall,
     /// gun, conveyor or the Core itself. The Core if there is none.
-    fn tunnel_exit(&self, from: V2) -> V2 {
-        let core = self.core_pos;
+    fn tunnel_exit(&self, from: V2, prey: u8) -> V2 {
+        let core = self.core_of(prey).0;
         let limit = from.dist(core) - 10.0;
         let guns: Vec<V2> = self
             .structures
             .iter()
             .flatten()
-            .filter(|s| s.side == PLAYER && s.kind.weapon().is_some() && s.eco.built)
+            .filter(|s| s.side == prey && s.kind.weapon().is_some() && s.eco.built)
             .map(|s| s.pos)
             .collect();
         let mut best: Option<(usize, f32, V2, usize)> = None;
         for s in self.structures.iter().flatten() {
-            if s.side != PLAYER
+            if s.side != prey
                 || s.kind == StructKind::Wall
                 || s.kind.on_ground()
                 || s.kind == StructKind::Core
@@ -285,9 +293,11 @@ impl World {
                     continue;
                 }
                 let p = u.pos[i];
-                let close = self.core_id.is_some() && p.dist(self.core_pos) <= DIG_START_CORE
+                let prey = u.prey[i];
+                let (core, standing) = self.core_of(prey);
+                let close = standing.is_some() && p.dist(core) <= DIG_START_CORE
                     || self.structures.iter().flatten().any(|s| {
-                        s.side == PLAYER
+                        s.side == prey
                             && s.kind != StructKind::Conveyor
                             && point_segment(p, s.a, s.b).0 <= DIG_START_STRUCT
                     });
@@ -303,8 +313,9 @@ impl World {
             let from = self.units.pos[i];
             let unit_hp = self.units.hp[i];
             let wave = self.units.wave[i];
+            let prey = self.units.prey[i];
             self.units.remove_at(i);
-            let exit = self.tunnel_exit(from);
+            let exit = self.tunnel_exit(from, prey);
             // For the sentry it got as far as its exit.
             if wave != 0 {
                 self.sentry.unit_gone(wave, exit.dist(self.core_pos));
@@ -314,6 +325,7 @@ impl World {
                 id: self.next_tunnel,
                 from,
                 exit,
+                prey,
                 head: from,
                 hp: TUNNEL_HP,
                 unit_hp,
@@ -322,10 +334,12 @@ impl World {
                 guess: exit,
                 error: f32::INFINITY,
             });
-            let y = self.terrain.height_at(from);
-            self.events.push(Event::Burrowed {
-                at: [from.x, y, from.y],
-            });
+            if self.noticed(prey, from) {
+                let y = self.terrain.height_at(from);
+                self.events.push(Event::Burrowed {
+                    at: [from.x, y, from.y],
+                });
+            }
         }
 
         // Dig, detect, collapse, surface.
@@ -381,19 +395,29 @@ impl World {
             let t = self.tunnels.remove(k);
             let at = t.exit;
             let y = self.terrain.height_at(at);
+            let noticed = self.noticed(t.prey, at);
             if surfaced {
-                let heading = (self.core_pos - at).angle();
+                // Its Core may have fallen while it dug.
+                let prey = match self.core_of(t.prey).1 {
+                    Some(_) => t.prey,
+                    None => self.prey_near(at),
+                };
+                let first = self.units.len();
+                let heading = (self.core_of(prey).0 - at).angle();
                 let id: UnitId = self.units.spawn(UnitKind::Tunneler, at, heading);
                 if let Some(i) = self.units.index_of(id) {
                     self.units.hp[i] = t.unit_hp;
                     self.units.surfaced[i] = true;
                 }
                 self.spawn_group(UnitKind::Drone, at, t.group, 4.0);
-                self.events.push(Event::TunnelSurfaced {
-                    at: [at.x, y, at.y],
-                    count: t.group + 1,
-                });
-            } else {
+                self.units.prey[first..].fill(prey);
+                if noticed {
+                    self.events.push(Event::TunnelSurfaced {
+                        at: [at.x, y, at.y],
+                        count: t.group + 1,
+                    });
+                }
+            } else if noticed {
                 self.events.push(Event::TunnelCollapsed {
                     at: [at.x, y, at.y],
                     count: t.group + 1,
@@ -418,7 +442,7 @@ impl World {
                         eta,
                         detected: true,
                     })
-                } else if eta <= CRACK_S {
+                } else if eta <= CRACK_S && self.noticed(t.prey, t.exit) {
                     Some(TunnelView {
                         id: t.id,
                         head: at(t.head),

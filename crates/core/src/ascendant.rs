@@ -81,12 +81,15 @@ impl World {
             let tip = barrel.tip(from, self.terrain.height_at(from), facing);
             let end = barrel.effect_end(from, facing, to);
             let to_y = self.terrain.height_at(to) + 0.8;
-            self.events.push(Event::Shot {
-                weapon,
-                from: tip,
-                to: [end.x, to_y, end.y],
-                ammo: crate::weapons::Ammo::Standard,
-            });
+            if self.noticed(crate::miners::ALIENS, from) || self.noticed(crate::miners::ALIENS, to)
+            {
+                self.events.push(Event::Shot {
+                    weapon,
+                    from: tip,
+                    to: [end.x, to_y, end.y],
+                    ammo: crate::weapons::Ammo::Standard,
+                });
+            }
             self.projectiles.push(Projectile {
                 weapon,
                 from,

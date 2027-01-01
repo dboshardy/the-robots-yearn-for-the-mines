@@ -115,6 +115,9 @@ pub struct SpawnNode {
     /// Tick of this node's next wave.
     pub next_wave: u64,
     pub waves_sent: u32,
+    /// Walking distance to each side's Core over open ground, by side;
+    /// empty without other miners (see `prey`).
+    pub reach: Vec<f32>,
     /// Waves of a surge still to launch (see `tactics`).
     pub surge_waves: u32,
     /// Fractional units owed by the trickle.
@@ -177,6 +180,7 @@ impl Spawner {
                 kind: config.race.lead(),
                 next_wave: (config.first_wave_s * TICK_HZ as f32) as u64,
                 waves_sent: 0,
+                reach: Vec::new(),
                 surge_waves: 0,
                 trickle_acc: 0.0,
                 owed: 0,

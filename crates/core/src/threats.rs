@@ -27,6 +27,8 @@ pub struct Threat {
     /// Seconds to its next wave, and that wave's size.
     pub next_wave_s: f32,
     pub next_size: u32,
+    /// Its waves go for the player's base, not another miner's.
+    pub at_player: bool,
 }
 
 /// A group of Hive units in sight: center and count.
@@ -44,7 +46,8 @@ impl World {
         self.spawner
             .nodes
             .iter()
-            .map(|n| {
+            .enumerate()
+            .map(|(k, n)| {
                 let seen = self.fog.off || self.fog.explored(n.pos);
                 let d = n.pos - self.core_pos;
                 Threat {
@@ -54,6 +57,7 @@ impl World {
                     seen,
                     next_wave_s: n.next_wave.saturating_sub(tick) as f32 / crate::TICK_HZ as f32,
                     next_size: self.spawner.next_size(n, tick),
+                    at_player: self.node_prey(k) == crate::miners::PLAYER,
                 }
             })
             .collect()

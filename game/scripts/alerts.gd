@@ -98,6 +98,9 @@ func on_event(type: int, sub: int, at: Vector3, extra: float) -> void:
 				add("%s destroyed" % STRUCT_NAMES.get(name, name), at, C_LOST)
 		7:
 			var n := int(extra)
+			if sub == 1:
+				add("Wave launched at another miner: %d %s unit%s" % [n, Aliens.name_of(battle), "" if n == 1 else "s"], at, C_MINER)
+				return
 			add("Wave launched: %d %s unit%s %s" % [n, Aliens.name_of(battle), "" if n == 1 else "s", _direction(at)], at, C_WAVE)
 			_launched.append({"at": at, "time": _now()})
 		8:
@@ -184,13 +187,15 @@ func _draw_warning(font: Font) -> void:
 	if s.is_empty() or not bool(s.spawning):
 		return
 	var soon := {}
-	for t in battle.threats():
+	# Waves at other miners need no warning.
+	var threats: Array = battle.threats().filter(func(t): return bool(t.at_player))
+	for t in threats:
 		if float(t.next_wave_s) < WARN_S and (soon.is_empty() or float(t.next_wave_s) < float(soon.next_wave_s)):
 			soon = t
 	if soon.is_empty():
 		return
 	var total := 0
-	for t in battle.threats():
+	for t in threats:
 		if absf(float(t.next_wave_s) - float(soon.next_wave_s)) < 2.0:
 			total += int(t.next_size)
 	var text := "Wave in %d s: %d %s units from the %s" % [ceili(float(soon.next_wave_s)), total, Aliens.name_of(battle), _compass(float(soon.bearing))]
@@ -212,6 +217,8 @@ func _draw_arrows(font: Font) -> void:
 	var t := _now()
 	_launched = _launched.filter(func(l): return t - float(l.time) < 20.0)
 	for th in battle.threats():
+		if not bool(th.at_player):
+			continue
 		var due: bool = float(th.next_wave_s) < WARN_S
 		var fresh := false
 		for l in _launched:
