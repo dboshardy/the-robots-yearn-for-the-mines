@@ -78,6 +78,15 @@ pub struct Tuning {
     /// Share of a light, heavy and energy round's damage that a structure of
     /// another miner takes.
     pub siege: [f32; 3],
+    /// Minutes between two deposits, and two levels, another miner takes on.
+    pub expand_minutes: f32,
+    pub level_up_minutes: f32,
+    /// Minutes to its first raid and between raids (0: none).
+    pub raid_first_minutes: f32,
+    pub raid_every_minutes: f32,
+    /// Units in a raid at level 0, and more per level.
+    pub raid_units: f32,
+    pub raid_units_per_level: f32,
     /// Minutes a large drill takes to empty a landing site's vein.
     pub large_drill_minutes: f32,
     /// Hive tactics (see `tactics`): progress that makes the Hive change
@@ -127,6 +136,12 @@ impl Tuning {
             deposit_minutes: crate::map::DEPOSIT_MINUTES,
             miner_level: crate::miners::LEVELS,
             siege: crate::miners::SIEGE,
+            expand_minutes: crate::foreman::EXPAND_MINUTES,
+            level_up_minutes: crate::foreman::LEVEL_UP_MINUTES,
+            raid_first_minutes: crate::foreman::RAID_FIRST_MINUTES,
+            raid_every_minutes: crate::foreman::RAID_EVERY_MINUTES,
+            raid_units: crate::foreman::RAID_UNITS,
+            raid_units_per_level: crate::foreman::RAID_UNITS_PER_LEVEL,
             large_drill_minutes: crate::economy::LARGE_DRILL_MINUTES,
             adapt_after: crate::tactics::ADAPT_AFTER,
             surge_mult: crate::tactics::SURGE_MULT,
@@ -187,6 +202,19 @@ impl Tuning {
         }
         for (c, v) in SIEGE_CLASSES.iter().zip(self.siege) {
             s += &format!("{c}_damage = {v}\n");
+        }
+        s += "# Minutes until one opens up its next deposit, and builds its next level (0:\n";
+        s += "# never); minutes until its first raid and between raids (each is 20% more or\n";
+        s += "# less; raid_every 0: no raids); units in a raid at level 0, and more per level.\n";
+        for (k, v) in [
+            ("expand_minutes", self.expand_minutes),
+            ("level_up_minutes", self.level_up_minutes),
+            ("raid_first_minutes", self.raid_first_minutes),
+            ("raid_every_minutes", self.raid_every_minutes),
+            ("raid_units", self.raid_units),
+            ("raid_units_per_level", self.raid_units_per_level),
+        ] {
+            s += &format!("{k} = {v}\n");
         }
         s += "\n";
         s +=
@@ -459,6 +487,19 @@ fn set(t: &mut Tuning, section: Section, key: &str, v: f32) -> Result<(), String
                 .position(|c| key.strip_suffix("_damage") == Some(*c))
             {
                 t.siege[k] = v;
+                return Ok(());
+            }
+            let pace = match key {
+                "expand_minutes" => Some(&mut t.expand_minutes),
+                "level_up_minutes" => Some(&mut t.level_up_minutes),
+                "raid_first_minutes" => Some(&mut t.raid_first_minutes),
+                "raid_every_minutes" => Some(&mut t.raid_every_minutes),
+                "raid_units" => Some(&mut t.raid_units),
+                "raid_units_per_level" => Some(&mut t.raid_units_per_level),
+                _ => None,
+            };
+            if let Some(p) = pace {
+                *p = v;
                 return Ok(());
             }
             let (name, high) = match (key.strip_suffix("_min"), key.strip_suffix("_max")) {

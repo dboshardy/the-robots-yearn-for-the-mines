@@ -309,6 +309,7 @@ pub fn step(world: &mut World) -> StageTimes {
     world.grid.rebuild(&world.units.pos);
     // Workers take jobs, deliver kits and repair; crew flee (serial, cheap).
     world.workers_step();
+    world.foremen_step();
     world.hive_fire();
     world.ascendant_fire();
     let t1 = Instant::now();

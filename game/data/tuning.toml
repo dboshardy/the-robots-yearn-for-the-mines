@@ -71,6 +71,15 @@ hardest_max = 4
 light_damage = 0.25
 heavy_damage = 1
 energy_damage = 0.6
+# Minutes until one opens up its next deposit, and builds its next level (0:
+# never); minutes until its first raid and between raids (each is 20% more or
+# less; raid_every 0: no raids); units in a raid at level 0, and more per level.
+expand_minutes = 5
+level_up_minutes = 8
+raid_first_minutes = 12
+raid_every_minutes = 6
+raid_units = 2
+raid_units_per_level = 2
 
 [lines]
 # Ore per meter of walls, conveyors and trenches; ore per mine in a field.

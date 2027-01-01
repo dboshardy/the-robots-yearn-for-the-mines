@@ -1334,7 +1334,8 @@ impl Battle {
     /// 6 flare lit (at), 7 wave launched (sub 1: at another miner, at, b units), ... 14 shield (sub 1 down, at, a radius, b
     /// fraction left), 15 a Hive unit burning (at, a its radius), 17 another
     /// miner's base found (at), 18 its Core destroyed (at, b structures
-    /// taken over).
+    /// taken over), 19 another miner's party comes into sight on its way to
+    /// the player (at, b units).
     #[func]
     fn take_events(&self) -> PackedFloat32Array {
         let Some(r) = &self.runner else {
@@ -1394,6 +1395,18 @@ impl Battle {
                 Event::MinerFound { at } => {
                     [17.0, 0.0, at[0], at[1], at[2], 0.0, 0.0, 0.0, 0.0, 0.0]
                 }
+                Event::MinerRaid { at, count } => [
+                    19.0,
+                    0.0,
+                    at[0],
+                    at[1],
+                    at[2],
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    count as f32,
+                ],
                 Event::MinerFallen { at, structures } => [
                     18.0,
                     0.0,

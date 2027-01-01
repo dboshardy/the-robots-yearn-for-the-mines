@@ -243,7 +243,7 @@ func consume(battle: Battle) -> void:
 		var b := Vector3(e[i + 5], e[i + 6], e[i + 7])
 		# Another miner's losses are no alert.
 		var ours := not (type in [2, 3] and b.x > 0.5)
-		if alerts and ours and type in [2, 3, 7, 8, 10, 11, 12, 13, 16, 17, 18]:
+		if alerts and ours and type in [2, 3, 7, 8, 10, 11, 12, 13, 16, 17, 18, 19]:
 			alerts.on_event(type, sub, a, e[i + 9])
 		match type:
 			14:

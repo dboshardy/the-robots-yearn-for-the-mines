@@ -18,6 +18,7 @@ pub mod economy;
 pub mod fire;
 pub mod flow;
 pub mod fog;
+pub mod foreman;
 pub mod grid;
 pub mod hive;
 pub mod kinds;
