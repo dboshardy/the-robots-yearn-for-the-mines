@@ -90,7 +90,7 @@ impl World {
         let r = &mut self.report;
         match team {
             Team::Hive => {
-                if kind != UnitKind::Nest || weapon != WeaponKind::Claws {
+                if !kind.is_nest() || weapon != WeaponKind::Claws {
                     r.kills[weapon as usize] += 1;
                 }
                 r.hive_killed[kind as usize] += 1;

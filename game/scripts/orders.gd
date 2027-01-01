@@ -329,7 +329,7 @@ func _research_card(out: Array) -> void:
 	if s.is_empty():
 		return
 	if int(s.active) >= 0:
-		out.append(["Bksp", "Cancel", "Stop %s research; its crystals come back." % Battle.research_name(int(s.active)), "cancelres"])
+		out.append(["Bksp", "Cancel", "Stop %s research; what it cost comes back." % Battle.research_name(int(s.active)), "cancelres"])
 		return
 	var levels: PackedInt32Array = s.levels
 	var ore: PackedFloat32Array = s.ore

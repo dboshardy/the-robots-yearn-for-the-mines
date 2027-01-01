@@ -7,8 +7,8 @@ use crate::command::Command;
 use crate::economy::{deposit_for, magazine, plan_belt, plan_route, Bank, Link, START_ORE};
 use crate::flow::FlowField;
 use crate::grid::Grid;
-use crate::kinds::{Team, UnitKind};
-use crate::map::{Deposit, MapInfo};
+use crate::kinds::{Race, Team, UnitKind};
+use crate::map::{Deposit, MapInfo, MapPlan};
 use crate::math::{mix64, Rng, V2};
 use crate::snapshot::StructView;
 use crate::spawner::{SpawnConfig, Spawner};
@@ -22,7 +22,7 @@ use crate::units::{Order, Units};
 use crate::weapons::{Projectile, WeaponKind};
 
 /// Half the side length of the playable square, meters.
-pub const MAP_HALF: f32 = 256.0;
+pub const MAP_HALF: f32 = crate::map::MapSize::Small.default_stats().width / 2.0;
 /// Spatial grid cell size, meters. At least twice the largest separation
 /// radius so a 3 x 3 cell query covers every neighbor.
 pub const GRID_CELL: f32 = 2.0;
@@ -149,8 +149,6 @@ pub struct World {
     /// The quota was met or every nest destroyed; the battle goes on until
     /// the player leaves or the Core falls.
     pub won: bool,
-    /// How the battle was won.
-    pub victory: crate::victory::Victory,
     /// Set once the player has left.
     pub settled: Option<crate::victory::Settlement>,
     /// Hive nests standing, in spawn node order, and how many there were.
@@ -219,12 +217,29 @@ impl World {
 
     /// The battle a mission file describes (see [`crate::mission`]).
     pub fn from_mission(m: &crate::mission::Mission) -> World {
-        let (map, terrain) = MapInfo::generate_with(m.seed, MAP_HALF, m.biome, m.craters, m.water);
+        let t = crate::tuning::get();
+        let size = &t.map[m.size as usize];
+        let (map, terrain) = MapInfo::generate_plan(
+            m.seed,
+            &MapPlan {
+                half: size.half(),
+                sites: size.sites,
+                vein: m.quota.unwrap_or(size.quota) * t.site_vein,
+                field_ore: t.field_ore,
+                biome: m.biome,
+                craters: m.craters,
+                water: m.water,
+            },
+        );
+        let waves = match m.race() {
+            Race::Ascendant => &m.ascendant,
+            _ => &m.hive,
+        };
         let mut w = World::with_map(m.seed, terrain, map);
         w.spawner = Spawner::generate(
             m.seed,
             &w.terrain,
-            m.hive.clone(),
+            waves.clone(),
             w.map.hive_center,
             w.map.hive_radius,
         );
@@ -283,7 +298,6 @@ impl World {
             on_net: Vec::new(),
             defeated: false,
             won: false,
-            victory: Default::default(),
             settled: None,
             nests: Vec::new(),
             nests_total: 0,
@@ -302,7 +316,7 @@ impl World {
             seed,
             tick: 0,
             units: Units::default(),
-            grid: Grid::new(MAP_HALF, GRID_CELL),
+            grid: Grid::new(terrain.half, GRID_CELL),
             terrain: Arc::new(terrain),
             core_pos,
             core_field,
@@ -314,6 +328,11 @@ impl World {
             spawner,
             rng: Rng::new(seed),
         }
+    }
+
+    /// The map's enemy race.
+    pub fn race(&self) -> Race {
+        self.spawner.config.race
     }
 
     /// Goal cell for a point: the cell it is in, or the nearest open one.
@@ -341,10 +360,8 @@ impl World {
 
     /// Moves a point off rock onto the nearest open cell center.
     pub(crate) fn open_point(&self, p: V2) -> V2 {
-        let p = V2::new(
-            p.x.clamp(-MAP_HALF, MAP_HALF),
-            p.y.clamp(-MAP_HALF, MAP_HALF),
-        );
+        let half = self.terrain.half;
+        let p = V2::new(p.x.clamp(-half, half), p.y.clamp(-half, half));
         if self.walkable(p) {
             return p;
         }
@@ -503,7 +520,7 @@ impl World {
                 let team = *team;
                 // Nests stay: they fall to weapons only.
                 self.units
-                    .retain(|u, i| u.team[i] != team || u.kind[i] == UnitKind::Nest);
+                    .retain(|u, i| u.team[i] != team || u.kind[i].is_nest());
             }
             Command::Place { kind, a, b, yaw } => {
                 let _ = self.place(*kind, *a, *b, *yaw);
@@ -1099,7 +1116,7 @@ impl World {
         let c = self.core_pos;
         let u = &self.units;
         (0..u.len())
-            .filter(|&i| u.kind[i] == UnitKind::Nest)
+            .filter(|&i| u.kind[i].is_nest())
             .map(|i| u.pos[i])
             .min_by(|a, b| a.dist(c).total_cmp(&b.dist(c)))
             .map_or(V2::new(1.0, 0.0), |p| (p - c).norm())
@@ -1260,7 +1277,7 @@ impl World {
     pub fn count_team(&self, team: Team) -> usize {
         let u = &self.units;
         (0..u.len())
-            .filter(|&i| u.team[i] == team && u.kind[i] != UnitKind::Nest)
+            .filter(|&i| u.team[i] == team && !u.kind[i].is_nest())
             .count()
     }
 

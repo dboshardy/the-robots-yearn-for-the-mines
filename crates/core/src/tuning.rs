@@ -1,7 +1,7 @@
 //! Tuning: the numbers a designer changes without a rebuild.
 //!
 //! One table holds unit stats and build costs, weapon stats, structure hit
-//! points and costs, the cost per meter of lines, and the victory rules.
+//! points and costs, the cost per meter of lines, and the map sizes.
 //! The defaults are the values in code (`kinds.rs`, `weapons.rs`,
 //! `structures.rs`, `map.rs`, `victory.rs`). [`parse`] reads a tuning file
 //! (`game/data/tuning.toml`): every key is optional and a missing key keeps
@@ -20,7 +20,9 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::Once;
 
 use crate::kinds::{KindStats, UnitKind};
+use crate::map::MapSize;
 use crate::structures::StructKind;
+use crate::upgrades::Research;
 use crate::weapons::{WeaponKind, WeaponStats};
 
 /// Largest unit radius the separation grid allows (`tick::MAX_RADIUS`).
@@ -32,8 +34,8 @@ pub struct Tuning {
     pub units: [KindStats; UnitKind::COUNT],
     /// Ore, crystals and seconds to build one at a factory.
     pub unit_cost: [(f32, f32, f32); UnitKind::COUNT],
-    /// Ore, crystals and seconds for combat robotics levels 1 to 3.
-    pub robotics_cost: [(f32, f32, f32); 3],
+    /// Cost of each research topic and level, by `Research`.
+    pub research_cost: [crate::upgrades::LevelCosts; Research::COUNT],
     /// Rounds carried; 0 for units that never draw ammunition.
     pub magazine: [f32; UnitKind::COUNT],
     pub weapons: [WeaponStats; WeaponKind::COUNT],
@@ -62,8 +64,14 @@ pub struct Tuning {
     pub arc_mine_ore: f32,
     /// Items a second a small, medium and large turret passes on per line.
     pub turret_line_rate: [f32; 3],
-    /// Ore quota of maps whose mission file sets none (`World::quota`).
-    pub extraction_target: f32,
+    /// Width, landing sites and quota of each map size, by `MapSize`.
+    pub map: [crate::map::SizeStats; 3],
+    /// Ore in each landing site's vein, as a share of the quota.
+    pub site_vein: f32,
+    /// Ore in each deposit between the bases.
+    pub field_ore: f32,
+    /// Minutes a large drill takes to empty a landing site's vein.
+    pub large_drill_minutes: f32,
 }
 
 /// Turret sizes, as `StructKind::turret_size` numbers them.
@@ -75,7 +83,7 @@ impl Tuning {
         Tuning {
             units: crate::kinds::DEFAULT_STATS.clone(),
             unit_cost: UnitKind::ALL.map(UnitKind::default_build_cost),
-            robotics_cost: crate::upgrades::ROBOTICS_COST,
+            research_cost: crate::upgrades::RESEARCH_COST,
             magazine: UnitKind::ALL.map(|k| k.default_magazine().unwrap_or(0.0)),
             weapons: crate::weapons::DEFAULT_STATS.clone(),
             struct_hp: StructKind::ALL.map(StructKind::default_max_hp),
@@ -98,7 +106,10 @@ impl Tuning {
             laser_mine_ore: crate::structures::LASER_MINE_ORE,
             arc_mine_ore: crate::structures::ARC_MINE_ORE,
             turret_line_rate: crate::structures::TURRET_LINE_RATE,
-            extraction_target: crate::map::EXTRACTION_TARGET,
+            map: MapSize::ALL.map(MapSize::default_stats),
+            site_vein: crate::map::SITE_VEIN,
+            field_ore: crate::map::FIELD_ORE,
+            large_drill_minutes: crate::economy::LARGE_DRILL_MINUTES,
         }
     }
 
@@ -113,8 +124,25 @@ impl Tuning {
              # current value against a new maximum.\n\n",
         );
         s += "[rules]\n";
-        s += "# Ore quota of maps whose mission file sets none (generated maps).\n";
-        s += &format!("extraction_target = {}\n\n", self.extraction_target);
+        s += "# Ore in each landing site's vein, as a share of the quota, and in each\n";
+        s += "# deposit between the bases. Both apply from the next battle.\n";
+        s += &format!("site_vein = {}\n", self.site_vein);
+        s += &format!("field_ore = {}\n", self.field_ore);
+        s += "# Minutes a large drill takes to empty a landing site's vein, at full\n";
+        s += "# power and richness 1 (open plain 1.5, ridge 0.9, others 1).\n";
+        s += &format!("large_drill_minutes = {}\n\n", self.large_drill_minutes);
+        s += "# Map sizes: length of a side in meters, landing sites, and the ore quota\n";
+        s += "# unless the mission file sets one. Width and sites apply from the next\n";
+        s += "# battle.\n";
+        for (size, m) in MapSize::ALL.into_iter().zip(&self.map) {
+            s += &format!(
+                "[map.{}]\nwidth = {}\nsites = {}\nquota = {}\n\n",
+                size.key(),
+                m.width,
+                m.sites,
+                m.quota
+            );
+        }
         s +=
             "[lines]\n# Ore per meter of walls, conveyors and trenches; ore per mine in a field.\n";
         s += &format!("wall_ore_per_m = {}\n", self.wall_ore_per_m);
@@ -143,13 +171,17 @@ impl Tuning {
         s += &format!("arc_mine_mw = {}\n", self.arc_mine_mw);
         s += &format!("conveyor_speed = {}\n", self.belt_powered_speed);
         s += &format!("conveyor_gap = {}\n", self.belt_powered_gap);
-        s += "\n# Combat robotics research at the Core. Level 1 unlocks scouts and\n";
-        s += "# anti-swarm units, level 2 walkers, level 3 heavy walkers.\n";
-        for (i, (o, c, t)) in self.robotics_cost.iter().enumerate() {
-            s += &format!(
-                "\n[research.robotics_{}]\nore = {o}\ncrystals = {c}\nseconds = {t}\n",
-                i + 1
-            );
+        s += "\n# Research at the Core: ore, crystals and seconds of levels 1 to 3.\n";
+        s += "# Combat robotics level 1 unlocks scouts and anti-swarm units, level 2\n";
+        s += "# walkers, level 3 heavy walkers.\n";
+        for (r, costs) in Research::ALL.into_iter().zip(&self.research_cost) {
+            for (i, (o, c, t)) in costs.iter().enumerate() {
+                s += &format!(
+                    "[research.{}_{}]\nore = {o}\ncrystals = {c}\nseconds = {t}\n\n",
+                    r.key(),
+                    i + 1
+                );
+            }
         }
         s += "\n# Units. speed m/s, radius m (at most 2.2), turn_rate rad/s, hp.\n";
         s += "# Built units: ore, crystals, build_s (seconds), magazine (rounds; 0 never runs dry).\n";
@@ -265,13 +297,14 @@ enum Section {
     None,
     Bad,
     Rules,
+    Map(MapSize),
     Lines,
     Power,
     Unit(UnitKind),
     Weapon(WeaponKind),
     Structure(StructKind),
-    /// Combat robotics level, from 0.
-    Robotics(usize),
+    /// Topic, and its level from 0.
+    Research(Research, usize),
 }
 
 impl Section {
@@ -280,17 +313,20 @@ impl Section {
             None if head == "rules" => Section::Rules,
             None if head == "lines" => Section::Lines,
             None if head == "power" => Section::Power,
+            Some(("map", n)) => MapSize::from_key(n).map_or(Section::Bad, Section::Map),
             Some(("unit", n)) => UnitKind::from_name(n).map_or(Section::Bad, Section::Unit),
             Some(("weapon", n)) => WeaponKind::ALL
                 .into_iter()
                 .find(|w| w.key() == n)
                 .map_or(Section::Bad, Section::Weapon),
-            Some(("research", n)) => match n {
-                "robotics_1" => Section::Robotics(0),
-                "robotics_2" => Section::Robotics(1),
-                "robotics_3" => Section::Robotics(2),
-                _ => Section::Bad,
-            },
+            Some(("research", n)) => Research::ALL
+                .into_iter()
+                .find_map(|r| {
+                    let level = n.strip_prefix(r.key())?.strip_prefix('_')?;
+                    let level = ["1", "2", "3"].iter().position(|l| *l == level)?;
+                    Some(Section::Research(r, level))
+                })
+                .unwrap_or(Section::Bad),
             Some(("structure", n)) => {
                 StructKind::from_name(n).map_or(Section::Bad, Section::Structure)
             }
@@ -306,9 +342,33 @@ fn set(t: &mut Tuning, section: Section, key: &str, v: f32) -> Result<(), String
         // Already reported at the header.
         Section::Bad => return Ok(()),
         Section::Rules => match key {
-            "extraction_target" => t.extraction_target = v,
+            "site_vein" => t.site_vein = v,
+            "field_ore" => t.field_ore = v,
+            "large_drill_minutes" => {
+                if v < 0.1 {
+                    return Err("large_drill_minutes: must be 0.1 or more".into());
+                }
+                t.large_drill_minutes = v;
+            }
             _ => return Err(unknown()),
         },
+        Section::Map(size) => {
+            let m = &mut t.map[size as usize];
+            let (lo, hi) = crate::map::WIDTH_RANGE;
+            match key {
+                "width" if !(lo..=hi).contains(&v) => {
+                    return Err(format!("width: {lo} to {hi} meters"))
+                }
+                "width" => m.width = v,
+                "sites" if v < 1.0 || v > crate::map::SITES_MAX as f32 || v.fract() != 0.0 => {
+                    return Err(format!("sites: 1 to {}", crate::map::SITES_MAX))
+                }
+                "sites" => m.sites = v as usize,
+                "quota" if v < 1.0 => return Err("quota: 1 or more".into()),
+                "quota" => m.quota = v,
+                _ => return Err(unknown()),
+            }
+        }
         Section::Lines => match key {
             "wall_ore_per_m" => t.wall_ore_per_m = v,
             "conveyor_ore_per_m" => t.belt_ore_per_m = v,
@@ -367,10 +427,10 @@ fn set(t: &mut Tuning, section: Section, key: &str, v: f32) -> Result<(), String
                 _ => return Err(unknown()),
             }
         }
-        Section::Robotics(i) => match key {
-            "ore" => t.robotics_cost[i].0 = v,
-            "crystals" => t.robotics_cost[i].1 = v,
-            "seconds" => t.robotics_cost[i].2 = v,
+        Section::Research(r, i) => match key {
+            "ore" => t.research_cost[r as usize][i].0 = v,
+            "crystals" => t.research_cost[r as usize][i].1 = v,
+            "seconds" => t.research_cost[r as usize][i].2 = v,
             _ => return Err(unknown()),
         },
         Section::Weapon(w) => {
@@ -462,13 +522,13 @@ mod tests {
     fn keys_override_defaults() {
         let t = parse(
             "[unit.drone]\nspeed = 7.5 # faster\n\n[weapon.machine_gun]\ndamage = 12\n\
-             [structure.mortar]\nore = 200\n[rules]\nextraction_target = 3000\n[lines]\nmine_ore = 5\n",
+             [structure.mortar]\nore = 200\n[map.large]\nquota = 3000\n[lines]\nmine_ore = 5\n",
         )
         .unwrap();
         assert_eq!(t.units[UnitKind::Drone as usize].speed, 7.5);
         assert_eq!(t.weapons[WeaponKind::MachineGun as usize].damage, 12.0);
         assert_eq!(t.struct_ore[StructKind::Mortar as usize], 200.0);
-        assert_eq!(t.extraction_target, 3000.0);
+        assert_eq!(t.map[2].quota, 3000.0);
         assert_eq!(t.mine_ore, 5.0);
         // Untouched keys keep their defaults.
         let d = Tuning::defaults();
@@ -489,7 +549,7 @@ mod tests {
         assert!(e[3].contains("radius"), "{}", e[3]);
         assert!(e[4].contains("[lines]"), "{}", e[4]);
         assert!(parse("speed = 1\n").is_err());
-        assert!(parse("[rules]\nextraction_target = -5\n").is_err());
+        assert!(parse("[rules]\nsite_vein = -5\n").is_err());
     }
 
     /// Writes the shipped file from the defaults:

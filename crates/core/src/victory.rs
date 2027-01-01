@@ -1,33 +1,14 @@
-//! How a battle is won: extraction (hold the map's ore quota) or conquest
-//! (destroy every Hive nest). A won battle goes on until the player leaves
-//! ([`World::leave`]) or the Core falls. On leaving, the landlord takes the
-//! quota from the Core's store and the player keeps the rest.
+//! How a battle is won: every Hive nest (or Ascendant gate) destroyed and the
+//! map's ore quota held in the Core's store at the same moment, in either
+//! order. A won battle goes on until the player leaves ([`World::leave`]) or
+//! the Core falls. On leaving, the landlord takes the quota from the Core's
+//! store and the player keeps the rest.
 //!
-//! Nests are Hive units of kind [`UnitKind::Nest`] placed on the spawn
-//! nodes at landing. A destroyed nest's node stops spawning.
+//! Nests are enemy units of kind `Nest` (Hive) or `Gate` (Ascendant) placed
+//! on the spawn nodes at landing. A destroyed nest's node stops spawning.
 
-use crate::kinds::UnitKind;
 use crate::units::UnitId;
 use crate::world::{Event, World};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-#[repr(u8)]
-pub enum Victory {
-    #[default]
-    None = 0,
-    Extraction = 1,
-    Conquest = 2,
-}
-
-impl Victory {
-    pub fn name(self) -> &'static str {
-        match self {
-            Victory::None => "none",
-            Victory::Extraction => "extraction",
-            Victory::Conquest => "conquest",
-        }
-    }
-}
 
 /// What became of the ore in the Core's store when the player left.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -43,7 +24,7 @@ impl World {
     pub fn quota(&self) -> f32 {
         self.mission
             .quota
-            .unwrap_or_else(|| crate::tuning::get().extraction_target)
+            .unwrap_or_else(|| crate::tuning::get().map[self.mission.size as usize].quota)
     }
 
     /// Whether the player may leave now: any time after the battle is won.
@@ -73,7 +54,7 @@ impl World {
         let spots: Vec<_> = self.spawner.nodes.iter().map(|n| n.pos).collect();
         for p in spots {
             let before = self.units.len();
-            self.spawn_group(UnitKind::Nest, p, 1, 0.0);
+            self.spawn_group(self.spawner.config.race.nest(), p, 1, 0.0);
             if let Some(&id) = self.units.id.get(before) {
                 self.nests.push(id);
             }
@@ -93,7 +74,7 @@ impl World {
                     .filter_map(|id| self.units.index_of(*id))
                     .find(|&i| self.units.pos[i].dist(*p) < 1.0)
                     .map_or(0.0, |i| {
-                        (self.units.hp[i] / crate::kinds::UnitKind::Nest.stats().max_hp).max(0.0)
+                        (self.units.hp[i] / self.units.kind[i].stats().max_hp).max(0.0)
                     });
                 [p.x, p.y, hp]
             })
@@ -105,8 +86,7 @@ impl World {
         self.nests.len() as u32
     }
 
-    /// Drops destroyed nests and their spawn nodes, then checks
-    /// conquest. Serial, after deaths.
+    /// Drops destroyed nests and their spawn nodes. Serial, after deaths.
     pub(crate) fn victory_step(&mut self) {
         let mut k = 0;
         while k < self.nests.len() {
@@ -125,20 +105,19 @@ impl World {
                 k += 1;
             }
         }
-        if self.landed.is_none() || self.defeated || self.debug {
-            return;
-        }
-        if self.nests_total > 0 && self.nests.is_empty() && self.victory == Victory::None {
-            self.win(Victory::Conquest);
-        }
     }
 
-    /// Records the first victory; later ones do not replace it.
-    pub(crate) fn win(&mut self, how: Victory) {
-        if self.victory == Victory::None {
-            self.victory = how;
+    /// Wins once no nest stands and the store holds the quota. Runs before
+    /// anything is spent in a tick.
+    pub(crate) fn check_win(&mut self) {
+        if self.landed.is_some()
+            && !self.defeated
+            && !self.debug
+            && self.nests.is_empty()
+            && self.bank.ore >= self.quota()
+        {
+            self.won = true;
         }
-        self.won = true;
     }
 }
 
@@ -163,15 +142,23 @@ mod tests {
         w
     }
 
+    fn raze_nests(w: &mut World) {
+        for &id in &w.nests.clone() {
+            let i = w.units.index_of(id).unwrap();
+            w.units.hp[i] = 0.0;
+        }
+    }
+
     #[test]
     fn leaving_takes_the_quota_and_keeps_the_rest() {
         let mut w = landed();
         w.mission.quota = Some(5_000.0);
         w.bank.ore = 5_200.0;
+        raze_nests(&mut w);
         w.apply(&Command::Leave);
         assert_eq!(w.settled, None, "not won yet");
         run(&mut w, 0.1);
-        assert_eq!(w.victory, Victory::Extraction);
+        assert!(w.won);
         assert_eq!(w.report.end_tick, None, "still playing");
         w.bank.ore = 7_500.0;
         w.apply(&Command::Leave);
@@ -192,7 +179,7 @@ mod tests {
     #[test]
     fn leaving_short_of_the_quota_keeps_nothing() {
         let mut w = landed();
-        w.win(Victory::Conquest);
+        w.won = true;
         w.bank.ore = 300.0;
         w.apply(&Command::Leave);
         let s = w.settled.unwrap();
@@ -203,6 +190,7 @@ mod tests {
     fn a_core_lost_after_the_quota_is_a_defeat() {
         let mut w = landed();
         w.bank.ore = w.quota();
+        raze_nests(&mut w);
         run(&mut w, 0.1);
         assert!(w.can_leave());
         let core = w.core_id.unwrap();
@@ -219,7 +207,7 @@ mod tests {
         assert_eq!(w.nests.len(), w.spawner.nodes.len());
         for (id, n) in w.nests.iter().zip(&w.spawner.nodes) {
             let i = w.units.index_of(*id).unwrap();
-            assert_eq!(w.units.kind[i], UnitKind::Nest);
+            assert_eq!(w.units.kind[i], crate::kinds::UnitKind::Nest);
             assert_eq!(w.units.team[i], Team::Hive);
             assert!(w.units.pos[i].dist(n.pos) < 0.5);
         }
@@ -266,16 +254,39 @@ mod tests {
     }
 
     #[test]
-    fn destroying_every_nest_wins_by_conquest() {
+    fn winning_takes_the_quota_and_every_nest_in_either_order() {
+        // Nests first.
         let mut w = landed();
-        for &id in &w.nests.clone() {
-            let i = w.units.index_of(id).unwrap();
-            w.units.hp[i] = 0.0;
-        }
+        raze_nests(&mut w);
+        run(&mut w, 0.2);
+        assert!(w.spawner.nodes.is_empty());
+        assert!(!w.won, "the quota is still to meet");
+        w.bank.ore = w.quota();
         run(&mut w, 0.1);
         assert!(w.won);
-        assert_eq!(w.victory, Victory::Conquest);
-        assert!(w.spawner.nodes.is_empty());
+        // Quota first, one nest left standing at first.
+        let mut w = landed();
+        w.bank.ore = w.quota() * 2.0;
+        run(&mut w, 0.1);
+        assert!(!w.won, "the nests still stand");
+        let last = *w.nests.last().unwrap();
+        raze_nests(&mut w);
+        let i = w.units.index_of(last).unwrap();
+        w.units.hp[i] = 100.0;
+        run(&mut w, 0.2);
+        assert_eq!(w.nests.len(), 1);
+        assert!(!w.won);
+        raze_nests(&mut w);
+        run(&mut w, 0.2);
+        assert!(w.won);
+        // Ore spent again before the last nest falls does not count.
+        let mut w = landed();
+        w.bank.ore = w.quota();
+        run(&mut w, 0.1);
+        w.bank.ore = 0.0;
+        raze_nests(&mut w);
+        run(&mut w, 0.2);
+        assert!(!w.won);
     }
 
     #[test]
@@ -304,9 +315,5 @@ mod tests {
         }
         assert!(w.sentry.scored >= 20);
         assert!(!w.won);
-        assert_eq!(w.victory, Victory::None);
-        w.bank.ore = crate::tuning::get().extraction_target;
-        run(&mut w, 0.1);
-        assert_eq!(w.victory, Victory::Extraction);
     }
 }

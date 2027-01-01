@@ -31,10 +31,9 @@ fn run(label: &str, mut w: World, max_min: f32) -> World {
         }
     }
     eprintln!(
-        "{label} end at {:.1} min: won {} ({:?}) defeated {} in {:.1}s",
+        "{label} end at {:.1} min: won {} defeated {} in {:.1}s",
         w.tick as f32 / 1200.0,
         w.won,
-        w.victory,
         w.defeated,
         t0.elapsed().as_secs_f32()
     );
@@ -186,9 +185,9 @@ fn robotics_run(label: &str, site: usize, drills: usize, guns: usize) -> Robotic
         }
     }
     eprintln!(
-        "{label}: robotics levels at {times:.1?} min; stopped at {:.1} min, victory {:?}, defeated {}",
+        "{label}: robotics levels at {times:.1?} min; stopped at {:.1} min, won {}, defeated {}",
         w.tick as f32 / 1200.0,
-        w.victory,
+        w.won,
         w.defeated
     );
     times

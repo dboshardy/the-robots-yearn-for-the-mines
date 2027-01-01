@@ -7,9 +7,9 @@ extends Node3D
 const M := preload("res://scripts/models.gd")
 const K := preload("res://scripts/model_kit.gd")
 
-## Half the map size plus a margin; used as a fixed bounding box so Godot
+## Half the largest map width (`map::WIDTH_RANGE`) plus a margin; used as a fixed bounding box so Godot
 ## does not recompute bounds from 20,000 instances every tick.
-const BOUNDS_HALF := 280.0
+const BOUNDS_HALF := 800.0
 
 ## Walk cycle per kind: leg height, stride, steps per second (radians), top
 ## speed m/s, body bob. See shaders/walk.gdshaderinc.
@@ -48,8 +48,8 @@ func setup(battle: Battle) -> void:
 		# Thousands of tiny drone shadows cost more than they add.
 		if Battle.kind_name(k) == "drone":
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		# Nests are drawn by the map layer, seen or not.
-		if Battle.kind_name(k) == "nest":
+		# Nests and gates are drawn by the map layer, seen or not.
+		if Battle.kind_name(k) in ["nest", "gate"]:
 			mi.visible = false
 		add_child(mi)
 		_multimeshes.append(mm)

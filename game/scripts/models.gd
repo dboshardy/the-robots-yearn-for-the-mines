@@ -89,6 +89,8 @@ static func parts_of(name: String) -> Array:
 		"wind_rotor": return wind_rotor()
 		"wind_turbine_full": return wind_turbine() + _moved(wind_rotor(), ROTOR_AT)
 		"nest_ruin": return nest_ruin()
+		"gate": return gate()
+		"gate_ruin": return gate_ruin()
 	push_error("Models: unknown model %s" % name)
 	return []
 
@@ -1166,6 +1168,40 @@ static func nest_ruin() -> Array:
 		var a := TAU * k / 5.0 + 0.3
 		var pos := Vector3(cos(a) * 3.2, 0.3, sin(a) * 3.2)
 		parts.append(K.ball(0.6, pos, P.HIVE_DARK, Vector3(1.2, 0.5, 1.0), 6, 3))
+	return parts
+
+
+## Ascendant spawn structure: a standing ring of shell plates around a sheet
+## of light, on a round plinth with four pylons.
+static func gate() -> Array:
+	var parts := [
+		K.cyl(3.6, 4.2, 0.5, Vector3(0, 0.25, 0), P.ASC_DARK, 16),
+		K.cyl(2.6, 2.6, 0.12, Vector3(0, 0.54, 0), P.ASC_GLOW, 16),
+		K.cyl(2.2, 2.2, 0.1, Vector3(0, 3.4, 0), P.ASC_GLOW, 20, Vector3(90, 0, 0)),
+	]
+	for k in 12:
+		var a := TAU * k / 12.0
+		parts.append(K.box(Vector3(1.45, 0.55, 0.9), Vector3(cos(a) * 2.6, 3.4 + sin(a) * 2.6, 0),
+			P.ASC_SHELL if k % 2 else P.ASC_DARK, Vector3(0, 0, rad_to_deg(a) + 90.0)))
+	for k in 4:
+		var a := TAU * (k + 0.5) / 4.0
+		var d := Vector3(cos(a), 0, sin(a)) * 3.5
+		parts.append(K.box(Vector3(0.5, 2.2, 0.5), d + Vector3(0, 1.3, 0), P.ASC_SHELL))
+		parts.append(K.ball(0.32, d + Vector3(0, 2.65, 0), P.ASC_GLOW, Vector3.ONE, 8, 4))
+	return parts
+
+
+## A destroyed gate: the plinth, dark, with the ring broken over it.
+static func gate_ruin() -> Array:
+	var parts := [K.cyl(3.6, 4.2, 0.4, Vector3(0, 0.2, 0), Color(0.12, 0.12, 0.14), 16)]
+	for k in 3:
+		var a := TAU * k / 12.0 - 0.3
+		parts.append(K.box(Vector3(1.45, 0.55, 0.9), Vector3(2.0 + cos(a) * 0.8, 0.8 + k * 0.9, 0),
+			P.ASC_DARK, Vector3(0, 0, rad_to_deg(a) + 90.0)))
+	for k in 4:
+		var a := TAU * k / 4.0 + 0.7
+		parts.append(K.box(Vector3(1.3, 0.5, 0.8), Vector3(cos(a) * 2.6, 0.6, sin(a) * 2.6),
+			P.ASC_DARK, Vector3(12, rad_to_deg(a), 8)))
 	return parts
 
 

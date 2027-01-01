@@ -64,6 +64,7 @@ const UNIT_NAMES := {
 	"anti_swarm": "Anti-swarm unit", "heavy_walker": "Heavy walker",
 	"drone": "Drone", "breacher": "Breacher", "warrior": "Warrior", "tunneler": "Tunneler",
 	"strider": "Ascendant strider", "colossus": "Ascendant colossus",
+	"nest": "Hive nest", "gate": "Ascendant gate",
 }
 const NAMES := {
 	"core": "Core", "wall": "Wall", "machine_gun": "Machine gun", "autocannon": "Autocannon",
@@ -193,9 +194,9 @@ func _draw_top(font: Font, s: Dictionary) -> void:
 	var wave := ""
 	var t: float = s.next_wave_s
 	if not bool(s.spawning):
-		wave = "Hive spawning off"
+		wave = "%s spawning off" % Aliens.name_of(battle)
 	elif int(s.waves_sent) == 0:
-		wave = "Hive arrives in %d:%02d" % [int(t) / 60, int(t) % 60]
+		wave = "%s arrives in %d:%02d" % [Aliens.name_of(battle), int(t) / 60, int(t) % 60]
 	else:
 		wave = "Wave %d    Next wave in %d:%02d" % [int(s.waves_sent), int(t) / 60, int(t) % 60]
 	if int(s.get("plan_curve", -1)) >= 0:
@@ -214,11 +215,12 @@ func _draw_top(font: Font, s: Dictionary) -> void:
 		wave += "    DEBUG MODE"
 	var goal := ""
 	if int(s.get("nests_total", 0)) > 0:
-		goal = "Nests %d/%d standing" % [int(s.nests_left), int(s.nests_total)]
+		var short := ceilf(float(s.quota) - float(s.ore))
+		goal = "To win: quota %s    %ss %d/%d standing" % ["met" if short <= 0.0 else "%s short" % ResourceBar.num(short),
+			Aliens.nest(battle), int(s.nests_left), int(s.nests_total)]
 	if bool(s.won) and not bool(s.left):
 		var over := float(s.ore) - float(s.quota)
-		var done := "Conquest" if String(s.victory) == "conquest" else "Quota met"
-		goal = "%s: leave with %s ore from the pause menu (F10)    %s" % [done, ResourceBar.num(floorf(maxf(over, 0.0))), goal]
+		goal = "Won: leave with %s ore from the pause menu (F10)" % ResourceBar.num(floorf(maxf(over, 0.0)))
 	var y := resources.bottom + 4.0
 	var box_w := maxf(font.get_string_size(wave, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x,
 		font.get_string_size(goal, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x) + 18.0
@@ -238,25 +240,26 @@ func _biome_text() -> String:
 
 
 func _draw_site_picker(font: Font) -> void:
-	var w := 684.0
+	var w := 712.0
 	var h := 64.0 + sites.size() * 58.0
 	var r := Rect2(Vector2(size.x - w - 14, 14), Vector2(w, h))
 	draw_rect(r, Color(0, 0, 0, 0.72))
 	draw_string(font, r.position + Vector2(16, 28), "Choose a landing site: click a marker or press 1-%d.  Quota: %s ore" % [sites.size(), ResourceBar.num(float(battle.stats().quota))],
 		HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(0.6, 1.0, 0.7))
 	var mission := battle.mission_name()
-	var hint := "%s.  The red area is where the Hive comes from." % _biome_text()
+	var hint := "%s, %d m.  %s" % [_biome_text(), roundi(battle.terrain_half() * 2.0),
+		"The Ascendant come from the blue area; machine guns barely hurt them." if Aliens.ascendant(battle) else "The red area is where the Hive comes from."]
 	if mission != "":
 		hint = "%s.  %s" % [mission, hint]
 	draw_string(font, r.position + Vector2(16, 48), hint,
-		HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1.0, 0.55, 0.5))
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Aliens.color(battle).lightened(0.4))
 	for i in sites.size():
 		var st: Dictionary = sites[i]
 		var y := r.position.y + 76.0 + i * 58.0
 		var title := "%d  %s: %s" % [i + 1, st.style, st.blurb]
 		draw_string(font, Vector2(r.position.x + 16, y), title, HORIZONTAL_ALIGNMENT_LEFT, -1, 16)
 		var crystal := "none near" if float(st.crystal_dist) < 0.0 else "%d m" % int(st.crystal_dist)
-		var detail := "Hive %d m by path   approaches %d   open %d%%   ore x%.1f   other ore %d   crystals %s   power: %s" % [
+		var detail := "Enemy %d m by path   approaches %d   open %d%%   ore x%.1f   other ore %d   crystals %s   power: %s" % [
 			int(st.hive_path), int(st.approaches), roundi(float(st.open) * 100.0),
 			float(st.richness), int(st.ore_near), crystal, POWER_NAMES.get(st.generator, "")]
 		draw_string(font, Vector2(r.position.x + 34, y + 22), detail, HORIZONTAL_ALIGNMENT_LEFT, -1, 13,

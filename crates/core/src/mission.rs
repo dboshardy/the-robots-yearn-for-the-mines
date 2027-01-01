@@ -14,8 +14,11 @@
 //! `[hive]` takes `<kind>_from_wave` and `<kind>_per_drones` for every
 //! enemy kind but drones and nests (breacher, warrior, tunneler, strider,
 //! colossus): from that wave on, one per that many drones joins each wave.
+//! `[ascendant]` takes the same keys for maps where the Ascendant are the
+//! enemy; there `<kind>_per_striders` counts striders instead.
 
-use crate::kinds::UnitKind;
+use crate::kinds::{Race, UnitKind};
+use crate::map::MapSize;
 use crate::math::V2;
 use crate::spawner::SpawnConfig;
 
@@ -24,7 +27,10 @@ pub struct Mission {
     pub name: String,
     /// Map seed.
     pub seed: u64,
-    /// Landing site, 1 to 4; 0 lets the player pick.
+    pub size: MapSize,
+    /// The enemy; `None`: from the seed.
+    pub aliens: Option<Race>,
+    /// Landing site, from 1; 0 lets the player pick.
     pub site: usize,
     /// `None`: from the seed.
     pub biome: Option<crate::biome::Biome>,
@@ -34,12 +40,14 @@ pub struct Mission {
     /// default.
     pub water: Option<f32>,
     /// Ore the landlord takes from this map (see `World::quota`); `None`:
-    /// `extraction_target` in the tuning file.
+    /// the map size's in the tuning file.
     pub quota: Option<f32>,
     pub start_ore: f32,
     pub start_crew: u32,
     pub start_walkers: u32,
+    /// Waves when the enemy is the Hive, and when it is the Ascendant.
     pub hive: SpawnConfig,
+    pub ascendant: SpawnConfig,
     /// Nest positions (x east, z south, meters from the map center). Empty:
     /// placed from the seed in the Hive area.
     pub nests: Vec<V2>,
@@ -51,6 +59,8 @@ impl Mission {
         Mission {
             name: String::new(),
             seed,
+            size: MapSize::Small,
+            aliens: None,
             site: 0,
             biome: None,
             craters: None,
@@ -60,8 +70,15 @@ impl Mission {
             start_crew: 6,
             start_walkers: 4,
             hive: SpawnConfig::hive(),
+            ascendant: SpawnConfig::ascendant(),
             nests: Vec::new(),
         }
+    }
+
+    /// The map's enemy.
+    pub fn race(&self) -> Race {
+        self.aliens
+            .unwrap_or_else(|| Race::alien_from_seed(self.seed))
     }
 }
 
@@ -121,7 +138,7 @@ pub fn parse(text: &str) -> Result<Mission, Vec<String>> {
             match h.strip_suffix(']') {
                 Some(h) => {
                     section = h.trim().to_string();
-                    let ok = matches!(section.as_str(), "mission" | "start" | "hive")
+                    let ok = matches!(section.as_str(), "mission" | "start" | "hive" | "ascendant")
                         || section
                             .strip_prefix("nest.")
                             .is_some_and(|i| i.parse::<usize>().is_ok_and(|i| i >= 1));
@@ -153,21 +170,36 @@ pub fn parse(text: &str) -> Result<Mission, Vec<String>> {
             errors.push(format!("line {at}: {key}: {e}"));
         }
     }
+    let size = crate::tuning::get().map[m.size as usize];
+    if m.site > size.sites {
+        errors.push(format!(
+            "[mission] site: 0 (the player picks) or 1 to {}",
+            size.sites
+        ));
+    }
     nests.sort_by_key(|n| n.0);
     for (i, x, z) in nests {
         match (x, z) {
-            (Some(x), Some(z)) => m.nests.push(V2::new(x, z)),
+            (Some(x), Some(z)) => {
+                if x.abs().max(z.abs()) > size.half() {
+                    errors.push(format!(
+                        "[nest.{i}] must be within {} of the map center",
+                        size.half()
+                    ));
+                }
+                m.nests.push(V2::new(x, z));
+            }
             _ => errors.push(format!("[nest.{i}] needs both x and z")),
         }
     }
-    let h = &m.hive;
-    if !m.nests.is_empty() && (h.nodes_min as usize != m.nests.len() || h.nodes_max != h.nodes_min)
-    {
-        m.hive.nodes_min = m.nests.len() as u32;
-        m.hive.nodes_max = m.nests.len() as u32;
-    }
-    if m.hive.nodes_max < m.hive.nodes_min {
-        errors.push("[hive] nodes_max is below nodes_min".into());
+    for h in [&mut m.hive, &mut m.ascendant] {
+        if !m.nests.is_empty() {
+            h.nodes_min = m.nests.len() as u32;
+            h.nodes_max = m.nests.len() as u32;
+        }
+        if h.nodes_max < h.nodes_min {
+            errors.push(format!("[{}] nodes_max is below nodes_min", h.race.key()));
+        }
     }
     if errors.is_empty() {
         Ok(m)
@@ -200,13 +232,19 @@ fn set(
                 _ => return Err("expected a quoted name".into()),
             },
             "seed" => m.seed = num(&v)? as u64,
-            "site" => {
-                let s = num(&v)? as usize;
-                if s > 4 {
-                    return Err("0 (the player picks) or 1 to 4".into());
+            "site" => m.site = num(&v)? as usize,
+            "size" => match v {
+                Value::Str(s) => {
+                    m.size = MapSize::from_key(&s).ok_or("one of small, medium, large")?
                 }
-                m.site = s;
-            }
+                _ => return Err("expected a quoted map size".into()),
+            },
+            "aliens" => match v {
+                Value::Str(s) => {
+                    m.aliens = Some(Race::alien_from_key(&s).ok_or("one of hive, ascendant")?)
+                }
+                _ => return Err("expected a quoted race".into()),
+            },
             "biome" => match v {
                 Value::Str(s) => {
                     m.biome = Some(crate::biome::Biome::from_key(&s).ok_or_else(|| {
@@ -248,8 +286,12 @@ fn set(
             "walkers" => m.start_walkers = num(&v)? as u32,
             _ => return unknown(),
         },
-        "hive" => {
-            let h = &mut m.hive;
+        "hive" | "ascendant" => {
+            let (h, per) = if section == "hive" {
+                (&mut m.hive, "_per_drones")
+            } else {
+                (&mut m.ascendant, "_per_striders")
+            };
             match key {
                 "nodes_min" => h.nodes_min = (num(&v)? as u32).max(1),
                 "nodes_max" => h.nodes_max = (num(&v)? as u32).max(1),
@@ -262,11 +304,13 @@ fn set(
                     }
                     _ => return Err("expected a list of sizes, such as [1, 2, 4]".into()),
                 },
-                k if k.ends_with("_from_wave") || k.ends_with("_per_drones") => {
+                k if k.ends_with("_from_wave") || k.ends_with(per) => {
                     let (name, field) = k
                         .rsplit_once("_from_wave")
-                        .map_or_else(|| (k.trim_end_matches("_per_drones"), 2), |(n, _)| (n, 0));
-                    let kind = mix_kind(name).ok_or("unknown unit kind")?;
+                        .map_or_else(|| (k.trim_end_matches(per), 2), |(n, _)| (n, 0));
+                    let kind = mix_kind(name)
+                        .filter(|k| *k != h.race.lead())
+                        .ok_or("unknown unit kind")?;
                     let n = num(&v)? as u32;
                     if !h.mix.iter().any(|e| e.1 == kind) {
                         // Off until both keys are given: from no wave, one per 50.
@@ -289,10 +333,6 @@ fn set(
                 Value::Num(x) if x.is_finite() => x as f32,
                 _ => return Err("expected a number".into()),
             };
-            let half = crate::world::MAP_HALF;
-            if x.abs() > half {
-                return Err(format!("must be within {half} of the map center"));
-            }
             let e = match nests.iter_mut().position(|e| e.0 == i) {
                 Some(p) => &mut nests[p],
                 None => {
@@ -310,10 +350,9 @@ fn set(
     Ok(())
 }
 
-/// Enemy kinds that can join waves beside the drones.
+/// Enemy kinds that can join waves.
 fn mix_kind(name: &str) -> Option<UnitKind> {
-    UnitKind::from_name(name)
-        .filter(|k| k.is_hive() && !matches!(k, UnitKind::Drone | UnitKind::Nest))
+    UnitKind::from_name(name).filter(|k| k.is_hive() && !k.is_nest() && *k != UnitKind::Drone)
 }
 
 #[cfg(test)]
@@ -380,12 +419,47 @@ mod tests {
             "[mission]\nsite = 7\nname = 3\n[hive]\nwave_sizes = 4\n[nest.1]\nx = 3\n[moon]\nq = 1\n",
         )
         .unwrap_err();
-        assert!(e[0].starts_with("line 2: site"), "{e:?}");
-        assert!(e[1].contains("quoted"), "{e:?}");
-        assert!(e[2].contains("wave_sizes"), "{e:?}");
-        assert!(e[3].contains("[moon]"), "{e:?}");
+        assert!(e[0].contains("quoted"), "{e:?}");
+        assert!(e[1].contains("wave_sizes"), "{e:?}");
+        assert!(e[2].contains("[moon]"), "{e:?}");
+        assert!(e[3].contains("site: 0"), "{e:?}");
         assert!(e[4].contains("[nest.1] needs both"), "{e:?}");
         assert_eq!(e.len(), 5, "{e:?}");
+    }
+
+    #[test]
+    fn size_and_aliens_set_the_map() {
+        let m = parse(
+            "[mission]\nsize = \"large\"\naliens = \"ascendant\"\nsite = 6\n\
+             [ascendant]\nfirst_wave_s = 99\ncolossus_per_striders = 3\n\
+             [nest.1]\nx = 500\nz = 0\n",
+        )
+        .unwrap();
+        assert_eq!((m.size, m.race()), (MapSize::Large, Race::Ascendant));
+        let mut w = crate::world::World::from_mission(&m);
+        assert_eq!((w.terrain.half, w.map.sites.len()), (512.0, 6));
+        assert_eq!(w.quota(), 20_000.0);
+        assert_eq!(w.spawner.config.first_wave_s, 99.0);
+        assert_eq!(w.spawner.config.mix, vec![(6, UnitKind::Colossus, 3)]);
+        for s in &w.map.sites {
+            assert_eq!(w.deposits[s.deposit].amount, 12_000.0);
+        }
+        w.land(5);
+        let gates = |w: &crate::world::World| {
+            (0..w.units.len())
+                .filter(|&i| w.units.kind[i] == UnitKind::Gate)
+                .count()
+        };
+        assert_eq!((gates(&w), w.nests_total), (1, 1));
+        // The same nest is off a small map, and a small map has 4 sites.
+        assert!(parse("[nest.1]\nx = 500\nz = 0\n").is_err());
+        assert!(parse("[mission]\nsite = 5\n").is_err());
+        assert!(parse("[mission]\nsize = \"huge\"\n").is_err());
+        assert!(parse("[mission]\naliens = \"colony\"\n").is_err());
+        // Without a race the seed decides, and both come up.
+        let races: Vec<Race> = (0..100).map(|s| Mission::seeded(s).race()).collect();
+        let hive = races.iter().filter(|r| **r == Race::Hive).count();
+        assert!((35..=65).contains(&hive), "{hive} of 100");
     }
 
     #[test]

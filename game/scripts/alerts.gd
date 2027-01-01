@@ -97,7 +97,7 @@ func on_event(type: int, sub: int, at: Vector3, extra: float) -> void:
 				add("%s destroyed" % STRUCT_NAMES.get(name, name), at, C_LOST)
 		7:
 			var n := int(extra)
-			add("Wave launched: %d Hive unit%s %s" % [n, "" if n == 1 else "s", _direction(at)], at, C_WAVE)
+			add("Wave launched: %d %s unit%s %s" % [n, Aliens.name_of(battle), "" if n == 1 else "s", _direction(at)], at, C_WAVE)
 			_launched.append({"at": at, "time": _now()})
 		8:
 			var name: String = Battle.struct_kind_name(sub)
@@ -110,7 +110,8 @@ func on_event(type: int, sub: int, at: Vector3, extra: float) -> void:
 			add("Tunnel collapsed", at, Color(0.5, 1.0, 0.6))
 		13:
 			var left := int(extra)
-			add("Hive nest destroyed: %d left" % left if left > 0 else "Last Hive nest destroyed", at, Color(0.5, 1.0, 0.6))
+			var what := Aliens.full_nest(battle)
+			add("%s destroyed: %d left" % [what, left] if left > 0 else "Last %s destroyed" % what, at, Color(0.5, 1.0, 0.6))
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
@@ -179,7 +180,7 @@ func _draw_warning(font: Font) -> void:
 	for t in battle.threats():
 		if absf(float(t.next_wave_s) - float(soon.next_wave_s)) < 2.0:
 			total += int(t.next_size)
-	var text := "Wave in %d s: %d Hive units from the %s" % [ceili(float(soon.next_wave_s)), total, _compass(float(soon.bearing))]
+	var text := "Wave in %d s: %d %s units from the %s" % [ceili(float(soon.next_wave_s)), total, Aliens.name_of(battle), _compass(float(soon.bearing))]
 	if not bool(soon.seen):
 		text += " (send a scout to pin it down)"
 	var tw := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x

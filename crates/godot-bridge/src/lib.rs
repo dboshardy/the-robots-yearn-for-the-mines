@@ -12,9 +12,11 @@ use game_core::command::Command;
 use game_core::economy::{
     plan_link, plan_route, Link, SiteStatus, CORE_REACH, DEPOT_REACH, LINE_AMMO, LINE_RES,
 };
-use game_core::kinds::{Team, UnitKind};
+use game_core::kinds::{Race, Team, UnitKind};
+use game_core::map::MapSize;
 use game_core::map::Resource;
 use game_core::math::V2;
+use game_core::mission::Mission;
 use game_core::power::{load_of, upgrade_load_for};
 use game_core::runner::{default_threads, Control, Runner};
 use game_core::snapshot::{Snapshot, INSTANCE_FLOATS, ITEM_FLOATS};
@@ -46,8 +48,30 @@ pub struct Battle {
     /// Name and fixed landing site of the running mission (see `start_mission`).
     mission: String,
     mission_site: i64,
+    aliens: Option<Race>,
     paused: bool,
     base: Base<RefCounted>,
+}
+
+impl Battle {
+    fn begin(&mut self, m: &Mission, threads: i64) {
+        let threads = if threads <= 0 {
+            default_threads()
+        } else {
+            threads as usize
+        };
+        // Dropping the old runner joins its thread before the new one starts.
+        self.runner = None;
+        self.runner = Some(Runner::start_mission(m, threads));
+        self.snap = None;
+        self.seen_at = None;
+        self.speed = 1;
+        self.paused = false;
+        self.seed = m.seed as i64;
+        self.mission = m.name.clone();
+        self.mission_site = m.site as i64;
+        self.aliens = Some(m.race());
+    }
 }
 
 #[godot_api]
@@ -76,24 +100,55 @@ impl Battle {
         default_threads() as i64
     }
 
-    /// Starts a new battle. `threads` <= 0 uses `default_threads()`.
+    /// Starts a new battle on a small map generated from `seed`, its enemy
+    /// too. `threads` <= 0 uses `default_threads()`.
     #[func]
     fn start(&mut self, seed: i64, threads: i64) {
-        let threads = if threads <= 0 {
-            default_threads()
-        } else {
-            threads as usize
+        self.begin(&Mission::seeded(seed as u64), threads);
+    }
+
+    /// As `start`, on a map of `size` ("small", "medium" or "large") with
+    /// `aliens` ("hive" or "ascendant"; "": from the seed). Returns false,
+    /// and starts nothing, for any other name.
+    #[func]
+    fn start_map(&mut self, seed: i64, threads: i64, size: GString, aliens: GString) -> bool {
+        let mut m = Mission::seeded(seed as u64);
+        let Some(size) = MapSize::from_key(&size.to_string()) else {
+            return false;
         };
-        // Dropping the old runner joins its thread before the new one starts.
-        self.runner = None;
-        self.runner = Some(Runner::start(seed as u64, threads));
-        self.snap = None;
-        self.seen_at = None;
-        self.speed = 1;
-        self.paused = false;
-        self.seed = seed;
-        self.mission = String::new();
-        self.mission_site = 0;
+        m.size = size;
+        if !aliens.is_empty() {
+            m.aliens = Race::alien_from_key(&aliens.to_string());
+            if m.aliens.is_none() {
+                return false;
+            }
+        }
+        self.begin(&m, threads);
+        true
+    }
+
+    /// The map sizes: `key`, `width` (meters), `sites` and `quota` each, from
+    /// the tuning file.
+    #[func]
+    fn map_sizes() -> VarArray {
+        let mut out = VarArray::new();
+        for (size, s) in MapSize::ALL.into_iter().zip(&game_core::tuning::get().map) {
+            out.push(
+                &vdict! {
+                    "key" => size.key(), "width" => s.half() * 2.0,
+                    "sites" => s.sites as i64, "quota" => s.quota,
+                }
+                .to_variant(),
+            );
+        }
+        out
+    }
+
+    /// The running map's enemy: "hive" or "ascendant".
+    #[func]
+    fn aliens(&self) -> GString {
+        self.aliens
+            .map_or_else(GString::new, |r| GString::from(r.key()))
     }
 
     /// Starts the battle a mission file describes (see
@@ -105,20 +160,7 @@ impl Battle {
             Ok(m) => m,
             Err(e) => return e.iter().map(|l| GString::from(l.as_str())).collect(),
         };
-        let threads = if threads <= 0 {
-            default_threads()
-        } else {
-            threads as usize
-        };
-        self.runner = None;
-        self.runner = Some(Runner::start_mission(&m, threads));
-        self.snap = None;
-        self.seen_at = None;
-        self.speed = 1;
-        self.paused = false;
-        self.seed = m.seed as i64;
-        self.mission = m.name.clone();
-        self.mission_site = m.site as i64;
+        self.begin(&m, threads);
         PackedStringArray::new()
     }
 
@@ -298,7 +340,7 @@ impl Battle {
     /// landing, ore, crystals, rounds in guns, ore mined, rounds made and
     /// rounds fired over the last minute, Colony units, Hive units),
     /// `every_s`, `duration_s`, `wave`, `ended`, `won`, `left`, `delivered`
-    /// and `kept` (ore, once left), `victory`, `defeated`,
+    /// and `kept` (ore, once left), `defeated`,
     /// `kills` (weapon name to Hive units killed, most first), `hive_killed`
     /// and `colony_lost` (kind name to count), `sectors` (names),
     /// `lost_by_sector` and `belts_lost_by_sector`.
@@ -356,7 +398,6 @@ impl Battle {
             "left" => s.settled.is_some(),
             "delivered" => s.settled.map_or(0.0, |x| x.delivered),
             "kept" => s.settled.map_or(0.0, |x| x.kept),
-            "victory" => s.victory.name(),
             "defeated" => s.defeated,
             "kills" => &kd,
             "hive_killed" => &by_kind(&r.hive_killed),
@@ -1893,7 +1934,6 @@ impl Battle {
             "quota" => s.quota,
             "can_leave" => s.can_leave,
             "left" => s.settled.is_some(),
-            "victory" => s.victory.name(),
             "nests_left" => s.nests_left as i64,
             "nests_total" => s.nests.len() as i64,
             "prod_minute" => &PackedFloat32Array::from(&s.prod_minute[..]).to_variant(),

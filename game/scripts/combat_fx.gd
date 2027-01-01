@@ -58,7 +58,7 @@ const SMOKE := Color(0.22, 0.21, 0.2)
 const BLOWN_APART := [MORTAR, CLAYMORE, BETTY, LANCE, MINE, BLAST, HEAVY_CANNON, BURST, ENERGY_CANNON]
 ## Beams: drawn the whole way at once for a moment.
 const BEAMS := [LASER, LANCER, ARC]
-const ASCENDANT := ["strider", "colossus"]
+const ASCENDANT := ["strider", "colossus", "gate"]
 ## The sound each weapon makes when it fires (see SoundFx).
 const SHOT_SOUND := {
 	MG: "machine_gun", WALKER_GUN: "machine_gun", RIFLE: "rifle", SCATTER: "rifle",
@@ -82,7 +82,7 @@ const MAX_SCORCH := 800
 const SCORCH_LIFE := 30.0
 ## Hive unit kinds (game_core::kinds::UnitKind) and how big their deaths are.
 const HIVE_SIZE := {"drone": 1.0, "breacher": 1.2, "warrior": 2.2, "tunneler": 2.0, "nest": 4.0,
-	"strider": 3.0, "colossus": 5.0}
+	"strider": 3.0, "colossus": 5.0, "gate": 5.0}
 # Speeds for tracer travel, m/s (rounds in the core use the same).
 const SPEED := {0: 260.0, 1: 140.0, 3: 120.0, 4: 200.0, 6: 150.0, 7: 180.0, 12: 35.0, 16: 45.0, 19: 110.0,
 	22: 260.0}
@@ -205,7 +205,7 @@ func _pool(n: String, mesh: Mesh, mat: Material, count: int, colors := true) -> 
 	mi.multimesh = mm
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.custom_aabb = AABB(Vector3(-300, -20, -300), Vector3(600, 120, 600))
+	mi.custom_aabb = AABB(Vector3(-800, -20, -800), Vector3(1600, 120, 1600))
 	add_child(mi)
 	return mm
 

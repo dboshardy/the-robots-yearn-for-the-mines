@@ -290,8 +290,6 @@ pub struct Snapshot {
     pub quota: f32,
     pub can_leave: bool,
     pub settled: Option<crate::victory::Settlement>,
-    /// How it was won (see `victory::Victory`).
-    pub victory: crate::victory::Victory,
     /// The battle report so far.
     pub report: crate::report::Report,
     /// Nest spots as (x, z, HP fraction, 0 once destroyed), and how many
@@ -472,7 +470,6 @@ impl Snapshot {
             quota: world.quota(),
             can_leave: world.can_leave(),
             settled: world.settled,
-            victory: world.victory,
             report: world.report.clone(),
             nests: world.nest_states(),
             nests_left: world.nests_left(),

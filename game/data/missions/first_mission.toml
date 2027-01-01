@@ -12,13 +12,20 @@ name = "First landing"
 # With seed 7 the Hive area is in the south (around x 50, z 216) and the
 # sites are to the north: open plain, broken ground, ridge, canyon.
 seed = 7
+# Map size: small, medium or large (missing: small). Widths, landing sites
+# and quotas are in tuning.toml.
+size = "small"
+# The enemy: hive or ascendant (missing: from the seed). The Ascendant take
+# their waves from an [ascendant] section with the keys of [hive].
+aliens = "hive"
 # Biome: cratered, temperate_forest, rainforest, desert, tundra or glacier
 # (missing: from the seed). Craters: none, light, medium or heavy
 # (missing: the biome's default).
 biome = "cratered"
-# Ore the landlord takes. Held in the Core at once, it wins the battle; ore
-# above it is the player's on leaving. Missing: extraction_target in
-# tuning.toml.
+# Ore the landlord takes. Winning takes this much in the Core at once and
+# every nest destroyed; ore
+# above it is the player's on leaving. Missing: the map size's in
+# tuning.toml ([map.small] and so on).
 quota = 10000
 # 0: the player picks a landing site; 1 to 4: land there at once.
 site = 0
@@ -52,7 +59,8 @@ strider_per_drones = 40
 colossus_from_wave = 12
 colossus_per_drones = 150
 
-# Hive nests: each spawns waves; destroying all of them wins by Conquest.
+# Hive nests: each spawns waves; the battle is won once all are
+# destroyed and the Core holds the quota.
 # Remove every [nest.N] to place 2 to 4 nests from the seed instead.
 [nest.1]
 x = 55

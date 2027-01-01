@@ -19,7 +19,7 @@ const C_S2 := Color("#e76624")
 const KIND_NAMES := {
 	"drone": "Drones", "breacher": "Breachers", "warrior": "Warriors", "tunneler": "Tunnelers",
 	"strider": "Striders", "colossus": "Colossi",
-	"nest": "Nests", "walker": "Walkers", "crew": "Crew", "builder_bot": "Builder bots",
+	"nest": "Nests", "gate": "Gates", "walker": "Walkers", "crew": "Crew", "builder_bot": "Builder bots",
 	"scout": "Scouts", "anti_swarm": "Anti-swarm units", "heavy_walker": "Heavy walkers",
 }
 
@@ -147,8 +147,7 @@ func _headline() -> String:
 	if bool(_r.defeated):
 		return "Defeat: the Core was destroyed"
 	if bool(_r.won):
-		var how := "Conquest" if String(_r.victory) == "conquest" else "Quota met"
-		return "Victory: %s" % how if bool(_r.left) else "%s, still mining" % how
+		return "Victory" if bool(_r.left) else "Won, still mining"
 	return "Battle report so far"
 
 
