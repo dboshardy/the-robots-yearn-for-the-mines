@@ -28,6 +28,7 @@ pub mod miners;
 pub mod mission;
 pub mod muzzle;
 pub mod power;
+pub mod prey;
 pub mod report;
 pub mod runner;
 pub mod sentry;

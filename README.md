@@ -222,7 +222,15 @@ The player's color scheme is unchanged; everything of another miner is orange.
 - Destroying its Core hands over its remaining structures, units and deposits.
   Its stored ore is lost. Captured structures need a conveyor to the player's
   Core for shells and ore.
-- The aliens march on the player's Core only.
+- Aliens attack every base (`crates/core/src/prey.rs`). Each nest or gate
+  sends its waves at the Core nearest to it by walking distance; walls and
+  other structures do not count. If none is nearest to the player, the one
+  with the smallest detour still attacks the player. When that Core falls,
+  its units go on to the nearest Core left. A Core that aliens destroy also
+  hands its remains to the player.
+- On the minimap, a nest whose waves go for another miner is orange once
+  seen, and has no threat arc before. The wave warning counts only waves at the player, and only those
+  are scored for the difficulty.
 
 ## Rules
 

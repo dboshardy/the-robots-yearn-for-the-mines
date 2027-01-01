@@ -426,7 +426,8 @@ impl Battle {
     /// Spawn nodes as the colony knows them: per node a dictionary with
     /// `x`, `z` (exact only when `seen`), `bearing` from the Core (radians,
     /// atan2 of z and x), `spread` (half-width of the arc it may come from;
-    /// 0 when seen), `seen`, `next_wave_s` and `next_size`.
+    /// 0 when seen), `seen`, `next_wave_s`, `next_size` and
+    /// `at_player` (false: its waves go for another miner).
     #[func]
     fn threats(&self) -> VarArray {
         let mut out = VarArray::new();
@@ -437,6 +438,7 @@ impl Battle {
                         "x" => t.pos[0], "z" => t.pos[1], "bearing" => t.bearing,
                         "spread" => t.spread, "seen" => t.seen,
                         "next_wave_s" => t.next_wave_s, "next_size" => t.next_size as i64,
+                        "at_player" => t.at_player,
                     }
                     .to_variant(),
                 );
@@ -1329,7 +1331,7 @@ impl Battle {
     /// b weapon), 3 structure died (sub kind, at, b id); both with x1 1 when it
     /// was another miner's, 4 melee strike (at),
     /// 5 ability used (sub: 0 overdrive, 1 sprint, 2 emergency repair, at),
-    /// 6 flare lit (at), ... 14 shield (sub 1 down, at, a radius, b
+    /// 6 flare lit (at), 7 wave launched (sub 1: at another miner, at, b units), ... 14 shield (sub 1 down, at, a radius, b
     /// fraction left), 15 a Hive unit burning (at, a its radius), 17 another
     /// miner's base found (at), 18 its Core destroyed (at, b structures
     /// taken over).
@@ -1418,9 +1420,9 @@ impl Battle {
                 ],
                 Event::Melee { at } => [4.0, 0.0, at[0], at[1], at[2], 0.0, 0.0, 0.0, 0.0, 0.0],
                 Event::Flare { at } => [6.0, 0.0, at[0], at[1], at[2], 0.0, 0.0, 0.0, 0.0, 0.0],
-                Event::WaveLaunched { at, count } => [
+                Event::WaveLaunched { at, count, prey } => [
                     7.0,
-                    0.0,
+                    other_miner(prey),
                     at[0],
                     at[1],
                     at[2],
