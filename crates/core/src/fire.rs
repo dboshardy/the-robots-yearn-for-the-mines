@@ -175,7 +175,7 @@ impl World {
                     }
                 });
             }
-            if report && flames < MAX_FLAME_EVENTS {
+            if report && flames < MAX_FLAME_EVENTS && self.noticed(u.last_side[i], p) {
                 flames += 1;
                 let y = self.terrain.height_at(p);
                 self.events.push(Event::Burning {

@@ -25,6 +25,7 @@ use rayon::prelude::*;
 use crate::flow::{FlowField, UNREACHABLE};
 use crate::kinds::Team;
 use crate::math::{angle_diff, V2};
+use crate::miners::PLAYER;
 use crate::sentry::Difficulty;
 use crate::terrain::Terrain;
 use crate::world::{Event, World};
@@ -237,7 +238,7 @@ impl World {
             let leg = on.and_then(|r| Some((r.leg(u.leg[i])?, r.rest[u.leg[i] as usize])));
             let d = match leg {
                 Some((f, rest)) => f.dist_at(&self.terrain, p) + rest,
-                None => self.core_field.dist_at(&self.terrain, p),
+                None => self.way_to_core(u.prey[i]).dist_at(&self.terrain, p),
             };
             if d == UNREACHABLE {
                 continue;
@@ -279,7 +280,7 @@ impl World {
         if !self.adapts() || launched < self.tactics.changed || self.spawner.nodes.is_empty() {
             return;
         }
-        self.tactics.pressure += (1.0 - score) / self.spawner.nodes.len() as f32;
+        self.tactics.pressure += (1.0 - score) / self.player_nests().len().max(1) as f32;
         let surging = self.spawner.nodes.iter().any(|n| n.surge_waves > 0);
         if self.tactics.pressure < crate::tuning::get().adapt_after - 1e-3 || surging {
             return;
@@ -297,7 +298,8 @@ impl World {
     /// Changes the attack. A flank with no new way around goes back to
     /// the shortest path, or surges if waves already take it.
     pub(crate) fn respond(&mut self, tactic: Tactic) {
-        let Some(at) = self.spawner.nodes.first().map(|n| n.pos) else {
+        let nests = self.player_nests();
+        let Some(at) = nests.first().map(|&k| self.spawner.nodes[k].pos) else {
             return;
         };
         // Plan on the base as it stands now.
@@ -327,7 +329,8 @@ impl World {
             Tactic::Surge => {}
         }
         if did == Tactic::Surge {
-            for n in &mut self.spawner.nodes {
+            for k in nests {
+                let n = &mut self.spawner.nodes[k];
                 n.surge_waves = crate::tuning::get().surge_waves;
             }
         }
@@ -358,10 +361,14 @@ impl World {
         }
     }
 
-    /// Sends the units from dense index `from` on along the current route.
+    /// Sends the units from dense index `from` on that go for the player
+    /// along the current route.
     pub(crate) fn take_route(&mut self, from: usize) {
-        for r in &mut self.units.route[from..] {
-            *r = self.tactics.current;
+        let u = &mut self.units;
+        for i in from..u.len() {
+            if u.prey[i] == PLAYER {
+                u.route[i] = self.tactics.current;
+            }
         }
     }
 
@@ -375,10 +382,17 @@ impl World {
         (extra.max(0.0) / pace * TICK_HZ as f32) as u64
     }
 
+    /// Nests whose waves go for the player.
+    fn player_nests(&self) -> Vec<usize> {
+        (0..self.spawner.nodes.len())
+            .filter(|&k| self.node_prey(k) == PLAYER)
+            .collect()
+    }
+
     fn hive_middle(&self) -> V2 {
-        let nodes = &self.spawner.nodes;
-        let sum = nodes.iter().fold(V2::ZERO, |a, n| a + n.pos);
-        sum * (1.0 / nodes.len().max(1) as f32)
+        let nests = self.player_nests();
+        let at = nests.iter().map(|&k| self.spawner.nodes[k].pos);
+        at.fold(V2::ZERO, |a, p| a + p) * (1.0 / nests.len().max(1) as f32)
     }
 
     fn direct_length(&self) -> f32 {

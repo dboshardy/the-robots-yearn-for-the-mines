@@ -157,7 +157,7 @@ impl World {
     /// Where side `k`'s state is now: `None` in the `World` fields, else its
     /// place in `bases` (the player's waits in the slot of the side swapped
     /// in).
-    fn slot(&self, k: u8) -> Option<usize> {
+    pub(crate) fn slot(&self, k: u8) -> Option<usize> {
         match k {
             k if k == self.side => None,
             PLAYER => Some(self.side as usize - 1),
@@ -393,6 +393,7 @@ impl World {
         self.mods_dirty = true;
         self.traps_dirty = true;
         self.fields_dirty = true;
+        self.turn_from(k);
         let y = self.terrain.height_at(at);
         self.events.push(Event::MinerFallen {
             at: [at.x, y, at.y],

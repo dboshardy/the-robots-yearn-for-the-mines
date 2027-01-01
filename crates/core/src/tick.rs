@@ -367,14 +367,17 @@ pub fn step(world: &mut World) -> StageTimes {
                         }
                         // Breachers head for the nearest wall cell.
                         let breacher = kind == crate::kinds::UnitKind::Breacher;
-                        let (f, to_core): (&FlowField, bool) = match (around, &w.wall_field) {
+                        let prey = u.prey[i];
+                        let (core_pos, core_id) = w.core_of(prey);
+                        let (f, to_core): (&FlowField, bool) = match (around, w.way_to_walls(prey))
+                        {
                             (Some(f), _) => (f, false),
                             (None, Some(wf)) if breacher => (wf, false),
-                            _ => (&w.core_field, true),
+                            _ => (w.way_to_core(prey), true),
                         };
                         let fd = f.dist_at(terrain, p);
                         // With no Core standing, drones gather at the ring.
-                        if to_core && w.core_id.is_none() && fd == 0.0 {
+                        if to_core && core_id.is_none() && fd == 0.0 {
                             None
                         } else {
                             let d = if fd > 0.0 && fd < UNREACHABLE {
@@ -385,13 +388,13 @@ pub fn step(world: &mut World) -> StageTimes {
                             // At the goal ring (or off the field), walk
                             // straight at the Core.
                             let d = if d == V2::ZERO {
-                                (w.core_pos - p).norm()
+                                (core_pos - p).norm()
                             } else {
                                 d
                             };
                             // Without a Core, slow down into the ring.
-                            let left = if w.core_id.is_none() {
-                                (p.dist(w.core_pos) - CORE_STANDOFF).max(0.0)
+                            let left = if core_id.is_none() {
+                                (p.dist(core_pos) - CORE_STANDOFF).max(0.0)
                             } else {
                                 f32::INFINITY
                             };
@@ -830,6 +833,7 @@ fn combat(world: &mut World, steered: &[Steer]) {
                 }
                 // An electrified wall shocks what strikes it.
                 if shock {
+                    world.units.striker = side;
                     world.units.hurt(
                         i,
                         WeaponKind::Shock.stats().damage * shares[side as usize],
@@ -839,7 +843,7 @@ fn combat(world: &mut World, steered: &[Steer]) {
                 world.units.pos[i]
             }
         };
-        if melee_events < MAX_MELEE_EVENTS {
+        if melee_events < MAX_MELEE_EVENTS && world.noticed(ALIENS, at) {
             melee_events += 1;
             let y = world.terrain.height_at(at) + 0.6;
             world.events.push(Event::Melee {
@@ -847,6 +851,8 @@ fn combat(world: &mut World, steered: &[Steer]) {
             });
         }
     }
+
+    world.units.striker = PLAYER;
 
     // Shooters: armed Colony units, then guns in id order.
     let mut shooters: Vec<Shooter> = (0..world.units.len())
@@ -1004,12 +1010,14 @@ fn combat(world: &mut World, steered: &[Steer]) {
             } else {
                 Ammo::Standard
             };
-            world.events.push(Event::Shot {
-                weapon,
-                from: tip,
-                to: [end.x, to_y, end.y],
-                ammo,
-            });
+            if world.noticed(side, at) || world.noticed(side, to) {
+                world.events.push(Event::Shot {
+                    weapon,
+                    from: tip,
+                    to: [end.x, to_y, end.y],
+                    ammo,
+                });
+            }
             world.projectiles.push(Projectile {
                 weapon,
                 // Shells are drawn in flight: they start at the barrel too.
@@ -1058,6 +1066,7 @@ fn combat(world: &mut World, steered: &[Steer]) {
     });
     for p in landed {
         let ws = p.weapon.stats();
+        world.units.striker = p.side;
         let u = &mut world.units;
         if ws.splash > 0.0 {
             // Splash hurts every side but the one that fired.
@@ -1096,6 +1105,9 @@ fn combat(world: &mut World, steered: &[Steer]) {
             }
         }
         world.shell_tunnels(p.weapon, p.to, p.damage);
+        if !world.noticed(p.side, p.to) {
+            continue;
+        }
         let y = world.terrain.height_at(p.to) + if ws.splash > 0.0 { 0.0 } else { 0.5 };
         world.events.push(Event::Impact {
             weapon: p.weapon,
@@ -1103,6 +1115,7 @@ fn combat(world: &mut World, steered: &[Steer]) {
         });
     }
 
+    world.units.striker = PLAYER;
     world.fire_step();
 
     // Wall add-ons: wire cuts, mines go off.
@@ -1129,11 +1142,15 @@ fn combat(world: &mut World, steered: &[Steer]) {
         }
         let (kind, team, weapon) = (u.kind[i], u.team[i], u.last_hit[i]);
         let (side, heading) = (u.side[i], u.heading[i]);
-        let other = side != PLAYER && side != ALIENS;
-        if !other {
+        // Aliens count as killed by the side that hurt them last.
+        let by = match side {
+            ALIENS => u.last_side[i],
+            side => side,
+        };
+        if by == PLAYER {
             world.report_death(kind, team, weapon);
         }
-        if !other || world.fog.visible(p) {
+        if world.noticed(by, p) {
             let y = world.terrain.height_at(p);
             world.events.push(Event::UnitDied {
                 kind,

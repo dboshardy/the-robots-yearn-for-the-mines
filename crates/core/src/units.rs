@@ -129,6 +129,11 @@ pub struct Units {
     /// came to the Core, meters (see `sentry`).
     pub wave: Vec<u32>,
     pub nearest: Vec<f32>,
+    /// Aliens: the side whose base they go for (see `prey`).
+    pub prey: Vec<u8>,
+    /// Side that hurt the unit last, and the one dealing damage now.
+    pub last_side: Vec<u8>,
+    pub striker: u8,
     /// Hive units (see `tactics`): the group they march with (0: none),
     /// their place in it (offset from its middle), the route they take (0:
     /// the shortest path) and the waypoint of it they walk to.
@@ -200,6 +205,8 @@ impl Units {
         self.surfaced.push(false);
         self.wave.push(0);
         self.nearest.push(f32::INFINITY);
+        self.prey.push(crate::miners::PLAYER);
+        self.last_side.push(crate::miners::PLAYER);
         self.pack.push(0);
         self.lane.push(V2::ZERO);
         self.route.push(0);
@@ -251,6 +258,10 @@ impl Units {
             }
         }
         self.last_hit[i] = weapon;
+        // A fire burns on for whoever lit it.
+        if weapon != crate::weapons::WeaponKind::Fire {
+            self.last_side[i] = self.striker;
+        }
     }
 
     /// Whether unit `i` carries a weapon or blows up (not nests).
@@ -305,6 +316,8 @@ impl Units {
         self.surfaced.swap_remove(i);
         self.wave.swap_remove(i);
         self.nearest.swap_remove(i);
+        self.prey.swap_remove(i);
+        self.last_side.swap_remove(i);
         self.pack.swap_remove(i);
         self.lane.swap_remove(i);
         self.route.swap_remove(i);
