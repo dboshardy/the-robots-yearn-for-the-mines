@@ -53,7 +53,7 @@ pub struct Report {
     pub belts_lost_by_sector: [u32; SECTORS],
     /// Highest wave number any node reached.
     pub wave: u32,
-    /// Tick of landing, and of the end (victory or defeat).
+    /// Tick of landing, and of the end (the player left, or defeat).
     pub start_tick: Option<u64>,
     pub end_tick: Option<u64>,
     next_sample: u64,
@@ -90,7 +90,7 @@ impl World {
         let r = &mut self.report;
         match team {
             Team::Hive => {
-                if kind != UnitKind::Nest || weapon != WeaponKind::Claws {
+                if !kind.is_nest() || weapon != WeaponKind::Claws {
                     r.kills[weapon as usize] += 1;
                 }
                 r.hive_killed[kind as usize] += 1;
@@ -134,7 +134,7 @@ impl World {
             .unwrap_or(0);
         r.wave = r.wave.max(wave);
         // One last sample at the end, then no more.
-        let ending = r.end_tick.is_none() && (self.won || self.defeated);
+        let ending = r.end_tick.is_none() && (self.settled.is_some() || self.defeated);
         if ending {
             r.end_tick = Some(tick);
         }
@@ -277,7 +277,7 @@ mod tests {
     fn the_end_is_noted_and_sampling_stops() {
         let mut w = landed();
         run(&mut w, 1.0);
-        w.won = true;
+        w.defeated = true;
         run(&mut w, 0.1);
         let end = w.report.end_tick.expect("end noted");
         // The sample taken at the end.

@@ -27,7 +27,7 @@ use crate::kinds::Team;
 use crate::math::{angle_diff, V2};
 use crate::sentry::Difficulty;
 use crate::terrain::Terrain;
-use crate::world::{Event, World, MAP_HALF};
+use crate::world::{Event, World};
 use crate::TICK_HZ;
 
 /// Defaults of the `[adapt]` tuning section.
@@ -48,8 +48,9 @@ const REACHED: f32 = 12.0;
 const GOAL_RADIUS: f32 = 6.0;
 /// Bearings a flank may come in at, degrees from the nests' own.
 const OFFSETS: [f32; 8] = [60.0, -60.0, 90.0, -90.0, 120.0, -120.0, 150.0, -150.0];
-/// Slowest pace a flanking wave is given time for, m/s.
-const ROUTE_PACE: f32 = 3.0;
+/// Slowest pace a flanking wave is given time for, as a share of its lead
+/// unit's speed.
+const ROUTE_PACE: f32 = 0.5;
 
 /// Share of its spawn offset a unit keeps on the march.
 pub const LANE_KEEP: f32 = 0.6;
@@ -164,6 +165,10 @@ pub fn lane_dir(f: &FlowField, t: &Terrain, occupant: &[u32], p: V2, lane: V2) -
         t.cell_of(p + d * s)
             .is_some_and(|c| !t.blocked[c] && occupant[c] == 0)
     };
+    // Two ways around the same rock: follow one, or it turns back and forth.
+    if d.dot(own) < 0.0 {
+        return own;
+    }
     if d == V2::ZERO || ![2.0, 4.0, 6.0, 8.0].into_iter().all(clear) {
         return own;
     }
@@ -325,7 +330,8 @@ impl World {
             return 0;
         };
         let extra = r.length - self.direct_length();
-        (extra.max(0.0) / ROUTE_PACE * TICK_HZ as f32) as u64
+        let pace = (self.race().lead().stats().speed * ROUTE_PACE).max(0.1);
+        (extra.max(0.0) / pace * TICK_HZ as f32) as u64
     }
 
     fn hive_middle(&self) -> V2 {
@@ -347,7 +353,7 @@ impl World {
     /// The open cell a waypoint near `p` goes on, if the Core can be
     /// reached from it.
     fn waypoint(&self, p: V2) -> Option<V2> {
-        let lim = MAP_HALF - EDGE;
+        let lim = self.terrain.half - EDGE;
         if p.x.abs() > lim || p.y.abs() > lim {
             return None;
         }
@@ -573,6 +579,25 @@ mod tests {
                 b.abs() > 0.8,
                 "came in at {b} rad, into the guns ({range} m)"
             );
+        }
+    }
+
+    #[test]
+    fn nobody_is_pinned_behind_a_nest() {
+        let mut w = field();
+        let nest = V2::new(150.0, 0.0);
+        w.spawn_group(UnitKind::Nest, nest, 1, 0.0);
+        // Straight behind it, seen from the Core, alone and side by side.
+        for z in [-1.5, 0.0, 1.5] {
+            w.spawn_group(UnitKind::Strider, V2::new(158.0, z), 1, 0.0);
+        }
+        for _ in 0..(20 * TICK_HZ) {
+            step(&mut w);
+        }
+        for i in 0..w.units.len() {
+            if w.units.kind[i] == UnitKind::Strider {
+                assert!(w.units.pos[i].x < 140.0, "pinned at {:?}", w.units.pos[i]);
+            }
         }
     }
 

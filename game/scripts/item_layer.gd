@@ -4,7 +4,7 @@ extends MultiMeshInstance3D
 ## colored per item. Positions are interpolated between ticks in the bridge.
 
 const M := preload("res://scripts/models.gd")
-const BOUNDS_HALF := 280.0
+const BOUNDS_HALF := 800.0
 
 var _capacity := 0
 

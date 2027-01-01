@@ -12,7 +12,7 @@ Design document: https://claude.ai/artifact/7Qa7huRLKH48GKvPYiF7ih
 | `crates/godot-bridge` | GDExtension: the `Battle` class Godot scripts call |
 | `game/` | Godot 4.7 project: models, shaders, camera, HUD, debug tools |
 | `game/data/missions/` | Mission map files; `first_mission.toml` is the first mission |
-| `game/data/tuning.toml` | Tuning file: unit, weapon and structure stats and costs, line costs, victory rules |
+| `game/data/tuning.toml` | Tuning file: unit, weapon and structure stats and costs, line costs, map sizes |
 | `tools/` | Setup script for Windows |
 
 The game core runs on a thread of its own. Each tick it updates every unit in
@@ -71,7 +71,12 @@ Other targets: `make help`. The ones you will use most:
 `game/data/tuning.toml` holds the numbers a designer changes without a
 rebuild (`crates/core/src/tuning.rs`):
 
-- `[rules]`: ore for the Extraction victory.
+- `[rules]`: ore in each landing site's vein as a share of the quota
+  (`site_vein`), ore in each deposit between the bases (`field_ore`), and the
+  minutes a large drill takes to empty a landing site's vein
+  (`large_drill_minutes`).
+- `[map.small]`, `[map.medium]`, `[map.large]`: width, landing sites and
+  quota of each map size.
 - `[lines]`: ore per meter of walls, conveyors and trenches; ore per mine;
   meters of conveyor built per second without a worker
   (`conveyor_build_speed`) and how many times faster conveyors and hubs build
@@ -83,7 +88,7 @@ rebuild (`crates/core/src/tuning.rs`):
   built units also ore, crystals, build time and magazine.
 - `[weapon.<kind>]`: range, minimum range, rate, damage, splash, projectile
   speed or flight time, turn rate, sweep.
-- `[research.robotics_N]`: ore, crystals and seconds of combat robotics
+- `[research.<topic>_N]`: ore, crystals and seconds of each research
   level N (1 to 3).
 - `[structure.<kind>]`: hit points; ore, crystals and MW (`mw`) for those not
   built by length; MW supplied (`mw_out`) for generators.
@@ -101,24 +106,24 @@ another file. To write the file again from the values in code:
 ## Title menu and tutorial
 
 A launch with no arguments opens the title menu over the map: First landing
-(the mission file below), Tutorial, Random map (a new seed), Quit. Esc or F10
-during a battle pauses it and opens the pause menu: Resume, Restart, Main
-menu, Quit. Any launch argument skips the title menu.
+(the mission file below), Tutorial, Random map (a new seed; asks for the map size), Quit. Esc or F10
+during a battle pauses it and opens the pause menu: Resume, Leave (once the
+battle is won), Restart, Main menu, Quit. Any launch argument skips the title menu.
 
 The Tutorial plays `game/data/missions/tutorial.toml`: the first mission's
 map, landing at the canyon site, 2,500 ore, two nests, 8 minutes to the first
 wave and small waves. The wave editor's saved curve, difficulty and
 escalation do not apply (escalation x1.25 every 10 minutes). A 12-step guide
 covers the camera, drill, hub, gun, wall, unit orders, threats, power, trenches and
-mine fields, seismic sensors, the three goals and the battle report; steps
+mine fields, seismic sensors, how to win and the battle report; steps
 that ask for a structure end when it is built.
 
 `make mission-sim` plays the first mission headless at full speed
 (`crates/core/tests/mission_sim.rs`, about 30 s) and prints the course of
-each battle: with only the landing base the Core falls at about 17.7
-minutes; with eight more machine guns on the front line, at about 20.8. It also
-checks when combat robotics can come in: level 1 at 10.6 to 11.8 minutes with
-eight guns and one crystal drill, at 6.7 to 7.9 when no guns are built.
+each battle: with only the landing base the Core falls at about 17.1
+minutes; with eight more machine guns on the front line, at about 17.3. It also
+checks when combat robotics can come in: level 1 at 10.2 to 11.2 minutes with
+eight guns and one crystal drill, at 6.5 to 7.5 when no guns are built.
 
 ## Mission map file
 
@@ -127,13 +132,16 @@ eight guns and one crystal drill, at 6.7 to 7.9 when no guns are built.
 restart; it is not reloaded while playing.
 
 - `[mission]`: `name` (shown on the site picker), `seed` (terrain, deposits,
-  the four landing sites and the Hive area all come from it), `site` (0: the
-  player picks; 1 to 4: land there at once), `biome` (`cratered`,
+  the landing sites and the enemy area all come from it), `size` (`small`,
+  `medium` or `large`; missing: small), `aliens` (`hive` or `ascendant`;
+  missing: from the seed, even odds), `site` (0: the
+  player picks; 1 and up: land there at once), `biome` (`cratered`,
   `temperate_forest`, `rainforest`, `desert`, `tundra` or `glacier`;
   missing: from the seed), `craters` (`none`, `light`, `medium` or `heavy`;
   missing: the biome's default), `water` (percent of the ground under
-  water, 0 to 40; missing: the biome's default). The tutorial and the first
-  mission are `cratered`.
+  water, 0 to 40; missing: the biome's default), `quota` (ore the landlord
+  takes; missing: the map size's in the tuning file). The tutorial and
+  the first mission are `cratered` with a quota of 10,000.
 - `[start]`: ore in the Core's store, crew and walkers that land.
 - `[hive]`: seconds to the first wave and between waves, jitter; wave sizes
   and when breachers, warriors and tunnelers join (these two apply only
@@ -143,28 +151,65 @@ restart; it is not reloaded while playing.
   and colossi from wave 12.
 - `adapt` in `[hive]`: 1 (default) lets waves change direction and surge when
   they are beaten back, 0 keeps them on the shortest path (the tutorial).
-- `[nest.N]`: x and z of each Hive nest (meters from the map center, x east,
-  z south). Without any, 2 to 4 nests are placed from the seed.
+- `[ascendant]`: the same keys, used when the enemy is the Ascendant.
+  Waves count striders, and `<kind>_per_striders` replaces `_per_drones`.
+- `[nest.N]`: x and z of each Hive nest or Ascendant gate (meters from the map center, x east,
+  z south). Without any, 2 to 4 nests, or 2 gates, are placed
+  from the seed.
 
 Difficulty, escalation and the wave curve come from the wave editor (F6) as
 before. `--seed=N` skips the mission file and generates a map from that seed.
 `--mission=PATH` reads another file. A file with errors is not used: the
 battle starts from a random seed and a panel at the top lists the errors.
 
+## Map sizes and enemies
+
+| Size | Width | Landing sites | Quota | Landing site vein |
+|---|---|---|---|---|
+| Small | 512 m | 4 | 10,000 | 6,000 |
+| Medium | 768 m | 5 | 15,000 | 9,000 |
+| Large | 1,024 m | 6 | 20,000 | 12,000 |
+
+- The vein is 60% of the quota, also when a mission file sets the quota. The
+  rest comes from deposits between the bases (15,000 ore each).
+- Deposits, crystals and ridges keep the same density on every size.
+- A large drill empties a landing site's vein in 20 minutes at richness 1 and
+  full power, whatever the map size (richness: open plain 1.5, ridge 0.9,
+  others 1). One conveyor carries 4 ore a second, 7.5 with full power, so
+  faster drills need a second one.
+- `make budget` prints what one landing site vein pays for in defenses,
+  production, units, ammunition and research, from the tuning file
+  (`ARGS=medium` or `ARGS=large` for the other sizes).
+- Each map has one enemy, the Hive or the Ascendant.
+  - The Ascendant come from 2 gates (4,000 HP, 2,000 shield, 9 armor)
+    instead of nests. Without a wave curve: first wave at 7 minutes, then
+    every 2 minutes, counted in striders per gate (1, 1, 1, 1, 2, 2, 3, 4,
+    6), from the 7th wave one colossus per 6 striders (at least one). No
+    trickle. Escalation, the sentry and difficulty apply.
+  - With a wave curve active, a strider costs 25 supply and a colossus 80.
+    Supply too small for a unit is saved for that gate's next wave. The
+    editor's chances are for the Hive only.
+
 ## Rules
 
-- Win, whichever comes first (`crates/core/src/victory.rs`):
-  - Extraction: hold 10,000 ore in the Core's store at once
-    (`EXTRACTION_TARGET` in `crates/core/src/map.rs`). Each landing site's
-    major vein holds three times that. Ore spent on building does not count.
-  - Conquest: destroy every Hive nest. A nest (6,000 HP) stands on each
+- Win by doing both, in either order (`crates/core/src/victory.rs`). They must
+  be true at the same moment, so ore spent again has to be mined again.
+  - Quota: hold the map's ore quota in the Core's store at once (`quota` in
+    the mission file, or the map size's). Ore spent on building does not count.
+  - Nests: destroy every Hive nest or Ascendant gate. A nest (6,000 HP) stands on each
     spawn node from landing; guns and units fire on it like any Hive unit.
     A destroyed nest's node stops spawning. The console's Hive kill spares
     nests.
   - Holding out against waves does not win.
-  - The top-left panel shows the ore held and the nests standing.
-- Lose: the Core is destroyed.
-- Battle report (F7; opens on its own when the battle ends;
+  - A won battle pauses and offers two choices. Leave: the landlord takes
+    the quota, the ore above it is kept, and the battle ends. Keep mining:
+    the battle goes on with no more waves, and Leave is in the pause menu.
+    Ore can still be spent; if the store holds less than the quota on
+    leaving, the landlord takes what there is. What is kept has no use until there is a campaign.
+  - The top-left panel shows the ore held, the ore still short of
+    the quota and the nests standing.
+- Lose: the Core is destroyed, also after winning, until the player leaves.
+- Battle report (F7; opens on its own when the player leaves or the Core falls;
   `crates/core/src/report.rs`, `game/scripts/battle_report.gd`):
   - Outcome, time since landing, wave reached.
   - Curves sampled every 10 s (after 720 samples, every other one is
@@ -273,7 +318,7 @@ battle starts from a random seed and a panel at the top lists the errors.
   downstream.
 - Resource cells (top left, `game/scripts/resource_bar.gd`): ore, crystals,
   ammunition and power, each with the amount and its change over the last
-  minute (power: MW free). Bars: ore toward the extraction target, rounds of
+  minute (power: MW free). Bars: ore toward the quota, rounds of
   magazine space, MW used of supply. Ammunition turns yellow below 50% and
   red below 25%. Hover a cell for details.
 - Production panel (P): last minute and total per statistic, a bar per
@@ -341,7 +386,7 @@ battle starts from a random seed and a panel at the top lists the errors.
   Hard: 1.6, 0.5, 0.75-6. Hardest: 2.5, 0.2, 0.9-10. The top-left panel
   shows the multiplier.
 - Hive tactics (`crates/core/src/tactics.rs`; `[adapt]` in the tuning file).
-  Waves take the shortest path to the Core. Each wave that is over adds
+  The Ascendant use them too. Waves take the shortest path to the Core. Each wave that is over adds
   1 - score (see Sentry) to a meter, divided by the number of nests: the
   farther from the Core it was stopped, the more. At `after` (0.4) the Hive
   responds and the meter starts again, counting only waves launched after
@@ -491,8 +536,9 @@ battle starts from a random seed and a panel at the top lists the errors.
   15%, 40%, then 65% to the stats it raises. Crystals are paid when the
   upgrade is ordered; a builder carries the kit in, then the ore is drawn
   like a construction site's.
-- Research at the Core, one topic at a time, levels 1 to 3 at 150, 300 and
-  500 crystals (30, 60 and 90 s). Research bonuses add to every structure's
+- Research at the Core, one topic at a time, levels 1 to 3 in 30, 60 and
+  90 s. Turret topics cost 150, 300 and 500 crystals; wall and conveyor
+  topics cost 300, 600 and 1,000 ore and no crystals. Research bonuses add to every structure's
   upgrade bonus.
 - Combat robotics (Core, C) unlocks combat units; builder bots need none.
   Level 1: scouts and anti-swarm units (600 ore, 250 crystals, 120 s).
@@ -597,7 +643,7 @@ Past about 200 m of camera distance, flat icons fade in over the models
 | Space | move the camera to the latest alert |
 | P | production statistics: last minute, since landing, per minute over the last 30 minutes, and capacity of what is built |
 | F8 | debug mode: endless resources, instant construction |
-| R (after defeat or victory) | restart |
+| R (after defeat or leaving) | restart |
 | `` ` `` | debug console |
 | F3 | performance overlay and key help (hidden at start; `--overlay` shows it) |
 | F6 | wave curve editor |
@@ -633,6 +679,7 @@ threads <n>                           restart with n worker threads (0 = cores -
 
 Pass after `--` (or through `ARGS=` in make):
 `--seed=N` (a map generated from seed N instead of the mission file; shown in the F3 overlay),
+`--size=small|medium|large` and `--aliens=hive|ascendant` (with `--seed`),
 `--threads=N`, `--wave=N`, `--nospawn` (scheduled spawning off),
 `--site=N` (land at site N at once), `--debug` (debug mode), `--tutorial` (full guide, tutorial wave settings), `--title` (title menu), `--overlay` (F3 overlay at start),
 `--fortress` (milestone 2 test base), `--pick` (with `--shot`/`--smoke`: stay

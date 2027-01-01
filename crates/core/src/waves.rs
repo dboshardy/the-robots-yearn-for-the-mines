@@ -7,7 +7,7 @@
 //! units, each kind costing its [`supply`] value, so the mix changes from
 //! wave to wave.
 
-use crate::kinds::UnitKind;
+use crate::kinds::{Race, UnitKind};
 use crate::math::Rng;
 
 /// What a curve does when its length has run.
@@ -49,7 +49,7 @@ impl WaveCurve {
     }
 }
 
-/// Supply cost of one unit of a Hive kind. The Tunneler's includes the
+/// Supply cost of one unit of an enemy kind. The Tunneler's includes the
 /// drones that surface with it.
 pub fn supply(kind: UnitKind) -> u32 {
     match kind {
@@ -57,6 +57,8 @@ pub fn supply(kind: UnitKind) -> u32 {
         UnitKind::Breacher => 3,
         UnitKind::Warrior => 10,
         UnitKind::Tunneler => 8 + crate::hive::TUNNEL_GROUP,
+        UnitKind::Strider => 25,
+        UnitKind::Colossus => 80,
         _ => 0,
     }
 }
@@ -68,6 +70,10 @@ pub const HIVE_KINDS: [UnitKind; 4] = [
     UnitKind::Warrior,
     UnitKind::Tunneler,
 ];
+
+/// Ascendant kinds a wave can be made of, and their chances.
+pub const ASCENDANT_KINDS: [UnitKind; 2] = [UnitKind::Strider, UnitKind::Colossus];
+const ASCENDANT_WEIGHTS: [f32; 2] = [5.0, 1.0];
 
 /// A chain of curves and where spawning is in it.
 #[derive(Clone, Debug, PartialEq)]
@@ -92,6 +98,15 @@ pub struct PlanPos {
 
 impl WavePlan {
     pub const DEFAULT_WEIGHTS: [f32; 4] = [10.0, 2.0, 1.0, 1.0];
+
+    /// The kinds a race's waves are made of, and their chances. The plan's
+    /// own weights are for the Hive.
+    pub fn roster(&self, race: Race) -> (&'static [UnitKind], &[f32]) {
+        match race {
+            Race::Ascendant => (&ASCENDANT_KINDS, &ASCENDANT_WEIGHTS),
+            _ => (&HIVE_KINDS, &self.weights),
+        }
+    }
 
     /// Position after `secs` seconds of spawning, starting at the first
     /// curve.
@@ -157,15 +172,15 @@ impl WavePlan {
     }
 }
 
-/// Splits `budget` supply into Hive units: picks a kind at random, weighted
+/// Splits `budget` supply into units of `kinds`: picks a kind at random, weighted
 /// by `weights`, among those whose supply still fits, until none fits.
-/// Returns counts per kind, in `HIVE_KINDS` order.
-pub fn split(budget: u32, weights: &[f32; 4], rng: &mut Rng) -> [u32; 4] {
-    let mut out = [0u32; 4];
+/// Returns counts per kind, in `kinds` order.
+pub fn split(budget: u32, kinds: &[UnitKind], weights: &[f32], rng: &mut Rng) -> Vec<u32> {
+    let mut out = vec![0u32; kinds.len()];
     let mut left = budget;
     loop {
-        let fits: Vec<usize> = (0..4)
-            .filter(|&k| weights[k] > 0.0 && supply(HIVE_KINDS[k]) <= left)
+        let fits: Vec<usize> = (0..kinds.len())
+            .filter(|&k| weights[k] > 0.0 && supply(kinds[k]) <= left)
             .collect();
         if fits.is_empty() {
             break;
@@ -181,7 +196,7 @@ pub fn split(budget: u32, weights: &[f32; 4], rng: &mut Rng) -> [u32; 4] {
             r -= weights[k];
         }
         out[pick] += 1;
-        left -= supply(HIVE_KINDS[pick]);
+        left -= supply(kinds[pick]);
     }
     out
 }
@@ -268,7 +283,7 @@ mod tests {
         let mut rng = Rng::new(3);
         let mut mixes = std::collections::HashSet::new();
         for _ in 0..50 {
-            let m = split(100, &WavePlan::DEFAULT_WEIGHTS, &mut rng);
+            let m = split(100, &HIVE_KINDS, &WavePlan::DEFAULT_WEIGHTS, &mut rng);
             let spent: u32 = (0..4).map(|k| m[k] * supply(HIVE_KINDS[k])).sum();
             // Drones cost 1, so the whole budget is always spent.
             assert_eq!(spent, 100);
@@ -276,9 +291,9 @@ mod tests {
         }
         assert!(mixes.len() > 10, "only {} different mixes", mixes.len());
         // Kinds that do not fit are never picked; zero weight never.
-        let m = split(5, &[1.0, 1.0, 1.0, 1.0], &mut rng);
+        let m = split(5, &HIVE_KINDS, &[1.0, 1.0, 1.0, 1.0], &mut rng);
         assert_eq!((m[2], m[3]), (0, 0));
-        let m = split(50, &[1.0, 0.0, 0.0, 0.0], &mut rng);
+        let m = split(50, &HIVE_KINDS, &[1.0, 0.0, 0.0, 0.0], &mut rng);
         assert_eq!(m, [50, 0, 0, 0]);
     }
 }

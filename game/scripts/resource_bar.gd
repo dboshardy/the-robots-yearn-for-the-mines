@@ -86,14 +86,14 @@ func _cells(s: Dictionary) -> Array:
 	var made: PackedFloat32Array = s.prod_minute
 	var out := []
 	var ore := float(s.ore)
-	var target := float(s.extraction_target)
+	var target := float(s.quota)
 	var net := _net(1, ore)
 	out.append({"key": "ore", "name": "Ore", "amount": num(ore), "after": "/ " + num(target),
 		"note": _rate(net), "note_col": _rate_col(net), "col": C_BAD if ore < 1.0 else C_TEXT,
 		"fill": ore / maxf(target, 1.0), "bar": Palette.ORE.lightened(0.2), "tip": [
 			"Held in the Core. Pays for building, repairs, units and ammunition.",
 			"Last minute: %s mined, %s spent building and repairing, %s in all." % [num(made[0]), num(made[4]), _signed(net)],
-			"Bar: %d%% of the %s ore needed for extraction." % [int(ore / maxf(target, 1.0) * 100.0), num(target)]]})
+			"Bar: %d%% of the %s ore quota. Ore above it is yours when you leave." % [int(ore / maxf(target, 1.0) * 100.0), num(target)]]})
 	var crystals := float(s.crystals)
 	net = _net(2, crystals)
 	out.append({"key": "crystal", "name": "Crystals", "amount": num(crystals), "after": "",

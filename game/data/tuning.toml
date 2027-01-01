@@ -6,8 +6,31 @@
 # current value against a new maximum.
 
 [rules]
-# Ore held in the Core's store at once to win by Extraction.
-extraction_target = 10000
+# Ore in each landing site's vein, as a share of the quota, and in each
+# deposit between the bases. Both apply from the next battle.
+site_vein = 0.6
+field_ore = 15000
+# Minutes a large drill takes to empty a landing site's vein, at full
+# power and richness 1 (open plain 1.5, ridge 0.9, others 1).
+large_drill_minutes = 20
+
+# Map sizes: length of a side in meters, landing sites, and the ore quota
+# unless the mission file sets one. Width and sites apply from the next
+# battle.
+[map.small]
+width = 512
+sites = 4
+quota = 10000
+
+[map.medium]
+width = 768
+sites = 5
+quota = 15000
+
+[map.large]
+width = 1024
+sites = 6
+quota = 20000
 
 # How the Hive answers waves that are beaten back. Each wave adds how far
 # out it was stopped (1 at its nest, 0 at the Core, shared between the nests);
@@ -48,8 +71,98 @@ arc_mine_mw = 0.25
 conveyor_speed = 1.5
 conveyor_gap = 0.8
 
-# Combat robotics research at the Core. Level 1 unlocks scouts and
-# anti-swarm units, level 2 walkers, level 3 heavy walkers.
+# Research at the Core: ore, crystals and seconds of levels 1 to 3.
+# Combat robotics level 1 unlocks scouts and anti-swarm units, level 2
+# walkers, level 3 heavy walkers.
+[research.turret_range_1]
+ore = 0
+crystals = 150
+seconds = 30
+
+[research.turret_range_2]
+ore = 0
+crystals = 300
+seconds = 60
+
+[research.turret_range_3]
+ore = 0
+crystals = 500
+seconds = 90
+
+[research.turret_damage_1]
+ore = 0
+crystals = 150
+seconds = 30
+
+[research.turret_damage_2]
+ore = 0
+crystals = 300
+seconds = 60
+
+[research.turret_damage_3]
+ore = 0
+crystals = 500
+seconds = 90
+
+[research.turret_armor_1]
+ore = 0
+crystals = 150
+seconds = 30
+
+[research.turret_armor_2]
+ore = 0
+crystals = 300
+seconds = 60
+
+[research.turret_armor_3]
+ore = 0
+crystals = 500
+seconds = 90
+
+[research.wall_durability_1]
+ore = 300
+crystals = 0
+seconds = 30
+
+[research.wall_durability_2]
+ore = 600
+crystals = 0
+seconds = 60
+
+[research.wall_durability_3]
+ore = 1000
+crystals = 0
+seconds = 90
+
+[research.conveyor_speed_1]
+ore = 300
+crystals = 0
+seconds = 30
+
+[research.conveyor_speed_2]
+ore = 600
+crystals = 0
+seconds = 60
+
+[research.conveyor_speed_3]
+ore = 1000
+crystals = 0
+seconds = 90
+
+[research.conveyor_durability_1]
+ore = 300
+crystals = 0
+seconds = 30
+
+[research.conveyor_durability_2]
+ore = 600
+crystals = 0
+seconds = 60
+
+[research.conveyor_durability_3]
+ore = 1000
+crystals = 0
+seconds = 90
 
 [research.robotics_1]
 ore = 600
@@ -65,6 +178,7 @@ seconds = 120
 ore = 1200
 crystals = 400
 seconds = 150
+
 
 # Units. speed m/s, radius m (at most 2.2), turn_rate rad/s, hp.
 # Built units: ore, crystals, build_s (seconds), magazine (rounds; 0 never runs dry).
@@ -174,6 +288,15 @@ hp = 3200
 armor = 16
 shield = 1500
 shield_regen = 60
+
+[unit.gate]
+speed = 0
+radius = 2.2
+turn_rate = 0
+hp = 4000
+armor = 9
+shield = 2000
+shield_regen = 25
 
 # Weapons. range and min_range m, rate rounds/s, damage per round,
 # splash radius m (0 none), speed m/s (0: arcing shell with a fixed flight

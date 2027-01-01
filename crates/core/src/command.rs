@@ -111,6 +111,9 @@ pub enum Command {
     /// Milestone 7 test: one built gun of a kind 20 m from the Core toward
     /// the nearest nest, loaded with `ammo`; guns never run dry.
     TestGun(crate::structures::StructKind, crate::weapons::Ammo),
+    /// Leave a won battle: the quota is taken and the rest is kept (see
+    /// `World::leave`). Ignored while the player may not leave.
+    Leave,
     /// Land the colony at a site (index into the map's sites).
     Land(usize),
     /// Debug mode: endless resources and instant construction.

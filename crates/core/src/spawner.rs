@@ -2,7 +2,7 @@
 //! Node count, positions and timing come from the session seed, so the same
 //! seed replays the same battle.
 
-use crate::kinds::UnitKind;
+use crate::kinds::{Race, UnitKind};
 use crate::math::{mix64, Rng, V2};
 use crate::terrain::Terrain;
 use crate::TICK_HZ;
@@ -10,6 +10,8 @@ use crate::TICK_HZ;
 /// Spawn settings for one race. Rates are per node.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpawnConfig {
+    /// Decides the unit waves are counted in (`Race::lead`).
+    pub race: Race,
     pub nodes_min: u32,
     pub nodes_max: u32,
     /// Constant spawning, units per minute per node, by waves sent: entry
@@ -25,8 +27,8 @@ pub struct SpawnConfig {
     pub wave_sizes: Vec<u32>,
     /// Random spread of each interval, as a fraction (0.2 = +-20%).
     pub jitter: f32,
-    /// Specialists that join each wave on top of its drones: (from wave
-    /// index, kind, one per this many drones, at least one).
+    /// Specialists that join each wave on top of its lead units: (from wave
+    /// index, kind, one per this many lead units, at least one).
     pub mix: Vec<(u32, UnitKind, u32)>,
     /// Every this many seconds of spawning, wave sizes and the trickle grow
     /// by `escalate_factor`. 0 turns escalation off.
@@ -40,6 +42,7 @@ impl SpawnConfig {
     /// Hive: wave based, with a low constant trickle.
     pub fn hive() -> SpawnConfig {
         SpawnConfig {
+            race: Race::Hive,
             nodes_min: 2,
             nodes_max: 4,
             trickle: vec![(1, 1.0), (6, 2.0), (11, 3.0)],
@@ -57,6 +60,25 @@ impl SpawnConfig {
             adapt: true,
         }
     }
+
+    /// Ascendant: fewer and later waves of striders, no trickle, colossi
+    /// from the seventh wave.
+    pub fn ascendant() -> SpawnConfig {
+        SpawnConfig {
+            race: Race::Ascendant,
+            nodes_min: 2,
+            nodes_max: 2,
+            trickle: Vec::new(),
+            first_wave_s: 420.0,
+            wave_interval_s: 120.0,
+            wave_sizes: vec![1, 1, 1, 1, 2, 2, 3, 4, 6],
+            jitter: 0.2,
+            mix: vec![(6, UnitKind::Colossus, 6)],
+            escalate_every_s: 300.0,
+            escalate_factor: 1.5,
+            adapt: true,
+        }
+    }
 }
 
 impl SpawnConfig {
@@ -66,12 +88,12 @@ impl SpawnConfig {
         s.get(sent as usize).or(s.last()).copied().unwrap_or(0)
     }
 
-    /// Specialists in a node's wave number `sent` of `drones` drones.
-    pub fn specialists(&self, sent: u32, drones: u32) -> Vec<(UnitKind, u32)> {
+    /// Specialists in a node's wave number `sent` of `lead` lead units.
+    pub fn specialists(&self, sent: u32, lead: u32) -> Vec<(UnitKind, u32)> {
         self.mix
             .iter()
             .filter(|(from, _, _)| sent >= *from)
-            .map(|&(_, k, per)| (k, (drones / per.max(1)).max(1)))
+            .map(|&(_, k, per)| (k, (lead / per.max(1)).max(1)))
             .collect()
     }
 
@@ -97,6 +119,9 @@ pub struct SpawnNode {
     pub surge_waves: u32,
     /// Fractional units owed by the trickle.
     trickle_acc: f32,
+    /// Supply of earlier waves too small to pay for a unit (wave curves,
+    /// Ascendant only).
+    owed: u32,
 }
 
 impl SpawnNode {
@@ -149,11 +174,12 @@ impl Spawner {
             let p = terrain.nearest_open(p).unwrap_or(p);
             nodes.push(SpawnNode {
                 pos: p,
-                kind: UnitKind::Drone,
+                kind: config.race.lead(),
                 next_wave: (config.first_wave_s * TICK_HZ as f32) as u64,
                 waves_sent: 0,
                 surge_waves: 0,
                 trickle_acc: 0.0,
+                owed: 0,
             });
         }
         Spawner {
@@ -207,26 +233,42 @@ impl Spawner {
                 if let Some(plan) = &self.plan {
                     let secs = self.active_ticks as f32 / TICK_HZ as f32;
                     let share = plan.supply_at(secs) * scale * mult / node_count as f32;
-                    let mix =
-                        crate::waves::split(share.round() as u32, &plan.weights, &mut self.rng);
+                    let race = self.config.race;
+                    let (kinds, weights) = plan.roster(race);
+                    let budget = share.round() as u32 + n.owed;
+                    let mix = crate::waves::split(budget, kinds, weights, &mut self.rng);
+                    if race == Race::Ascendant {
+                        let spent: u32 = std::iter::zip(kinds, &mix)
+                            .map(|(&k, c)| crate::waves::supply(k) * c)
+                            .sum();
+                        n.owed = budget - spent;
+                    }
                     let spread = wave_spread(mix[0]);
                     for (k, &c) in mix.iter().enumerate() {
                         if c > 0 {
-                            let kind = crate::waves::HIVE_KINDS[k];
+                            let kind = kinds[k];
                             out.push((kind, n.pos, c, if k == 0 { spread } else { spread * 0.6 }));
                             total += c;
                         }
                     }
                 } else {
-                    let count = scaled(self.config.wave_size(n.waves_sent), scale * mult);
-                    out.push((n.kind, n.pos, count, wave_spread(count)));
-                    total = count;
-                    for (k, c) in self.config.specialists(n.waves_sent, count) {
-                        out.push((k, n.pos, c, wave_spread(count) * 0.6));
-                        total += c;
+                    let count = scaled(
+                        self.config.race,
+                        self.config.wave_size(n.waves_sent),
+                        scale * mult,
+                    );
+                    if count > 0 {
+                        out.push((n.kind, n.pos, count, wave_spread(count)));
+                        total = count;
+                        for (k, c) in self.config.specialists(n.waves_sent, count) {
+                            out.push((k, n.pos, c, wave_spread(count) * 0.6));
+                            total += c;
+                        }
                     }
                 }
-                self.launched.push((n.pos, total));
+                if total > 0 {
+                    self.launched.push((n.pos, total));
+                }
                 n.waves_sent += 1;
                 let j = self.config.jitter;
                 let gap = self.config.wave_interval_s * (1.0 + self.rng.range(-j, j));
@@ -269,7 +311,11 @@ impl Spawner {
                 let n = self.nodes.len().max(1) as f32;
                 (plan.supply_at(secs) * self.scale() * mult / n).round() as u32
             }
-            None => scaled(self.config.wave_size(node.waves_sent), self.scale() * mult),
+            None => scaled(
+                self.config.race,
+                self.config.wave_size(node.waves_sent),
+                self.scale() * mult,
+            ),
         }
     }
 
@@ -303,8 +349,14 @@ impl Spawner {
     }
 }
 
-fn scaled(n: u32, scale: f32) -> u32 {
-    (n as f32 * scale).round() as u32
+/// A wave size times a factor. Striders are worth many drones each, so a
+/// fraction of one is dropped, but no wave of them shrinks to nothing.
+fn scaled(race: Race, n: u32, scale: f32) -> u32 {
+    let v = n as f32 * scale;
+    match race {
+        Race::Ascendant => (v as u32).max(n.min(1)),
+        _ => v.round() as u32,
+    }
 }
 
 /// Spread of trickle spawns; waves spread wider (see `wave_spread`).
@@ -411,10 +463,43 @@ mod tests {
         let n = s.nodes[0].clone();
         assert_eq!(
             s.next_size(&n, 0),
-            scaled(s.config.wave_size(n.waves_sent), 2.25)
+            scaled(Race::Hive, s.config.wave_size(n.waves_sent), 2.25)
         );
         s.config.escalate_every_s = 0.0;
         assert_eq!(s.scale(), 1.0);
+    }
+
+    #[test]
+    fn an_ascendant_wave_plan_saves_supply_for_its_units() {
+        use crate::waves::{supply, EndRule, WaveCurve, WavePlan};
+        let t = Terrain::flat(160.0);
+        let mut c = SpawnConfig::ascendant();
+        c.escalate_every_s = 0.0;
+        let mut s = Spawner::generate(8, &t, c, V2::new(120.0, 0.0), 36.0);
+        let nodes = s.nodes.len() as u32;
+        s.plan = Some(WavePlan {
+            curves: vec![WaveCurve {
+                name: "small".into(),
+                length_s: 60.0,
+                bars: vec![nodes as f32 * 10.0],
+                end: EndRule::Repeat,
+                carry: 0.0,
+            }],
+            weights: WavePlan::DEFAULT_WEIGHTS,
+        });
+        s.start(0);
+        let mut spent = 0;
+        for tick in 0..(40 * 60 * TICK_HZ as u64) {
+            for (k, _, n, _) in s.tick(tick) {
+                assert_eq!(k.race(), Race::Ascendant);
+                spent += supply(k) * n;
+            }
+        }
+        let waves: u32 = s.nodes.iter().map(|n| n.waves_sent).sum();
+        let owed: u32 = s.nodes.iter().map(|n| n.owed).sum();
+        // 10 supply does not pay for a strider; it adds up until it does.
+        assert!(spent > 0);
+        assert_eq!(spent + owed, waves * 10);
     }
 
     #[test]

@@ -272,6 +272,12 @@ pub fn step(world: &mut World) -> StageTimes {
     let t0 = Instant::now();
     let mut times = StageTimes::default();
     world.events.clear();
+    // The player left: nothing moves any more. The tick still counts, so
+    // the front end sees the snapshot that says so.
+    if world.settled.is_some() {
+        world.tick += 1;
+        return times;
+    }
     let queued = std::mem::take(&mut world.queued_events);
     world.events.extend(queued);
     world.abilities_step();
@@ -464,6 +470,8 @@ pub fn step(world: &mut World) -> StageTimes {
                 // Separation, and for drones the nearest Colony unit in
                 // claw reach, in one pass over the neighbors.
                 let mut push = V2::ZERO;
+                // Away from a nest in the way: it never moves aside.
+                let mut nest = V2::ZERO;
                 let ri = stats.radius;
                 let mut engaged = Strike::None;
                 let mut best = f32::MAX;
@@ -505,6 +513,9 @@ pub fn step(world: &mut World) -> StageTimes {
                     // Heavier units are pushed less by lighter ones.
                     let share = rj * rj / (ri * ri + rj * rj);
                     push += dir * ((min - dist) * share);
+                    if u.kind[j].is_nest() {
+                        nest = dir;
+                    }
                 });
 
                 // Claws: the Colony unit found above, else a structure in
@@ -551,6 +562,11 @@ pub fn step(world: &mut World) -> StageTimes {
                     _ => V2::ZERO,
                 };
 
+                // Walk around a nest, all the same way, so two units never
+                // hold each other there.
+                if hive && desired.dot(nest) < 0.0 {
+                    desired = V2::new(-nest.y, nest.x) * desired.len();
+                }
                 // Hive units do not shove into the ones in front: they stop
                 // short or slide around them.
                 if hive && push.len() > SEPARATION_PAD * 0.5 {
@@ -1207,13 +1223,21 @@ mod tests {
 
     #[test]
     fn a_wave_paths_around_rock_to_the_core() {
-        for seed in [7u64, 99] {
-            let mut w = World::new(seed);
-            w.apply(&Command::Wave(300));
-            assert_eq!(w.units.len(), 300);
-            // Drones walk 6 m/s; no site is more than about 600 m of path
-            // from the Hive.
-            for _ in 0..2400 {
+        use crate::kinds::Race;
+        // Drones walk 6 m/s and striders 3 m/s; no site is more than about
+        // 600 m of path from the Hive area.
+        for (seed, race, count, ticks) in [
+            (7u64, Race::Hive, 300, 2400),
+            (99, Race::Hive, 300, 2400),
+            (99, Race::Ascendant, 30, 4800),
+        ] {
+            let mut m = crate::mission::Mission::seeded(seed);
+            m.aliens = Some(race);
+            let mut w = World::from_mission(&m);
+            w.apply(&Command::Wave(count));
+            assert_eq!(w.units.len(), count as usize);
+            assert!(w.units.kind.iter().all(|k| *k == race.lead()));
+            for _ in 0..ticks {
                 step(&mut w);
             }
             let u = &w.units;
@@ -1221,7 +1245,7 @@ mod tests {
             let near = u.pos.iter().filter(|p| p.dist(goal) < 30.0).count();
             assert!(
                 near * 10 >= u.len() * 9,
-                "seed {seed}: {near} of 300 near the Core"
+                "seed {seed}: {near} of {count} near the Core"
             );
             assert!(u.pos.iter().all(|p| !w.terrain.is_blocked(*p)));
         }
@@ -1747,17 +1771,5 @@ mod order_tests {
         run(&mut w, 40.0);
         let p = w.units.pos[w.units.index_of(u).unwrap()];
         assert!(p.dist(w.core_pos) < 16.0, "{p:?}");
-    }
-
-    #[test]
-    fn holding_the_extraction_target_wins() {
-        let mut w = World::flat(8);
-        w.apply(&Command::Land(0));
-        w.apply(&Command::SetSpawning(false));
-        run(&mut w, 1.0);
-        assert!(!w.won);
-        w.bank.ore = crate::tuning::get().extraction_target;
-        run(&mut w, 0.1);
-        assert!(w.won);
     }
 }

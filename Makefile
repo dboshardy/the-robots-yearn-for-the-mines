@@ -67,7 +67,7 @@ else ifeq ($(UNAME_S),Linux)
 endif
 
 .DEFAULT_GOAL := help
-.PHONY: help setup doctor build release test lint fmt fmt-check bench import run edit showcase shot smoke ci clean
+.PHONY: help setup doctor build release test lint fmt fmt-check bench budget import run edit showcase shot smoke ci clean
 
 help: ## List targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-10s %s\n", $$1, $$2}'
@@ -114,6 +114,9 @@ fmt: ## Format Rust code
 
 fmt-check: ## Fail if Rust code is not formatted
 	$(CARGO) fmt --all -- --check
+
+budget: ## What one large ore deposit pays for, from the tuning file; ARGS="medium" or "large" for other map sizes
+	@$(CARGO) run -q -p game-core --example ore_budget -- $(ARGS)
 
 bench: ## Time the game tick at 5k and 20k drones, 1 thread vs all threads
 	$(CARGO) bench -p game-core

@@ -232,10 +232,15 @@ impl Prod {
     }
 }
 
-/// Ore per second from a drill at richness 1.
-pub fn drill_rate(kind: StructKind) -> f32 {
+/// Minutes a large drill at richness 1 takes to empty a landing site's vein.
+pub const LARGE_DRILL_MINUTES: f32 = 20.0;
+
+/// Ore per second from a drill at richness 1, at full power. `vein` is the
+/// ore the map's landing site veins started with: a large drill empties that
+/// much in `large_drill_minutes` (tuning file).
+pub fn drill_rate(kind: StructKind, vein: f32) -> f32 {
     match kind {
-        StructKind::DrillLarge => 3.0,
+        StructKind::DrillLarge => vein / (crate::tuning::get().large_drill_minutes * 60.0),
         StructKind::DrillSmall => 1.0,
         StructKind::CrystalDrill => 0.6,
         _ => 0.0,
@@ -1394,14 +1399,7 @@ impl World {
             self.bank.ore = self.bank.ore.max(1_000_000.0);
             self.bank.crystals = self.bank.crystals.max(1_000_000.0);
         }
-        // Checked before anything is spent this tick.
-        if self.landed.is_some()
-            && !self.defeated
-            && !self.debug
-            && self.bank.ore >= crate::tuning::get().extraction_target
-        {
-            self.win(crate::victory::Victory::Extraction);
-        }
+        self.check_win();
         let mut hungry_changed = false;
         for s in self.structures.iter_mut().flatten() {
             if s.kind == StructKind::Depot {
@@ -1753,7 +1751,7 @@ impl World {
                     } else {
                         0
                     };
-                    r[k] += drill_rate(s.kind) * d.richness * powered * 60.0;
+                    r[k] += drill_rate(s.kind, self.map.vein) * d.richness * powered * 60.0;
                 }
                 StructKind::MunitionsPlant => {
                     r[2] += PLANT_RATE * powered * 60.0;
@@ -1771,6 +1769,7 @@ impl World {
 
     fn produce(&mut self) {
         let mut mined = [0.0f32; ITEMS];
+        let vein = self.map.vein;
         let powered = self.power.share(Tier::Production);
         let mut made = 0.0;
         for i in 0..self.structures.len() {
@@ -1792,7 +1791,7 @@ impl World {
                     };
                     let k = item as usize;
                     if s.eco.out[k] < OUT_CAP && d.amount >= 1.0 {
-                        s.eco.timer += drill_rate(s.kind) * d.richness * powered * TICK_DT;
+                        s.eco.timer += drill_rate(s.kind, vein) * d.richness * powered * TICK_DT;
                         while s.eco.timer >= 1.0 && s.eco.out[k] < OUT_CAP && d.amount >= 1.0 {
                             s.eco.timer -= 1.0;
                             s.eco.out[k] += 1;

@@ -12,8 +12,18 @@ use crate::kinds::Team;
 use crate::world::World;
 use crate::TICK_HZ;
 
-/// A wave counts as over this long after launch, seconds.
+/// A wave counts as over this long after launch, seconds, or later when its
+/// lead unit needs longer to walk to the Core (`wave_timeout`).
 pub const WAVE_TIMEOUT_S: f32 = 150.0;
+/// Path length over straight distance, and seconds to fight, allowed for.
+const DETOUR: f32 = 1.4;
+const FIGHT_S: f32 = 60.0;
+
+/// Seconds until a wave launched `dist` from the Core, its lead unit walking
+/// at `speed`, counts as over.
+pub fn wave_timeout(dist: f32, speed: f32) -> f32 {
+    WAVE_TIMEOUT_S.max(dist * DETOUR / speed.max(0.1) + FIGHT_S)
+}
 /// Scores below this were beaten far out; above `CLOSE` got close.
 pub const FAR: f32 = 0.5;
 pub const CLOSE: f32 = 0.8;
@@ -100,8 +110,8 @@ struct WaveRecord {
     /// Distance from the Core it launched at.
     spawn_dist: f32,
     launched_tick: u64,
-    /// Ticks after launch at which it counts as over.
-    timeout: u64,
+    /// Ticks added to its timeout for a longer way.
+    extra: u64,
     count: u32,
     gone: u32,
     progress: f32,
@@ -141,7 +151,7 @@ impl Sentry {
             id: self.next_id,
             spawn_dist: spawn_dist.max(1.0),
             launched_tick: tick,
-            timeout: (WAVE_TIMEOUT_S * TICK_HZ as f32) as u64,
+            extra: 0,
             count: 0,
             gone: 0,
             progress: 0.0,
@@ -152,7 +162,7 @@ impl Sentry {
     /// Gives a wave `ticks` more before it counts as over.
     pub fn extend(&mut self, wave: u32, ticks: u64) {
         if let Some(r) = self.records.iter_mut().find(|r| r.id == wave) {
-            r.timeout += ticks;
+            r.extra += ticks;
         }
     }
 
@@ -193,9 +203,11 @@ impl World {
             }
         }
         let tick = self.tick;
+        let speed = self.spawner.config.race.lead().stats().speed;
         let mut over = Vec::new();
         for (k, r) in self.sentry.records.iter().enumerate() {
-            if r.gone >= r.count || tick.saturating_sub(r.launched_tick) >= r.timeout {
+            let timeout = (wave_timeout(r.spawn_dist, speed) * TICK_HZ as f32) as u64 + r.extra;
+            if r.gone >= r.count || tick.saturating_sub(r.launched_tick) >= timeout {
                 over.push(k);
             }
         }

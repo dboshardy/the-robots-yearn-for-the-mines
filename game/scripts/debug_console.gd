@@ -121,7 +121,7 @@ func run(text: String) -> String:
 			if a.size() < 2:
 				return "usage: wave <count>"
 			battle.wave(int(a[1]))
-			return "wave of %d drones" % int(a[1])
+			return "wave of %d %s" % [int(a[1]), "striders" if Aliens.ascendant(battle) else "drones"]
 		"testgun":
 			if a.size() < 2:
 				return "usage: testgun <kind> [standard|chain|exploding|incendiary]"

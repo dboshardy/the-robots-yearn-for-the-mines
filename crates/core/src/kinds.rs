@@ -42,6 +42,8 @@ pub enum UnitKind {
     Strider = 11,
     /// Ascendant colossus: a huge shielded walker with an energy cannon.
     Colossus = 12,
+    /// Ascendant spawn structure: its waves walk out of it.
+    Gate = 13,
 }
 
 /// Which enemy race a kind belongs to; Colony kinds have none.
@@ -52,8 +54,47 @@ pub enum Race {
     Ascendant,
 }
 
+/// The races a map's enemy can be.
+pub const ALIENS: [Race; 2] = [Race::Hive, Race::Ascendant];
+
+impl Race {
+    pub fn key(self) -> &'static str {
+        match self {
+            Race::Colony => "colony",
+            Race::Hive => "hive",
+            Race::Ascendant => "ascendant",
+        }
+    }
+
+    /// The enemy race of a key; the Colony is none.
+    pub fn alien_from_key(key: &str) -> Option<Race> {
+        ALIENS.into_iter().find(|r| r.key() == key)
+    }
+
+    /// The enemy on a map whose mission file names none: even odds.
+    pub fn alien_from_seed(seed: u64) -> Race {
+        ALIENS[(crate::math::mix64(seed ^ 0xa11e) >> 32) as usize % ALIENS.len()]
+    }
+
+    /// The unit its waves are counted in.
+    pub fn lead(self) -> UnitKind {
+        match self {
+            Race::Ascendant => UnitKind::Strider,
+            _ => UnitKind::Drone,
+        }
+    }
+
+    /// The structure its waves come from.
+    pub fn nest(self) -> UnitKind {
+        match self {
+            Race::Ascendant => UnitKind::Gate,
+            _ => UnitKind::Nest,
+        }
+    }
+}
+
 impl UnitKind {
-    pub const ALL: [UnitKind; 13] = [
+    pub const ALL: [UnitKind; 14] = [
         UnitKind::Drone,
         UnitKind::Walker,
         UnitKind::Crew,
@@ -67,6 +108,7 @@ impl UnitKind {
         UnitKind::Nest,
         UnitKind::Strider,
         UnitKind::Colossus,
+        UnitKind::Gate,
     ];
     pub const COUNT: usize = Self::ALL.len();
 
@@ -93,6 +135,7 @@ impl UnitKind {
             UnitKind::Nest => "nest",
             UnitKind::Strider => "strider",
             UnitKind::Colossus => "colossus",
+            UnitKind::Gate => "gate",
         }
     }
 
@@ -101,7 +144,7 @@ impl UnitKind {
         use crate::weapons::WeaponKind;
         match self {
             UnitKind::Drone | UnitKind::Warrior | UnitKind::Tunneler => Some(WeaponKind::Claws),
-            UnitKind::Breacher | UnitKind::Nest => None,
+            UnitKind::Breacher | UnitKind::Nest | UnitKind::Gate => None,
             UnitKind::Walker => Some(WeaponKind::WalkerGun),
             UnitKind::Crew => Some(WeaponKind::Rifle),
             UnitKind::Bot | UnitKind::Scout => None,
@@ -160,7 +203,7 @@ impl UnitKind {
 
     pub fn race(self) -> Race {
         match self {
-            UnitKind::Strider | UnitKind::Colossus => Race::Ascendant,
+            k if k.is_ascendant() => Race::Ascendant,
             k if k.is_hive() => Race::Hive,
             _ => Race::Colony,
         }
@@ -168,7 +211,15 @@ impl UnitKind {
 
     /// Ascendant kinds: shielded, fire from range (see `World::ascendant_fire`).
     pub fn is_ascendant(self) -> bool {
-        matches!(self, UnitKind::Strider | UnitKind::Colossus)
+        matches!(
+            self,
+            UnitKind::Strider | UnitKind::Colossus | UnitKind::Gate
+        )
+    }
+
+    /// Fixed structures waves come from: Hive nests and Ascendant gates.
+    pub fn is_nest(self) -> bool {
+        matches!(self, UnitKind::Nest | UnitKind::Gate)
     }
 
     pub fn stats(self) -> &'static KindStats {
@@ -332,6 +383,17 @@ pub(crate) const DEFAULT_STATS: [KindStats; UnitKind::COUNT] = [
         armor: 16.0,
         shield: 1500.0,
         shield_regen: 60.0,
+    },
+    // Gate: a fixed Ascendant spawn node, armored and shielded.
+    KindStats {
+        team: Team::Hive,
+        speed: 0.0,
+        radius: 2.2,
+        turn_rate: 0.0,
+        max_hp: 4000.0,
+        armor: 9.0,
+        shield: 2000.0,
+        shield_regen: 25.0,
     },
 ];
 

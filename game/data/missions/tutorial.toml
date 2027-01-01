@@ -5,10 +5,21 @@
 [mission]
 name = "Tutorial"
 seed = 7
+# Map size: small, medium or large (missing: small). Widths, landing sites
+# and quotas are in tuning.toml.
+size = "small"
+# The enemy: hive or ascendant (missing: from the seed). The Ascendant take
+# their waves from an [ascendant] section with the keys of [hive].
+aliens = "hive"
 # Biome: cratered, temperate_forest, rainforest, desert, tundra or glacier
 # (missing: from the seed). Craters: none, light, medium or heavy
 # (missing: the biome's default).
 biome = "cratered"
+# Ore the landlord takes. Winning takes this much in the Core at once and
+# every nest destroyed; ore
+# above it is the player's on leaving. Missing: the map size's in
+# tuning.toml ([map.small] and so on).
+quota = 10000
 # The canyon: a rock ring with two passes, so walls and guns have chokepoints.
 site = 4
 

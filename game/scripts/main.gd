@@ -71,9 +71,12 @@ var alerts: Control
 var _args := {}
 var menu: Control
 var _seed := 1
+var _env: Environment
 var _done := false
 var _fog_t := 0.0
 var _landed := false
+## The choice to leave or keep mining was shown.
+var _offered := false
 
 
 func _ready() -> void:
@@ -135,6 +138,7 @@ func _start_battle(threads: int) -> void:
 		report.reset()
 	_start_from_mission(threads)
 	_landed = false
+	_offered = false
 	if map_layer:
 		_after_start()
 
@@ -145,7 +149,10 @@ func _start_battle(threads: int) -> void:
 func _start_from_mission(threads: int) -> void:
 	tuning.mission_errors = PackedStringArray()
 	if _args.has("seed"):
-		battle.start(_seed, threads)
+		var size := String(_args.get("size", "small"))
+		if not battle.start_map(_seed, threads, size, String(_args.get("aliens", ""))):
+			push_warning("--size is small, medium or large; --aliens is hive or ascendant")
+			battle.start(_seed, threads)
 		return
 	var path := String(_args.get("mission", MISSION_PATH))
 	tuning.mission_path = path
@@ -163,6 +170,18 @@ func _start_from_mission(threads: int) -> void:
 	tuning.queue_redraw()
 
 
+## Sets the camera's limits, view distance and haze for the map's size.
+## Returns the distance that shows the whole map.
+func _fit_camera() -> float:
+	var k := battle.terrain_half() / 256.0
+	rig.map_half = battle.terrain_half()
+	rig.max_distance = 620.0 * k
+	rig.camera.far = 1200.0 * k
+	_env.fog_depth_begin = 260.0 * k
+	_env.fog_depth_end = 1100.0 * k
+	return 600.0 * k
+
+
 ## Landing from launch arguments, and the overview camera until then.
 func _after_start() -> void:
 	map_layer.set_landed(false)
@@ -174,10 +193,10 @@ func _after_start() -> void:
 		blueprints.stop()
 	build._update_bar()
 	hud.inspect_id = -1
-	rig.position = Vector3.ZERO
 	rig.yaw = 0.0
-	rig.target_distance = 540.0
-	rig.distance = 540.0
+	rig.distance = _fit_camera()
+	rig.position = Vector3(0, 0, rig.map_half * 0.1)
+	rig.target_distance = rig.distance
 	if _args.has("fortress"):
 		battle.fortress()
 	elif _args.has("site"):
@@ -215,8 +234,10 @@ func _on_menu(action: String) -> void:
 				_reload({})
 		"tutorial":
 			_reload({"mission": TUTORIAL_PATH, "tutorial": "1"})
-		"random":
-			_reload({"seed": str(randi() % 1000000)})
+		var a when a.begins_with("random:"):
+			_reload({"seed": str(randi() % 1000000), "size": a.trim_prefix("random:")})
+		"leave":
+			battle.leave()
 		"restart":
 			menu.close()
 			_start_battle(int(_args.get("threads", "0")))
@@ -271,6 +292,11 @@ func _process(_delta: float) -> void:
 		var st := battle.stats()
 		if not _landed and int(st.get("landed", -1)) >= 0:
 			_on_landed(int(st.landed))
+		if not _offered and bool(st.get("won", false)) and not bool(st.defeated) and not menu.visible:
+			_offered = true
+			# A paused battle would never reach the tick these wait for.
+			if not (_args.has("smoke") or _args.has("shot")):
+				menu.open("won")
 	items.refresh(battle)
 	_fog_t += _delta
 	if _fog_t > 0.25:
@@ -405,6 +431,7 @@ func _build_environment() -> void:
 	env.fog_aerial_perspective = 0.35
 	env.fog_depth_begin = 260.0
 	env.fog_depth_end = 1100.0
+	_env = env
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)

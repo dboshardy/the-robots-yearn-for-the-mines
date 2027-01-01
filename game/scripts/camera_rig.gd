@@ -123,7 +123,7 @@ func _pan(d: Vector2) -> void:
 
 func _apply() -> void:
 	# Zoomed out looks further down; zoomed in looks more across.
-	var t := inverse_lerp(min_distance, max_distance, distance)
+	var t := inverse_lerp(min_distance, 560.0, minf(distance, 560.0))
 	var p := clampf(pitch + t * deg_to_rad(12.0), deg_to_rad(25.0), deg_to_rad(85.0))
 	var dir := Vector3(sin(yaw) * cos(p), sin(p), cos(yaw) * cos(p))
 	camera.position = dir * distance
