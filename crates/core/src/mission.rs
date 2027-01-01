@@ -331,6 +331,7 @@ fn set(
                 "first_wave_s" => h.first_wave_s = num(&v)? as f32,
                 "wave_interval_s" => h.wave_interval_s = (num(&v)? as f32).max(1.0),
                 "jitter" => h.jitter = (num(&v)? as f32).min(0.9),
+                "adapt" => h.adapt = num(&v)? != 0.0,
                 "wave_sizes" => match v {
                     Value::List(l) if !l.is_empty() && l.iter().all(|x| *x >= 0.0) => {
                         h.wave_sizes = l.iter().map(|x| *x as u32).collect()

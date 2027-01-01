@@ -228,6 +228,8 @@ func _after_start() -> void:
 	if _args.has("escalate"):
 		var e: PackedStringArray = (_args["escalate"] as String).split(",")
 		battle.set_escalation(float(e[0]), float(e[1]) if e.size() > 1 else 1.5)
+	if _args.has("tactic"):
+		battle.hive_tactic(String(_args.tactic))
 	if _args.has("wave"):
 		battle.wave(int(_args["wave"]))
 	if _args.has("cam"):

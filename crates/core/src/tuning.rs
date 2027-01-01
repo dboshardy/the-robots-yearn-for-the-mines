@@ -80,6 +80,11 @@ pub struct Tuning {
     pub siege: [f32; 3],
     /// Minutes a large drill takes to empty a landing site's vein.
     pub large_drill_minutes: f32,
+    /// Hive tactics (see `tactics`): progress that makes the Hive change
+    /// its attack, and a surge's wave size factor and length in waves.
+    pub adapt_after: f32,
+    pub surge_mult: f32,
+    pub surge_waves: u32,
 }
 
 /// Turret sizes, as `StructKind::turret_size` numbers them.
@@ -123,6 +128,9 @@ impl Tuning {
             miner_level: crate::miners::LEVELS,
             siege: crate::miners::SIEGE,
             large_drill_minutes: crate::economy::LARGE_DRILL_MINUTES,
+            adapt_after: crate::tactics::ADAPT_AFTER,
+            surge_mult: crate::tactics::SURGE_MULT,
+            surge_waves: crate::tactics::SURGE_WAVES,
         }
     }
 
@@ -162,6 +170,14 @@ impl Tuning {
                 m.miners.1
             );
         }
+        s += "# How the Hive answers waves that are beaten back. Each wave adds how far\n";
+        s += "# out it was stopped (1 at its nest, 0 at the Core, shared between the nests);\n";
+        s += "# at `after` the Hive changes direction or surges. A surge multiplies the\n";
+        s += "# size of each nest's next surge_waves waves by surge_size.\n";
+        s += "[adapt]\n";
+        s += &format!("after = {}\n", self.adapt_after);
+        s += &format!("surge_size = {}\n", self.surge_mult);
+        s += &format!("surge_waves = {}\n\n", self.surge_waves);
         s += "# Other miners: lowest and highest level of their bases (0 to 5) at each\n";
         s += "# difficulty, and the share of a light (machine gun), heavy (autocannon,\n";
         s += "# mortar, lance) and energy round's damage their structures take, and yours\n";
@@ -327,6 +343,7 @@ enum Section {
     None,
     Bad,
     Rules,
+    Adapt,
     Map(MapSize),
     Lines,
     Power,
@@ -342,6 +359,7 @@ impl Section {
     fn from(head: &str) -> Section {
         match head.split_once('.') {
             None if head == "rules" => Section::Rules,
+            None if head == "adapt" => Section::Adapt,
             None if head == "lines" => Section::Lines,
             None if head == "power" => Section::Power,
             None if head == "miners" => Section::Miners,
@@ -384,6 +402,12 @@ fn set(t: &mut Tuning, section: Section, key: &str, v: f32) -> Result<(), String
                 }
                 t.large_drill_minutes = v;
             }
+            _ => return Err(unknown()),
+        },
+        Section::Adapt => match key {
+            "after" => t.adapt_after = v,
+            "surge_size" => t.surge_mult = v,
+            "surge_waves" => t.surge_waves = v.round() as u32,
             _ => return Err(unknown()),
         },
         Section::Map(size) => {

@@ -157,6 +157,8 @@ restart; it is not reloaded while playing.
   kind can join with `<kind>_from_wave` and `<kind>_per_drones` (one per
   that many drones in a wave); the first mission adds striders from wave 8
   and colossi from wave 12.
+- `adapt` in `[hive]`: 1 (default) lets waves change direction and surge when
+  they are beaten back, 0 keeps them on the shortest path (the tutorial).
 - `[ascendant]`: the same keys, used when the enemy is the Ascendant.
   Waves count striders, and `<kind>_per_striders` replaces `_per_drones`.
 - `[nest.N]`: x and z of each Hive nest or Ascendant gate (meters from the map center, x east,
@@ -417,6 +419,26 @@ The player's color scheme is unchanged; everything of another miner is orange.
   down 4, limits 0.1-1.5. Easy: 0.5, 2, 0.25-2.5. Normal: 1, 1, 0.5-4.
   Hard: 1.6, 0.5, 0.75-6. Hardest: 2.5, 0.2, 0.9-10. The top-left panel
   shows the multiplier.
+- Hive tactics (`crates/core/src/tactics.rs`; `[adapt]` in the tuning file).
+  The Ascendant use them too. Waves take the shortest path to the Core. Each wave that is over adds
+  1 - score (see Sentry) to a meter, divided by the number of nests: the
+  farther from the Core it was stopped, the more. At `after` (0.4) the Hive
+  responds and the meter starts again, counting only waves launched after
+  the change. Responses alternate:
+  1. Change direction: waves walk through waypoints around the base and turn
+     in from the side with the least fire on the way (60 to 150 degrees from
+     the nests' own direction). After two flanks, the next change goes back
+     to the shortest path. The trickle always takes the shortest path. A
+     wave on a longer way has more than 150 s before it counts as over.
+  2. Surge: each nest's next `surge_waves` (2) waves are `surge_size` (2.5)
+     times as large, on top of the Sentry multiplier.
+  The alert log names each change; the top-left panel shows the attack in
+  use and the meter. Difficulty Off turns tactics off. Console:
+  `tactic direct|flank|surge`.
+- Hive units launched together march as a clump: each keeps its place beside
+  the others, leaders slow to as little as 60% until the rest catch up, and
+  units stop short of or slide around the ones in front. They close up to
+  their own path at rock, structures and near the Core.
 - Fog of war: ground the colony has never seen is dark, ground seen before
   is dim, and only ground in sight now is lit. Hive units outside sight are
   not drawn. Colony units, structures and flares give sight; guns see as
@@ -678,6 +700,7 @@ testgun <kind> [ammo]                 milestone 7 test: one built gun (machine_g
                                       flamethrower, mortar, ...) toward the nearest nest,
                                       never runs dry; ammo: standard, chain, exploding, incendiary
 nextwave <seconds>                    move the next scheduled wave to that many seconds from now
+tactic direct|flank|surge             the Hive changes its attack now
 difficulty <name>                     sentry: off, easiest, easy, normal, hard, hardest
 escalate <minutes> [factor]           spawning grows by factor (1.5) every that many game minutes; 0: off
 stress <count>                        remove all Hive, then wave <count>
@@ -696,7 +719,7 @@ Pass after `--` (or through `ARGS=` in make):
 `--site=N` (land at site N at once), `--debug` (debug mode), `--tutorial` (full guide, tutorial wave settings), `--title` (title menu), `--overlay` (F3 overlay at start),
 `--fortress` (milestone 2 test base), `--pick` (with `--shot`/`--smoke`: stay
 on the site picker; they land at site 1 otherwise),
-`--cam=x,z,distance,yaw_deg`, `--escalate=minutes[,factor]`, `--difficulty=normal`,
+`--cam=x,z,distance,yaw_deg`, `--escalate=minutes[,factor]`, `--difficulty=normal`, `--tactic=direct|flank|surge`,
 `--tuning=PATH` (tuning file other than `game/data/tuning.toml`),
 `--mission=PATH` (mission file other than `game/data/missions/first_mission.toml`),
 `--shot=PATH --ticks=N` (screenshot and quit), `--smoke --ticks=N` (print

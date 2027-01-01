@@ -129,6 +129,13 @@ pub struct Units {
     /// came to the Core, meters (see `sentry`).
     pub wave: Vec<u32>,
     pub nearest: Vec<f32>,
+    /// Hive units (see `tactics`): the group they march with (0: none),
+    /// their place in it (offset from its middle), the route they take (0:
+    /// the shortest path) and the waypoint of it they walk to.
+    pub pack: Vec<u32>,
+    pub lane: Vec<V2>,
+    pub route: Vec<u32>,
+    pub leg: Vec<u8>,
 
     // Id table.
     slot_dense: Vec<u32>,
@@ -193,6 +200,10 @@ impl Units {
         self.surfaced.push(false);
         self.wave.push(0);
         self.nearest.push(f32::INFINITY);
+        self.pack.push(0);
+        self.lane.push(V2::ZERO);
+        self.route.push(0);
+        self.leg.push(0);
         id
     }
 
@@ -294,6 +305,10 @@ impl Units {
         self.surfaced.swap_remove(i);
         self.wave.swap_remove(i);
         self.nearest.swap_remove(i);
+        self.pack.swap_remove(i);
+        self.lane.swap_remove(i);
+        self.route.swap_remove(i);
+        self.leg.swap_remove(i);
         if i != last {
             let moved = self.id[i];
             self.slot_dense[moved.slot as usize] = i as u32;

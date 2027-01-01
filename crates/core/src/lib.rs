@@ -34,6 +34,7 @@ pub mod sentry;
 pub mod snapshot;
 pub mod spawner;
 pub mod structures;
+pub mod tactics;
 pub mod terrain;
 pub mod threats;
 pub mod tick;

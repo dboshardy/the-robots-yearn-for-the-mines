@@ -109,6 +109,13 @@ func on_event(type: int, sub: int, at: Vector3, extra: float) -> void:
 			add("Tunnel opened: %d Hive units" % int(extra), at, C_TUNNEL)
 		12:
 			add("Tunnel collapsed", at, Color(0.5, 1.0, 0.6))
+		16:
+			var text := "%s attack by the shortest path again" % Aliens.name_of(battle)
+			if sub == 1:
+				text = "%s: next waves go around the defenses" % Aliens.name_of(battle)
+			elif sub == 2:
+				text = "%s surge: the next %d waves are larger" % [Aliens.name_of(battle), int(extra)]
+			add(text, at, C_WAVE)
 		17:
 			add("Another miner's base found", at, C_MINER)
 		18:

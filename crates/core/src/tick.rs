@@ -13,6 +13,7 @@ use crate::kinds::Team;
 use crate::math::{angle_diff, hash_unit, turn_toward, V2};
 use crate::miners::{foe_structure, structure_target, ALIENS, PLAYER};
 use crate::structures::{FireOrder, COVER_RADIUS};
+use crate::tactics::lane_dir;
 use crate::terrain::Terrain;
 use crate::units::{Order, UnitId, GUARD_RANGE};
 use crate::upgrades::{Addon, Mods, OBSTACLE_SLOW, WIRE_SLOW};
@@ -68,6 +69,8 @@ struct Steer {
     order: Order,
     /// The unit reached its Move target and took its next waypoint.
     pop_waypoint: bool,
+    /// Waypoint of its route a Hive unit walks to (see `tactics`).
+    leg: u8,
     /// Melee target this tick, if the claws are ready.
     hit: Strike,
     /// A drone within a Warrior's command radius.
@@ -323,6 +326,7 @@ pub fn step(world: &mut World) -> StageTimes {
         let tick = w.tick;
         let claws = WeaponKind::Claws.stats();
         let warriors = w.warrior_positions();
+        let leads = w.pack_leads();
         let warrior_speed = crate::kinds::UnitKind::Warrior.stats().speed;
         (0..u.len())
             .into_par_iter()
@@ -332,6 +336,7 @@ pub fn step(world: &mut World) -> StageTimes {
                 let p = u.pos[i];
                 let mut order = u.order[i];
                 let mut pop_waypoint = false;
+                let mut leg = u.leg[i];
                 let hive = u.team[i] == Team::Hive;
                 let kind = u.kind[i];
                 // Drones whose Warrior died run off in a direction of their own.
@@ -349,10 +354,22 @@ pub fn step(world: &mut World) -> StageTimes {
                         Some((V2::from_angle(a), f32::INFINITY))
                     }
                     Order::Idle if hive => {
+                        // On a way around the base, waypoints come first.
+                        let route = w.tactics.route(u.route[i]);
+                        let mut around = route.and_then(|r| r.leg(leg));
+                        while let Some(f) = around {
+                            let left = f.dist_at(terrain, p);
+                            if !crate::tactics::leg_done(left, u.lane[i]) {
+                                break;
+                            }
+                            leg += 1;
+                            around = route.and_then(|r| r.leg(leg));
+                        }
                         // Breachers head for the nearest wall cell.
                         let breacher = kind == crate::kinds::UnitKind::Breacher;
-                        let (f, to_core) = match (&w.wall_field, breacher) {
-                            (Some(wf), true) => (wf, false),
+                        let (f, to_core): (&FlowField, bool) = match (around, &w.wall_field) {
+                            (Some(f), _) => (f, false),
+                            (None, Some(wf)) if breacher => (wf, false),
                             _ => (&w.core_field, true),
                         };
                         let fd = f.dist_at(terrain, p);
@@ -361,7 +378,7 @@ pub fn step(world: &mut World) -> StageTimes {
                             None
                         } else {
                             let d = if fd > 0.0 && fd < UNREACHABLE {
-                                f.sample(terrain, p)
+                                lane_dir(f, terrain, &w.occupant, p, u.lane[i])
                             } else {
                                 V2::ZERO
                             };
@@ -494,6 +511,8 @@ pub fn step(world: &mut World) -> StageTimes {
                 // Separation, and for drones the nearest Colony unit in
                 // claw reach, in one pass over the neighbors.
                 let mut push = V2::ZERO;
+                // Away from a nest in the way: it never moves aside.
+                let mut nest = V2::ZERO;
                 let ri = stats.radius;
                 let mut engaged = Strike::None;
                 let mut best = f32::MAX;
@@ -535,6 +554,9 @@ pub fn step(world: &mut World) -> StageTimes {
                     // Heavier units are pushed less by lighter ones.
                     let share = rj * rj / (ri * ri + rj * rj);
                     push += dir * ((min - dist) * share);
+                    if u.kind[j].is_nest() {
+                        nest = dir;
+                    }
                 });
 
                 // Claws: the Colony unit found above, else a structure in
@@ -581,6 +603,20 @@ pub fn step(world: &mut World) -> StageTimes {
                     _ => V2::ZERO,
                 };
 
+                // Walk around a nest, all the same way, so two units never
+                // hold each other there.
+                if hive && desired.dot(nest) < 0.0 {
+                    desired = V2::new(-nest.y, nest.x) * desired.len();
+                }
+                // Hive units do not shove into the ones in front: they stop
+                // short or slide around them.
+                if hive && push.len() > SEPARATION_PAD * 0.5 {
+                    let n = push.norm();
+                    let into = desired.dot(n);
+                    if into < 0.0 {
+                        desired += n * -into;
+                    }
+                }
                 desired += push * (1.0 / TICK_DT) * 0.5;
 
                 // Wire and obstacles in front of walls slow the Hive.
@@ -618,6 +654,8 @@ pub fn step(world: &mut World) -> StageTimes {
                 } else {
                     1.0
                 };
+                // Leaders wait for the rest of their pack.
+                let pace = if scattering { pace } else { pace.min(leads[i]) };
                 let desired = desired.clamp_len(stats.speed * pace * slow);
                 let max = stats.speed * 1.25 * slow * pace.min(1.0);
                 let vel = (u.vel[i] + (desired - u.vel[i]) * 0.5).clamp_len(max);
@@ -646,6 +684,7 @@ pub fn step(world: &mut World) -> StageTimes {
                     heading,
                     order,
                     pop_waypoint,
+                    leg,
                     hit,
                     commanded,
                     cooldown,
@@ -708,6 +747,7 @@ pub fn step(world: &mut World) -> StageTimes {
             }
             if u.team[i] == Team::Hive {
                 u.cooldown[i] = s.cooldown;
+                u.leg[i] = s.leg;
             }
         }
     }

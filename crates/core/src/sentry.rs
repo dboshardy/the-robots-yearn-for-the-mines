@@ -110,6 +110,8 @@ struct WaveRecord {
     /// Distance from the Core it launched at.
     spawn_dist: f32,
     launched_tick: u64,
+    /// Ticks added to its timeout for a longer way.
+    extra: u64,
     count: u32,
     gone: u32,
     progress: f32,
@@ -149,11 +151,19 @@ impl Sentry {
             id: self.next_id,
             spawn_dist: spawn_dist.max(1.0),
             launched_tick: tick,
+            extra: 0,
             count: 0,
             gone: 0,
             progress: 0.0,
         });
         self.next_id
+    }
+
+    /// Gives a wave `ticks` more before it counts as over.
+    pub fn extend(&mut self, wave: u32, ticks: u64) {
+        if let Some(r) = self.records.iter_mut().find(|r| r.id == wave) {
+            r.extra += ticks;
+        }
     }
 
     pub fn add_units(&mut self, wave: u32, n: u32) {
@@ -196,7 +206,7 @@ impl World {
         let speed = self.spawner.config.race.lead().stats().speed;
         let mut over = Vec::new();
         for (k, r) in self.sentry.records.iter().enumerate() {
-            let timeout = (wave_timeout(r.spawn_dist, speed) * TICK_HZ as f32) as u64;
+            let timeout = (wave_timeout(r.spawn_dist, speed) * TICK_HZ as f32) as u64 + r.extra;
             if r.gone >= r.count || tick.saturating_sub(r.launched_tick) >= timeout {
                 over.push(k);
             }
@@ -221,6 +231,7 @@ impl World {
             s.mult = react(s.mult, score, s.difficulty.reaction());
             s.last_score = Some(score);
             s.scored += 1;
+            self.wave_scored(r.launched_tick, score);
         }
         self.spawner.sentry_mult = self.sentry.mult;
     }
