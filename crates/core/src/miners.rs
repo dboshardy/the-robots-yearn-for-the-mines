@@ -9,9 +9,10 @@
 //!
 //! A miner lands when the player does, at a site the player did not take,
 //! with a base as far along as its level (see [`World::land_miners`]). Its
-//! drills, plants, depots, crew and guns work like the player's. It defends
-//! its base: it builds nothing new and sends nothing out. When its Core falls,
-//! what is left of the base, its units and its deposits are the player's.
+//! drills, plants, depots, crew and guns work like the player's. What it
+//! builds, mines and attacks from there on is in `foreman`. When its Core
+//! falls, what is left of the base, its units and its deposits are the
+//! player's.
 
 use std::f32::consts::{PI, TAU};
 
@@ -21,7 +22,7 @@ use crate::math::{point_segment, Rng, V2};
 use crate::power::{Power, Tier};
 use crate::structures::{StructKind, Structure};
 use crate::units::{Order, UnitId};
-use crate::upgrades::{Addon, ResearchState};
+use crate::upgrades::{Addon, Research, ResearchState};
 use crate::weapons::{DamageClass, Projectile};
 use crate::world::{Event, World};
 
@@ -37,11 +38,27 @@ pub const LEVELS: [(u8, u8); 6] = [(1, 2), (0, 0), (0, 1), (1, 2), (2, 3), (3, 4
 /// from another miner's guns and units: plate and concrete stop bullets.
 pub const SIEGE: [f32; 3] = [0.25, 1.0, 0.6];
 /// The garrison goes no farther than this from its post, meters.
-const POST_LEASH: f32 = 14.0;
+pub(crate) const POST_LEASH: f32 = 14.0;
 /// Radius of a base's wall, and of the second one at level 5, meters.
 const WALL_R: f32 = 37.0;
 const OUTER_R: f32 = 50.0;
 const WALL_SIDES: usize = 12;
+/// Opening in a closed wall, away from the nests, meters.
+const GATE: f32 = 7.0;
+/// Power a base lands with on top of what it uses: for its first drills.
+const SPARE_MW: f32 = 12.0;
+/// Turn (radians) and step out (meters) from a spot in a ring, in the order
+/// they are tried.
+const RING_TRIES: [(f32, f32); 21] = {
+    let turns = [0.0, 0.12, -0.12, 0.24, -0.24, 0.36, -0.36];
+    let mut out = [(0.0, 0.0); 21];
+    let mut i = 0;
+    while i < 21 {
+        out[i] = (turns[i / 3], -3.0 * (i % 3) as f32);
+        i += 1;
+    }
+    out
+};
 
 /// Marks a target number (`Structure::target`, `FireOrder::Focus`) as a
 /// structure's id; without it the number is a unit's.
@@ -75,6 +92,8 @@ pub struct Base {
     pub found: bool,
     /// Its Core was destroyed.
     pub fallen: bool,
+    /// What it builds, mines and attacks (see `foreman`).
+    pub(crate) foreman: crate::foreman::Foreman,
 }
 
 /// Another miner as the front end sees it.
@@ -98,12 +117,12 @@ pub(crate) struct Mark {
 }
 
 /// Guns aim at these: everything but conveyors and what lies on the ground.
-fn can_be_shot(s: &Structure) -> bool {
+pub(crate) fn can_be_shot(s: &Structure) -> bool {
     s.kind != StructKind::Conveyor && !s.kind.on_ground()
 }
 
 /// The point of a structure nearest to `p`.
-fn nearest_point(s: &Structure, p: V2) -> V2 {
+pub(crate) fn nearest_point(s: &Structure, p: V2) -> V2 {
     if s.kind == StructKind::Wall {
         return s.a.lerp(s.b, point_segment(p, s.a, s.b).1);
     }
@@ -112,6 +131,75 @@ fn nearest_point(s: &Structure, p: V2) -> V2 {
         p.x.clamp(s.pos.x - h, s.pos.x + h),
         p.y.clamp(s.pos.y - h, s.pos.y + h),
     )
+}
+
+/// Guns of a base of `level`, strongest outside: kind, number, distance from
+/// the Core, and the angle of the first from the side the nests are on.
+pub(crate) fn guns(level: u8) -> Vec<(StructKind, usize, f32, f32)> {
+    use StructKind::*;
+    let step = TAU / 12.0;
+    let mut out = match level {
+        0 => vec![(MachineGun, 2, 17.0, 0.0)],
+        1 | 2 => vec![(MachineGun, 6, 28.0, 0.0)],
+        _ => vec![
+            (MachineGun, 3, 28.0, 0.0),
+            (Gatling, 3, 28.0, PI / 3.0),
+            (Flamethrower, 4, 28.0, step * 0.5),
+        ],
+    };
+    if level >= 2 {
+        out.push((Autocannon, 4, 27.0, step * 1.5));
+        out.push((Mortar, 2, 21.0, PI * 0.25));
+    }
+    if level >= 4 {
+        out.push((HeavyCannon, 2, 26.0, step * 2.2));
+        out.push((Lancer, 4, 24.0, step * 0.8));
+        out.push((ArcProjector, 4, 31.0, step * 2.5));
+    }
+    if level >= 5 {
+        out.push((Lancer, 6, 44.0, step * 0.5));
+    }
+    out
+}
+
+/// Corners of the mine fields of a base from level 3.
+pub(crate) fn mine_spots(c: V2, facing: f32) -> [(V2, V2); 4] {
+    let h = V2::new(5.0, 5.0);
+    [0.25, 0.75, 1.25, 1.75].map(|k| {
+        let p = c + V2::from_angle(facing + PI * k) * 44.0;
+        (p - h, p + h)
+    })
+}
+
+/// Walls of a base of `level`: none, two arcs, a ring, two rings. There is a
+/// gate on the side away from the nests.
+pub(crate) fn walls(c: V2, facing: f32, level: u8) -> Vec<(V2, V2)> {
+    let rings: &[f32] = match level {
+        0 => &[],
+        5.. => &[WALL_R, OUTER_R],
+        _ => &[WALL_R],
+    };
+    let step = TAU / WALL_SIDES as f32;
+    let mut out = Vec::new();
+    for &r in rings {
+        for k in 0..WALL_SIDES {
+            let a = facing + step * k as f32;
+            let off = crate::math::angle_diff(a, facing).abs();
+            if level == 1 && off.min(PI - off) > 0.6 {
+                continue;
+            }
+            let end = |s: f32| c + V2::from_angle(a + step * 0.5 * s) * r;
+            let (p, q) = (end(-1.0), end(1.0));
+            if k == WALL_SIDES / 2 {
+                let half = (q - p).norm() * (GATE * 0.5);
+                let mid = p.lerp(q, 0.5);
+                out.extend([(p, mid - half), (mid + half, q)]);
+            } else {
+                out.push((p, q));
+            }
+        }
+    }
+    out
 }
 
 impl World {
@@ -438,49 +526,40 @@ impl World {
                 level,
                 found: false,
                 fallen: false,
+                foreman: Default::default(),
             });
             self.with_side(self.bases.len() as u8, |w| w.build_miner(site, level));
         }
         self.recompute_links();
     }
 
-    /// `n` of a kind, evenly around the Core `r` meters out, the first at
-    /// `from` radians. One that does not fit moves in or along.
+    /// Spots of `n` evenly around the Core `r` meters out, the first at
+    /// `from` radians, and their angles: the even ones first, then others
+    /// beside and inside them for what does not fit.
+    pub(crate) fn ring_spots(&self, n: usize, r: f32, from: f32) -> Vec<(V2, f32)> {
+        let mut out = Vec::new();
+        for (da, dr) in RING_TRIES {
+            for k in 0..n {
+                let a = from + TAU * k as f32 / n as f32 + da;
+                out.push((self.core_pos + V2::from_angle(a) * (r + dr), a));
+            }
+        }
+        out
+    }
+
+    /// `n` of a kind in a ring; one that does not fit moves in or along.
     fn ring(&mut self, kind: StructKind, n: usize, r: f32, from: f32) -> Vec<u32> {
         let c = self.core_pos;
         let mut out = Vec::new();
         for k in 0..n {
             let a = from + TAU * k as f32 / n as f32;
-            let spot = [0.0, 0.12, -0.12, 0.24, -0.24, 0.36, -0.36]
-                .into_iter()
-                .flat_map(|da| [0.0, -3.0, -6.0].map(|dr| (a + da, r + dr)))
-                .find_map(|(a, r)| {
-                    let p = c + V2::from_angle(a) * r;
-                    self.place_built(kind, p, p, a)
-                });
+            let spot = RING_TRIES.iter().find_map(|(da, dr)| {
+                let p = c + V2::from_angle(a + da) * (r + dr);
+                self.place_built(kind, p, p, a + da)
+            });
             out.extend(spot);
         }
         out
-    }
-
-    /// Wall segments of a ring `r` meters out. `arc`: only those within so
-    /// many radians of `facing` or of straight behind it.
-    fn wall_ring(&mut self, r: f32, facing: f32, arc: Option<f32>, addon: Addon) {
-        let c = self.core_pos;
-        let step = TAU / WALL_SIDES as f32;
-        for k in 0..WALL_SIDES {
-            let a = facing + step * k as f32;
-            let off = crate::math::angle_diff(a, facing).abs();
-            if arc.is_some_and(|w| off.min(PI - off) > w) {
-                continue;
-            }
-            let end = |s: f32| c + V2::from_angle(a + step * 0.5 * s) * r;
-            if let Some(id) = self.place_built(StructKind::Wall, end(-1.0), end(1.0), 0.0) {
-                if let Some(Some(s)) = self.structures.get_mut(id as usize) {
-                    s.addon = addon;
-                }
-            }
-        }
     }
 
     /// A miner's base as it stands `level` stages in.
@@ -517,31 +596,7 @@ impl World {
                 }
             }
         }
-        // Guns, strongest outside.
-        let step = TAU / 12.0;
-        let mut guns: Vec<(StructKind, usize, f32, f32)> = Vec::new();
-        match level {
-            0 => guns.push((MachineGun, 2, 17.0, 0.0)),
-            1 | 2 => guns.push((MachineGun, 6, 28.0, 0.0)),
-            _ => {
-                guns.push((MachineGun, 3, 28.0, 0.0));
-                guns.push((Gatling, 3, 28.0, PI / 3.0));
-                guns.push((Flamethrower, 4, 28.0, step * 0.5));
-            }
-        }
-        if level >= 2 {
-            guns.push((Autocannon, 4, 27.0, step * 1.5));
-            guns.push((Mortar, 2, 21.0, PI * 0.25));
-        }
-        if level >= 4 {
-            guns.push((HeavyCannon, 2, 26.0, step * 2.2));
-            guns.push((Lancer, 4, 24.0, step * 0.8));
-            guns.push((ArcProjector, 4, 31.0, step * 2.5));
-        }
-        if level >= 5 {
-            guns.push((Lancer, 6, 44.0, step * 0.5));
-        }
-        for (kind, n, r, from) in guns {
+        for (kind, n, r, from) in guns(level) {
             for id in self.ring(kind, n, r, f + from) {
                 if level < 5 {
                     continue;
@@ -553,37 +608,33 @@ impl World {
         }
         // Mines, then walls.
         if level >= 3 {
-            for k in 0..4 {
-                let p = c + V2::from_angle(f + PI * (0.25 + 0.5 * k as f32)) * 44.0;
-                let h = V2::new(5.0, 5.0);
-                self.place_built(MineField, p - h, p + h, 0.0);
+            for (lo, hi) in mine_spots(c, f) {
+                self.place_built(MineField, lo, hi, 0.0);
             }
         }
-        let addon = if level >= 4 {
-            Addon::Electric
-        } else {
-            Addon::None
-        };
-        match level {
-            0 => {}
-            1 => self.wall_ring(WALL_R, f, Some(0.6), addon),
-            _ => self.wall_ring(WALL_R, f, None, addon),
+        for (a, b) in walls(c, f, level) {
+            let id = self.place_built(Wall, a, b, 0.0);
+            if let Some(Some(s)) = id.map(|id| &mut self.structures[id as usize]) {
+                if level >= 4 {
+                    s.addon = Addon::Electric;
+                }
+            }
         }
-        if level >= 5 {
-            self.wall_ring(OUTER_R, f, None, addon);
+        // Factories behind the Core: for workers, and for the units it has
+        // the robotics to build.
+        self.research.level[Research::Robotics as usize] = crate::foreman::robotics(level);
+        for (kind, from) in [(Factory, 0), (FactoryMedium, 3), (FactoryLarge, 5)] {
+            if level >= from {
+                self.near_core(kind, f + PI);
+            }
         }
         // Reactors last, in what room is left, until they carry it all.
         self.count_power();
-        for k in 0..60 {
-            if self.power.supply >= self.power.used {
+        while self.power.supply < self.power.used + SPARE_MW {
+            if !self.near_core(Reactor, f + PI) {
                 break;
             }
-            let a = f + PI + 0.35 * k as f32;
-            let r = [22.0, 30.0, 26.0, 43.0][k / 18];
-            let p = c + V2::from_angle(a) * r;
-            if self.place_built(Reactor, p, p, f).is_some() {
-                self.count_power();
-            }
+            self.count_power();
         }
         self.power.metered = true;
         self.refresh_mods();
@@ -608,6 +659,28 @@ impl World {
         self.garrison(UnitKind::Scout, scouts, c - side * 24.0, true);
         self.garrison(UnitKind::Walker, walkers, post, true);
         self.garrison(UnitKind::HeavyWalker, heavy, post, true);
+        self.hire_foreman(crew, post, f);
+    }
+
+    /// Puts up a building in the first free place out from the Core, the
+    /// side toward `from` radians first.
+    fn near_core(&mut self, kind: StructKind, from: f32) -> bool {
+        self.core_spots_out(from)
+            .into_iter()
+            .any(|(p, a)| self.place_built(kind, p, p, a).is_some())
+    }
+
+    /// Places for buildings around the Core, nearest first.
+    pub(crate) fn core_spots_out(&self, from: f32) -> Vec<(V2, f32)> {
+        let mut out = Vec::new();
+        for r in [18.0, 22.0, 30.0, 26.0, 43.0, 50.0, 57.0] {
+            for k in 0..18 {
+                let turn = 0.35 * ((k + 1) / 2) as f32;
+                let a = from + if k % 2 == 0 { turn } else { -turn };
+                out.push((self.core_pos + V2::from_angle(a) * r, a));
+            }
+        }
+        out
     }
 
     fn garrison(&mut self, kind: UnitKind, n: u32, at: V2, hold: bool) {

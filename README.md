@@ -80,7 +80,12 @@ rebuild (`crates/core/src/tuning.rs`):
   and the fewest and most other miners of each map size.
 - `[miners]`: lowest and highest base level of other miners at each
   difficulty (`normal_min`, `normal_max` and so on), and the share of a light,
-  heavy and energy round's damage that structures take when miners fight.
+  heavy and energy round's damage that structures take when miners fight;
+  minutes between two new deposits (`expand_minutes`) and two levels
+  (`level_up_minutes`) of another miner's base; minutes until its first raid
+  (`raid_first_minutes`) and between raids (`raid_every_minutes`, 0 for none);
+  units in a raid at level 0 (`raid_units`) and more per level
+  (`raid_units_per_level`).
 - `[lines]`: ore per meter of walls, conveyors and trenches; ore per mine;
   meters of conveyor built per second without a worker
   (`conveyor_build_speed`) and how many times faster conveyors and hubs build
@@ -205,15 +210,35 @@ battle starts from a random seed and a panel at the top lists the errors.
 ## Other miners
 
 `crates/core/src/miners.rs`. Other miners land on free landing sites and have
-their own Core, ore, power and conveyors. They defend and do not attack yet.
+their own Core, ore, power and conveyors. They build, mine and attack
+(`crates/core/src/foreman.rs`) at the player's prices.
 The player's color scheme is unchanged; everything of another miner is orange.
 
 - Level 0 is a Core, a small drill and 2 machine guns. Level 1 adds a large
   drill, a munitions plant, 6 machine guns and short walls; 2 a closed wall,
-  autocannons, mortars and scouts; 3 Gatling guns, flamethrowers, mine fields
+  autocannons, mortars and scouts; 3 a medium factory, Gatling guns, flamethrowers, mine fields
   and walkers; 4 lancers, arc projectors, heavy cannons and electrified
-  walls; 5 a second wall, level 3 guns and heavy walkers. The level comes
-  from the difficulty at landing (`[miners]` in the tuning file).
+  walls; 5 a large factory, a second wall, level 3 guns and heavy walkers.
+  Every base has a small factory, and every wall a gate on the side away from
+  the nests. The level at landing comes from the difficulty (`[miners]` in
+  the tuning file).
+- Rebuilding: what was destroyed is placed again after 20 s, once no armed
+  enemy is within 45 m, if the base has ore. Bots replace dead workers. A base
+  without workers and without a small factory builds nothing.
+- Deposits: every `expand_minutes` a base runs conveyors and hubs to the
+  nearest deposit that nobody mines, and builds a drill and up to 3 guns
+  there (at most 2 + level at a time). It takes one crystal deposit, and none
+  within 70 m of another Core or 50 m of armed enemies.
+- Level: `level_up_minutes` after the last level it starts on the guns, walls
+  and factories of the next, up to 5.
+- Raids: the first after `raid_first_minutes`, then `raid_every_minutes` after
+  the last one ended (each 20% more or less). `raid_units` +
+  `raid_units_per_level` × level units at most, 2 stay home; with less than
+  half of that it waits. 7 of 10 raids go for the nearest base, the others for
+  the one after. The units gather 65 m out, fight units within 26 m, then
+  shoot what the fewest guns cover, structure by structure. They go home below
+  40% of their number, 20% of their rounds, or when their own Core is below
+  half its HP. Level 1 and 2 bases send anti-swarm units, 3 and up walkers.
 - Their structures show once seen and stay shown.
 - Guns and units shoot another miner's units like aliens, and its structures
   when no unit is in range. Right click a structure with units selected to

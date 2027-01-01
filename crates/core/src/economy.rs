@@ -1136,6 +1136,32 @@ impl World {
         })
     }
 
+    /// The part of a line between `end` and the interleaver `hub` that was
+    /// put on it. `link` is what the line meets at `end`; `inbound`: the
+    /// part runs from there to the hub.
+    pub(crate) fn plan_half(
+        &self,
+        hub: u32,
+        end: V2,
+        link: Link,
+        inbound: bool,
+    ) -> Option<BeltPlan> {
+        let node = |id: u32| self.structure(id).map(|s| (s.pos, s.kind));
+        let (at, kind) = node(hub)?;
+        let port = port_point(&self.own_views(), kind, at, end)?;
+        let far = match link {
+            Link::Node(n) => node(n),
+            _ => None,
+        };
+        let (t, k, near) = (&self.terrain, &self.cell_kind, Some((at, kind)));
+        let to = Link::Node(hub);
+        if inbound {
+            belt_segment(t, k, end, port, link, to, far, near).ok()
+        } else {
+            belt_segment(t, k, port, end, to, link, near, far).ok()
+        }
+    }
+
     /// Creates a conveyor from a plan and links it into the network.
     pub(crate) fn add_belt(&mut self, plan: BeltPlan, built: bool) -> u32 {
         let id = self.structures.len() as u32;
@@ -3398,6 +3424,38 @@ mod tests {
             ore(&w, da),
             ore(&w, db)
         );
+    }
+
+    #[test]
+    fn a_route_stays_whole_where_it_crosses_a_conveyor() {
+        for k in 0..8 {
+            let mut w = landed();
+            w.apply(&Command::SetSpawning(false));
+            w.apply(&Command::Debug(true));
+            let at = |x: f32, y: f32| V2::new(x, y);
+            let h1 = at(-12.0, -28.0);
+            let far = at(-12.0, -66.0);
+            put(&mut w, StructKind::Hub, h1, h1);
+            put(&mut w, StructKind::Hub, far, far);
+            put(&mut w, StructKind::Conveyor, V2::ZERO, h1);
+            put(&mut w, StructKind::Conveyor, h1, far);
+            run(&mut w, 0.2);
+            // From the far hub's side across its line to a depot that only
+            // this route joins, at a slant so it turns at both ends.
+            let h2 = at(-30.0, -56.0);
+            put(&mut w, StructKind::Hub, h2, h2);
+            put(&mut w, StructKind::Conveyor, far, h2);
+            let d = at(2.0 + k as f32 * 2.0, -44.0 - k as f32 * 2.0);
+            let Ok(depot) = w.place(StructKind::Depot, d, d, 0.0) else {
+                continue;
+            };
+            run(&mut w, 0.2);
+            let p = w.structure(depot).unwrap().pos;
+            put(&mut w, StructKind::Conveyor, h2, p);
+            run(&mut w, 40.0);
+            assert!(w.on_net(depot), "{k}: cut off");
+            assert!(w.structure(depot).unwrap().eco.ore > 0.0, "{k}: no ore");
+        }
     }
 
     #[test]

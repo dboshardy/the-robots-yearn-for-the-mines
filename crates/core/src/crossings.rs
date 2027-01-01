@@ -81,11 +81,12 @@ impl World {
     }
 
     /// Lays `plan`, joining a crossed conveyor through an
-    /// interleaver when there is room. Returns the new conveyor (the half
-    /// that starts where the plan starts).
-    pub(crate) fn lay_belt(&mut self, plan: BeltPlan) -> u32 {
+    /// interleaver when there is room. Returns the new conveyor: the parts
+    /// at the plan's start and at its end, the same one if it is whole.
+    pub(crate) fn lay_belt(&mut self, plan: BeltPlan) -> (u32, u32) {
         let Some((old, p)) = self.interleave_at(&plan) else {
-            return self.add_belt(plan, false);
+            let id = self.add_belt(plan, false);
+            return (id, id);
         };
         // Take the crossed line out, keeping its items, upgrades and health.
         let o = self.structures[old as usize]
@@ -107,7 +108,8 @@ impl World {
                     let id = self.add_belt(back, true);
                     self.copy_belt(&o, id, 0.0, f32::MAX);
                 }
-                return self.add_belt(plan, false);
+                let id = self.add_belt(plan, false);
+                return (id, id);
             }
         };
         if !self.debug {
@@ -116,29 +118,33 @@ impl World {
         if let Some(h) = self.structures[hub as usize].as_mut() {
             h.finish();
         }
-        let hc = self.structure(hub).map_or(p, |h| h.pos);
-        // The crossed line, in two built halves.
+        // The crossed line, in two built halves, joined to what it was.
+        let (of, ot) = match o.eco.belt.as_ref() {
+            Some(b) => (b.from, b.to),
+            None => (Link::None, Link::None),
+        };
         let mut cut = 0.0;
-        if let Ok(p1) = plan_belt(&self.terrain, &self.cell_kind, &self.own_views(), oa, hc) {
+        if let Some(p1) = self.plan_half(hub, oa, of, true) {
             cut = p1.len;
             let id = self.add_belt(p1, true);
             self.copy_belt(&o, id, 0.0, cut);
         }
-        if let Ok(p2) = plan_belt(&self.terrain, &self.cell_kind, &self.own_views(), hc, ob) {
+        if let Some(p2) = self.plan_half(hub, ob, ot, false) {
             let id = self.add_belt(p2, true);
             let start = o.a.dist(ob) - self.structure(id).map_or(0.0, |s| s.a.dist(s.b));
             self.copy_belt(&o, id, start.max(cut), f32::MAX);
         }
         // The new line, in two halves to build.
-        let (na, nb) = (plan.a, plan.b);
-        let first = plan_belt(&self.terrain, &self.cell_kind, &self.own_views(), na, hc)
+        let first = self
+            .plan_half(hub, plan.a, plan.from, true)
             .map(|p| self.add_belt(p, false));
-        if let Ok(p2) = plan_belt(&self.terrain, &self.cell_kind, &self.own_views(), hc, nb) {
-            self.add_belt(p2, false);
-        }
+        let last = self
+            .plan_half(hub, plan.b, plan.to, false)
+            .map(|p| self.add_belt(p, false));
         self.links_dirty = true;
         self.mods_dirty = true;
-        first.unwrap_or(hub)
+        let first = first.or(last).unwrap_or(hub);
+        (first, last.unwrap_or(first))
     }
 
     /// Gives conveyor `id` the upgrades and health of `o`, and the items `o`

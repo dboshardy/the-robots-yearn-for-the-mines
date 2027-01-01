@@ -121,6 +121,9 @@ func on_event(type: int, sub: int, at: Vector3, extra: float) -> void:
 			add(text, at, C_WAVE)
 		17:
 			add("Another miner's base found", at, C_MINER)
+		19:
+			var n := int(extra)
+			add("Another miner attacks: %d unit%s %s" % [n, "" if n == 1 else "s", _direction(at)], at, C_ATTACK)
 		18:
 			var n := int(extra)
 			add("Another miner's Core destroyed: %d structure%s yours" % [n, " is" if n == 1 else "s are"], at, Color(0.5, 1.0, 0.6))

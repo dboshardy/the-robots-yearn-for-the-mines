@@ -86,6 +86,8 @@ pub enum Event {
     },
     /// The player found another miner's base.
     MinerFound { at: [f32; 3] },
+    /// The player sees a party of `count` units another miner sent at them.
+    MinerRaid { at: [f32; 3], count: u32 },
     /// Another miner's Core fell: what was left of the base, `structures`
     /// of it, is the player's now.
     MinerFallen { at: [f32; 3], structures: u32 },
@@ -850,16 +852,17 @@ impl World {
         if kind == StructKind::Conveyor {
             // Square into every port: up to three chained conveyors.
             let plans = plan_route(&self.terrain, &self.cell_kind, &self.own_views(), a, b)?;
-            let mut last = None;
+            let mut laid: Option<(u32, u32)> = None;
             for mut plan in plans {
-                if let Some(prev) = last {
-                    plan.from = Link::Belt(prev);
+                if let Some((_, end)) = laid {
+                    plan.from = Link::Belt(end);
                 }
-                let id = self.lay_belt(plan);
-                self.clear_trees(id);
-                last = Some(id);
+                let (a, b) = self.lay_belt(plan);
+                self.clear_trees(a);
+                self.clear_trees(b);
+                laid = Some((a, b));
             }
-            return Ok(last.expect("a route has a conveyor"));
+            return Ok(laid.expect("a route has a conveyor").0);
         }
         let id = self.place_site(kind, a, b, yaw)?;
         self.clear_trees(id);
@@ -888,7 +891,7 @@ impl World {
     fn place_site(&mut self, kind: StructKind, a: V2, b: V2, yaw: f32) -> Result<u32, PlaceError> {
         if kind == StructKind::Conveyor {
             let plan = plan_belt(&self.terrain, &self.cell_kind, &self.own_views(), a, b)?;
-            return Ok(self.lay_belt(plan));
+            return Ok(self.lay_belt(plan).0);
         }
         if kind == StructKind::Core && self.core_id.is_some() {
             return Err(PlaceError::Occupied);
