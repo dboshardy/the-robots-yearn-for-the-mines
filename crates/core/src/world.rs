@@ -10,6 +10,7 @@ use crate::grid::Grid;
 use crate::kinds::{Race, Team, UnitKind};
 use crate::map::{Deposit, MapInfo, MapPlan};
 use crate::math::{mix64, Rng, V2};
+use crate::miners::{foe_structure, structure_target, Base, Mark, PLAYER};
 use crate::snapshot::StructView;
 use crate::spawner::{SpawnConfig, Spawner};
 use crate::structures::{
@@ -45,9 +46,11 @@ pub enum Event {
     },
     /// A round landed.
     Impact { weapon: WeaponKind, at: [f32; 3] },
-    /// A unit died; `weapon` is what dealt the last hit.
+    /// A unit died; `weapon` is what dealt the last hit, `side` whose it
+    /// was (see `Units::side`).
     UnitDied {
         kind: crate::kinds::UnitKind,
+        side: u8,
         at: [f32; 3],
         heading: f32,
         weapon: WeaponKind,
@@ -56,6 +59,7 @@ pub enum Event {
     StructureDied {
         id: u32,
         kind: StructKind,
+        side: u8,
         at: [f32; 3],
     },
     /// A drone struck something.
@@ -69,6 +73,11 @@ pub enum Event {
     },
     /// A spawn node launched a wave of `count`.
     WaveLaunched { at: [f32; 3], count: u32 },
+    /// The player found another miner's base.
+    MinerFound { at: [f32; 3] },
+    /// Another miner's Core fell: what was left of the base, `structures`
+    /// of it, is the player's now.
+    MinerFallen { at: [f32; 3], structures: u32 },
     /// A Hive nest fell; `left` nests remain.
     NestDestroyed { at: [f32; 3], left: u32 },
     /// An Ascendant shield took a hit (`down` false) or went down (`down`
@@ -100,6 +109,13 @@ pub enum Event {
 }
 
 pub struct World {
+    /// The side whose Core, store, power and research stand in the fields
+    /// below: the player's, except inside `with_side` (see `miners`).
+    pub side: u8,
+    /// The other miners' bases; side `k` is at `k - 1`.
+    pub bases: Vec<Base>,
+    /// Structures that can be shot by another miner, this tick.
+    pub(crate) marks: Vec<Mark>,
     pub seed: u64,
     pub tick: u64,
     pub units: Units,
@@ -219,13 +235,18 @@ impl World {
     pub fn from_mission(m: &crate::mission::Mission) -> World {
         let t = crate::tuning::get();
         let size = &t.map[m.size as usize];
+        let quota = m.quota.unwrap_or(size.quota);
+        let vein = quota * t.site_vein;
+        let miners = 1 + m.other_miners() as usize;
         let (map, terrain) = MapInfo::generate_plan(
             m.seed,
             &MapPlan {
                 half: size.half(),
                 sites: size.sites,
-                vein: m.quota.unwrap_or(size.quota) * t.site_vein,
-                field_ore: t.field_ore,
+                vein,
+                ore: quota * t.ore_per_miner * miners as f32,
+                miners,
+                field_max: crate::map::field_max(vein),
                 biome: m.biome,
                 craters: m.craters,
                 water: m.water,
@@ -273,6 +294,9 @@ impl World {
         );
         let cells = terrain.n * terrain.n;
         World {
+            side: PLAYER,
+            bases: Vec::new(),
+            marks: Vec::new(),
             bank: Bank {
                 ore: START_ORE,
                 crystals: 0.0,
@@ -434,6 +458,11 @@ impl World {
         if self.settled.is_some() {
             return;
         }
+        if let Some(id) = cmd.structure() {
+            if self.structure(id).is_some_and(|s| s.side != self.side) {
+                return;
+            }
+        }
         match cmd {
             Command::Spawn {
                 kind,
@@ -448,7 +477,7 @@ impl World {
             } => self.order(units, *order, *queue),
             Command::HoldHere { units, leash } => {
                 for id in units {
-                    if let Some(i) = self.units.index_of(*id) {
+                    if let Some(i) = self.own_unit(*id) {
                         self.units.order[i] = Order::Hold {
                             anchor: self.units.pos[i],
                             leash: *leash,
@@ -461,10 +490,13 @@ impl World {
             Command::FocusAt { id, at } => {
                 let u = &self.units;
                 let j = (0..u.len())
-                    .filter(|&j| u.team[j] == Team::Hive && u.pos[j].dist(*at) <= 6.0)
+                    .filter(|&j| u.side[j] != PLAYER && u.pos[j].dist(*at) <= 6.0)
                     .min_by(|&a, &b| u.pos[a].dist2(*at).total_cmp(&u.pos[b].dist2(*at)));
                 if let Some(j) = j {
                     let bits = u.id[j].to_bits();
+                    self.set_fire_order(*id, crate::structures::FireOrder::Focus(bits));
+                } else if let Some(t) = self.foe_structure_near(*at, 6.0) {
+                    let bits = structure_target(t);
                     self.set_fire_order(*id, crate::structures::FireOrder::Focus(bits));
                 }
             }
@@ -519,8 +551,11 @@ impl World {
             Command::KillTeam(team) => {
                 let team = *team;
                 // Nests stay: they fall to weapons only.
-                self.units
-                    .retain(|u, i| u.team[i] != team || u.kind[i].is_nest());
+                self.units.retain(|u, i| {
+                    u.team[i] != team
+                        || u.kind[i].is_nest()
+                        || team == Team::Colony && u.side[i] != PLAYER
+                });
             }
             Command::Place { kind, a, b, yaw } => {
                 let _ = self.place(*kind, *a, *b, *yaw);
@@ -580,16 +615,17 @@ impl World {
     /// disc of slots around the target (nearest unit to the center slot), so
     /// a crowd can arrive instead of shoving over one point.
     fn order(&mut self, ids: &[crate::units::UnitId], order: Order, queue: bool) {
-        let idx: Vec<usize> = ids
-            .iter()
-            .filter_map(|id| self.units.index_of(*id))
-            .collect();
+        let idx: Vec<usize> = ids.iter().filter_map(|id| self.own_unit(*id)).collect();
         // Moves, patrols and guards spread the group over slots around
         // their point.
         let center = match order {
             Order::Move(t) => Some(t),
             Order::Patrol { b, .. } => Some(b),
             Order::Guard { id, .. } => self.structure(id).map(|s| s.pos),
+            Order::Attack { id, .. } => match self.structure(id) {
+                Some(s) if s.side != self.side => Some(s.pos),
+                _ => return,
+            },
             _ => None,
         };
         let targets: Vec<Order> = match center {
@@ -611,7 +647,8 @@ impl World {
                 for (k, &at) in by_dist.iter().enumerate() {
                     slot_of[at] = formation_slot(k, spacing);
                 }
-                // Guards stand around the structure, clear of its footprint.
+                // Guards stand around the structure, clear of its footprint;
+                // attackers a little inside their weapon's range.
                 let ring = match order {
                     Order::Guard { id, .. } => self.structure(id).map_or(0.0, |s| {
                         s.kind.footprint() as f32 * 0.5 * crate::terrain::NAV_CELL + 3.0
@@ -622,6 +659,12 @@ impl World {
                     .into_iter()
                     .zip(&idx)
                     .map(|(o, &i)| {
+                        let ring = match order {
+                            Order::Attack { .. } => self.units.kind[i]
+                                .weapon()
+                                .map_or(12.0, |w| w.stats().range * 0.8),
+                            _ => ring,
+                        };
                         let off = if ring > 0.0 {
                             let d = (self.units.pos[i] - t).norm();
                             let d = if d == V2::ZERO { V2::new(1.0, 0.0) } else { d };
@@ -637,6 +680,7 @@ impl World {
                                 back: false,
                             },
                             Order::Guard { id, .. } => Order::Guard { id, at: p },
+                            Order::Attack { id, .. } => Order::Attack { id, at: p },
                             _ => Order::Move(p),
                         }
                     })
@@ -664,14 +708,18 @@ impl World {
     }
 
     /// Sets a gun's fire order. Fire at spot is for mortars only; a focus
-    /// target must be a live Hive unit.
+    /// target must be a live enemy unit or another miner's structure.
     pub fn set_fire_order(&mut self, id: u32, order: crate::structures::FireOrder) {
         use crate::structures::FireOrder;
         let ok_target = match &order {
-            FireOrder::Focus(bits) => self
-                .units
-                .index_of(crate::units::UnitId::from_bits(*bits))
-                .is_some_and(|j| self.units.team[j] == Team::Hive),
+            FireOrder::Focus(bits) => {
+                self.units
+                    .index_of(crate::units::UnitId::from_bits(*bits))
+                    .is_some_and(|j| self.units.side[j] != PLAYER)
+                    || foe_structure(*bits)
+                        .and_then(|id| self.structure(id))
+                        .is_some_and(|s| s.side != PLAYER)
+            }
             _ => true,
         };
         let Some(Some(st)) = self.structures.get_mut(id as usize) else {
@@ -720,11 +768,17 @@ impl World {
         )
     }
 
-    /// Every structure as the front end sees it.
-    pub fn views(&self) -> Vec<StructView> {
+    /// The structures of the side being stepped, as the front end sees them.
+    pub fn own_views(&self) -> Vec<StructView> {
+        self.views(|s| s.side == self.side)
+    }
+
+    /// The structures `pick` takes, as the front end sees them.
+    pub fn views(&self, pick: impl Fn(&Structure) -> bool) -> Vec<StructView> {
         self.structures
             .iter()
             .flatten()
+            .filter(|s| pick(s))
             .map(|s| {
                 let mut v = StructView::of(s, &self.terrain);
                 v.on_net = self.on_net(s.id);
@@ -744,7 +798,7 @@ impl World {
                 continue;
             }
             if let Some(Some(g)) = self.structures.get_mut(occ as usize - 1) {
-                if g.kind.weapon().is_some() && !g.on_wall {
+                if g.side == self.side && g.kind.weapon().is_some() && !g.on_wall {
                     g.on_wall = true;
                     g.tower = true;
                 }
@@ -758,7 +812,7 @@ impl World {
     pub fn place(&mut self, kind: StructKind, a: V2, b: V2, yaw: f32) -> Result<u32, PlaceError> {
         if kind == StructKind::Conveyor {
             // Square into every port: up to three chained conveyors.
-            let plans = plan_route(&self.terrain, &self.cell_kind, &self.views(), a, b)?;
+            let plans = plan_route(&self.terrain, &self.cell_kind, &self.own_views(), a, b)?;
             let mut last = None;
             for mut plan in plans {
                 if let Some(prev) = last {
@@ -796,13 +850,20 @@ impl World {
 
     fn place_site(&mut self, kind: StructKind, a: V2, b: V2, yaw: f32) -> Result<u32, PlaceError> {
         if kind == StructKind::Conveyor {
-            let plan = plan_belt(&self.terrain, &self.cell_kind, &self.views(), a, b)?;
+            let plan = plan_belt(&self.terrain, &self.cell_kind, &self.own_views(), a, b)?;
             return Ok(self.lay_belt(plan));
         }
         if kind == StructKind::Core && self.core_id.is_some() {
             return Err(PlaceError::Occupied);
         }
         let (center, cells) = self.check_place(kind, a, b)?;
+        // No gun goes onto another miner's wall.
+        for &c in &cells {
+            let occ = self.occupant[c];
+            if occ != 0 && self.structure(occ - 1).is_some_and(|s| s.side != self.side) {
+                return Err(PlaceError::Occupied);
+            }
+        }
         if !self.free_power() {
             if kind.is_generator() && self.site_generator().is_some_and(|g| g != kind) {
                 return Err(PlaceError::WrongSite);
@@ -845,6 +906,7 @@ impl World {
         let (a, b) = if wall { (a, b) } else { (center, center) };
         let pos = if wall { a.lerp(b, 0.5) } else { center };
         let mut s = Structure::new(id, kind, pos, a, b, yaw, cells.clone());
+        s.side = self.side;
         s.on_wall = on_wall;
         if wall {
             s.eco.cost = (a.dist(b) * crate::tuning::get().wall_ore_per_m).ceil();
@@ -902,6 +964,7 @@ impl World {
             0.0
         };
         let mut s = Structure::new(id, kind, center, a, b, face, cells.clone());
+        s.side = self.side;
         if kind == StructKind::Trench {
             s.eco.cost = (a.dist(b) * crate::tuning::get().trench_ore_per_m).ceil();
         } else {
@@ -964,16 +1027,21 @@ impl World {
             self.fields_dirty = true;
         }
         if destroyed {
-            if s.kind != StructKind::Conveyor {
-                self.structures_lost += 1;
+            if s.side == PLAYER {
+                if s.kind != StructKind::Conveyor {
+                    self.structures_lost += 1;
+                }
+                self.report_lost(s.kind, s.pos);
             }
-            self.report_lost(s.kind, s.pos);
-            let y = self.terrain.height_at(s.pos);
-            self.events.push(Event::StructureDied {
-                id,
-                kind: s.kind,
-                at: [s.pos.x, y, s.pos.y],
-            });
+            if s.side == PLAYER || self.fog.visible(s.pos) {
+                let y = self.terrain.height_at(s.pos);
+                self.events.push(Event::StructureDied {
+                    id,
+                    kind: s.kind,
+                    side: s.side,
+                    at: [s.pos.x, y, s.pos.y],
+                });
+            }
         } else {
             self.bank.ore += s.eco.paid * 0.5;
             self.bank.crystals += s.kind.crystal_cost() * 0.5;
@@ -986,14 +1054,16 @@ impl World {
             if destroyed {
                 self.defeated = true;
             }
+        } else if s.kind == StructKind::Core && s.side != PLAYER {
+            self.miner_falls(s.side, s.pos);
         }
     }
 
     /// Links two structures with a built conveyor (starting bases).
-    fn belt_built(&mut self, from: u32, to: u32) -> Option<u32> {
+    pub(crate) fn belt_built(&mut self, from: u32, to: u32) -> Option<u32> {
         let a = self.structure(from)?.pos;
         let b = self.structure(to)?.pos;
-        let plan = plan_belt(&self.terrain, &self.cell_kind, &self.views(), a, b).ok()?;
+        let plan = plan_belt(&self.terrain, &self.cell_kind, &self.own_views(), a, b).ok()?;
         Some(self.add_belt(plan, true))
     }
 
@@ -1008,6 +1078,8 @@ impl World {
             return;
         };
         self.landed = Some(site);
+        let taken = self.pick_miner_sites(site);
+        self.deposits = self.map.share_ore(&taken);
         let c = st.pos;
         let dep = self.deposits[st.deposit].pos;
         let fwd = (self.map.hive_center - c).norm();
@@ -1044,6 +1116,7 @@ impl World {
         }
         self.spawner.start(self.tick);
         self.place_nests();
+        self.land_miners(&taken[1..]);
         self.fields_dirty = true;
     }
 
@@ -1195,6 +1268,10 @@ impl World {
             ));
             let walls: Vec<usize> = (0..self.cell_kind.len())
                 .filter(|&c| self.cell_kind[c] == StructKind::Wall as u8)
+                .filter(|&c| {
+                    let id = self.occupant[c].wrapping_sub(1);
+                    self.structure(id).is_none_or(|s| s.side == PLAYER)
+                })
                 .collect();
             self.wall_field = if walls.is_empty() {
                 None
@@ -1273,11 +1350,12 @@ impl World {
         }
     }
 
-    /// Units of a team, nests not counted.
+    /// Units of a team, nests and other miners' not counted.
     pub fn count_team(&self, team: Team) -> usize {
         let u = &self.units;
         (0..u.len())
             .filter(|&i| u.team[i] == team && !u.kind[i].is_nest())
+            .filter(|&i| team == Team::Hive || u.side[i] == PLAYER)
             .count()
     }
 
@@ -1295,6 +1373,7 @@ impl World {
                 Order::Hold { .. } => 2,
                 Order::Patrol { .. } => 3,
                 Order::Guard { .. } => 4,
+                Order::Attack { .. } => 5,
             };
             for v in [
                 u.id[i].to_bits(),

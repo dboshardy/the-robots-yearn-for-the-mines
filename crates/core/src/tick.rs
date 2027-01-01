@@ -11,6 +11,7 @@ use crate::economy::is_worker;
 use crate::flow::{FlowField, UNREACHABLE};
 use crate::kinds::Team;
 use crate::math::{angle_diff, hash_unit, turn_toward, V2};
+use crate::miners::{foe_structure, structure_target, ALIENS, PLAYER};
 use crate::structures::{FireOrder, COVER_RADIUS};
 use crate::terrain::Terrain;
 use crate::units::{Order, UnitId, GUARD_RANGE};
@@ -116,6 +117,7 @@ fn path_dir(t: &Terrain, field: Option<&FlowField>, p: V2, target: V2) -> V2 {
 #[allow(clippy::too_many_arguments)]
 fn decide_fire(
     w: &World,
+    side: u8,
     weapon: WeaponKind,
     p: V2,
     aim: f32,
@@ -178,11 +180,8 @@ fn decide_fire(
         }
         _ => {}
     }
-    let ok = |j: usize| -> bool {
-        if u.team[j] != Team::Hive {
-            return false;
-        }
-        let d = u.pos[j] - p;
+    let covers = |at: V2| -> bool {
+        let d = at - p;
         let d2 = d.len2();
         if d2 < ws.min_range * ws.min_range || d2 > reach * reach {
             return false;
@@ -195,38 +194,59 @@ fn decide_fire(
         }
         angle_diff(a, arc.0).abs() <= arc.1
     };
+    let ok = |j: usize| -> bool { u.side[j] != side && covers(u.pos[j]) };
+    // The other miners' structures: one it was told to shoot comes before
+    // any unit, the rest after.
+    let told = match *rule {
+        FireOrder::Focus(bits) => foe_structure(bits),
+        _ => None,
+    };
+    let mut hit = told.and_then(|id| {
+        w.mark_point(side, id, p)
+            .filter(|q| covers(*q))
+            .map(|q| (id, q))
+    });
     let mut pick = None;
-    if let FireOrder::Focus(bits) = *rule {
+    if let (FireOrder::Focus(bits), None) = (rule, hit) {
+        let bits = *bits;
         pick = u.index_of(UnitId::from_bits(bits)).filter(|&j| ok(j));
     }
-    if let (None, FireOrder::Cover(pt)) = (pick, rule) {
+    if let (None, None, FireOrder::Cover(pt)) = (hit, pick, rule) {
         // Keep a target that is near the point; else take the one nearest it.
         pick = u
             .index_of(UnitId::from_bits(target))
             .filter(|&j| target != 0 && ok(j) && u.pos[j].dist(*pt) <= COVER_RADIUS)
             .or_else(|| w.grid.nearest(*pt, COVER_RADIUS, &u.pos, ok));
     }
-    if pick.is_none() && target != 0 {
+    if hit.is_none() && pick.is_none() && target != 0 {
         pick = u.index_of(UnitId::from_bits(target)).filter(|&j| ok(j));
     }
-    if pick.is_none() && ws.sweep > 0.0 {
+    if hit.is_none() && pick.is_none() && ws.sweep > 0.0 {
         // Sweep: the next target is the nearest one close to the current
         // aim, so the gun walks across a crowd instead of jumping around.
         pick = w.grid.nearest(p, max_range, &u.pos, |j| {
             ok(j) && angle_diff((u.pos[j] - p).angle(), aim).abs() <= ws.sweep
         });
     }
-    if pick.is_none() {
+    if hit.is_none() && pick.is_none() {
         pick = w.grid.nearest(p, reach, &u.pos, ok);
     }
-    let Some(j) = pick else {
+    if hit.is_none() && pick.is_none() {
+        hit = w.mark_in_range(side, p, foe_structure(target), covers);
+    }
+    // Where it is, how it moves, and its target number.
+    let aimed = match (hit, pick) {
+        (Some((id, at)), _) => Some((at, V2::ZERO, structure_target(id))),
+        (None, Some(j)) => Some((u.pos[j], u.vel[j], u.id[j].to_bits())),
+        _ => None,
+    };
+    let Some((tp, tv, bits)) = aimed else {
         // Nothing to shoot: face the field of fire.
         return match wedge {
             Some((c, _)) => idle(turn_toward(aim, c, ws.turn_rate * TICK_DT)),
             None => idle(aim),
         };
     };
-    let tp = u.pos[j];
     let want = (tp - p).angle();
     let new_aim = turn_toward(aim, want, ws.turn_rate * TICK_DT);
     let mut shot = None;
@@ -235,19 +255,19 @@ fn decide_fire(
         let muzzle = p + V2::from_angle(new_aim) * 1.0;
         let to = if ws.speed == 0.0 {
             // Arcing shell: lead the target, with a little scatter.
-            let lead = tp + u.vel[j] * ws.flight;
-            let s = hash_unit(w.seed, w.tick, u.id[j].to_bits() ^ 0x5eed) * std::f32::consts::TAU;
+            let lead = tp + tv * ws.flight;
+            let s = hash_unit(w.seed, w.tick, bits ^ 0x5eed) * std::f32::consts::TAU;
             lead + V2::from_angle(s) * 1.2
         } else {
             tp
         };
-        shot = Some((muzzle, to, u.id[j].to_bits()));
+        shot = Some((muzzle, to, bits));
         cd += 1.0 / rate;
     }
     Fire {
         aim: new_aim,
         cooldown: cd,
-        target: u.id[j].to_bits(),
+        target: bits,
         shot,
         advance: false,
     }
@@ -414,7 +434,7 @@ pub fn step(world: &mut World) -> StageTimes {
                         }
                         Some(s) => {
                             let threat = grid.nearest(s.pos, GUARD_RANGE, &u.pos, |j| {
-                                j < u.len() && u.team[j] == Team::Hive
+                                j < u.len() && u.side[j] != u.side[i]
                             });
                             let reach = u.kind[i].weapon().map_or(0.0, |wk| wk.stats().range * 0.7);
                             match threat {
@@ -427,6 +447,27 @@ pub fn step(world: &mut World) -> StageTimes {
                                     Some((path_dir(terrain, w.field_for(at), p, at), p.dist(at)))
                                 }
                                 None => None,
+                            }
+                        }
+                    },
+                    Order::Attack { id, at } => match w.mark_point(u.side[i], id, p) {
+                        None => {
+                            order = Order::Hold {
+                                anchor: p,
+                                leash: HOLD_LEASH,
+                            };
+                            None
+                        }
+                        Some(q) => {
+                            let reach = u.kind[i].weapon().map_or(0.0, |k| k.stats().range * 0.9);
+                            let d = p.dist(q);
+                            if d <= reach {
+                                None
+                            } else if p.dist(at) <= ARRIVE {
+                                // Something stood in the way: close in.
+                                Some((path_dir(terrain, None, p, q), d - reach))
+                            } else {
+                                Some((path_dir(terrain, w.field_for(at), p, at), d - reach * 0.9))
                             }
                         }
                     },
@@ -589,10 +630,10 @@ pub fn step(world: &mut World) -> StageTimes {
                     }
                     // Standing Colony units face what they shoot at.
                     _ if !hive && u.target[i] != 0 => {
-                        match u.index_of(UnitId::from_bits(u.target[i])) {
-                            Some(j) => turn_toward(
+                        match w.target_point(u.side[i], u.target[i], p) {
+                            Some(at) => turn_toward(
                                 u.heading[i],
-                                (u.pos[j] - p).angle(),
+                                (at - p).angle(),
                                 stats.turn_rate * TICK_DT,
                             ),
                             None => u.heading[i],
@@ -691,7 +732,7 @@ pub fn step(world: &mut World) -> StageTimes {
 fn combat(world: &mut World, steered: &[Steer]) {
     // Melee strikes, in unit order.
     let mut melee_events = 0;
-    let powered = world.power.share(crate::power::Tier::Defense);
+    let shares = world.defense_shares();
     for (i, s) in steered.iter().enumerate() {
         if s.hit == Strike::None {
             continue;
@@ -722,8 +763,10 @@ fn combat(world: &mut World, steered: &[Steer]) {
             Strike::Structure(id) => {
                 let tick = world.tick;
                 let mut shock = false;
+                let mut side = PLAYER;
                 let mut alert = None;
                 if let Some(Some(st)) = world.structures.get_mut(id as usize) {
+                    side = st.side;
                     let wreck = st.kind == crate::structures::StructKind::Conveyor && !st.eco.built;
                     if !wreck {
                         st.hp -=
@@ -737,7 +780,7 @@ fn combat(world: &mut World, steered: &[Steer]) {
                     }
                     shock = st.addon == Addon::Electric && st.eco.built;
                 }
-                if let Some((kind, p)) = alert {
+                if let (PLAYER, Some((kind, p))) = (side, alert) {
                     let y = world.terrain.height_at(p);
                     world.events.push(Event::UnderAttack {
                         id,
@@ -749,7 +792,7 @@ fn combat(world: &mut World, steered: &[Steer]) {
                 if shock {
                     world.units.hurt(
                         i,
-                        WeaponKind::Shock.stats().damage * powered,
+                        WeaponKind::Shock.stats().damage * shares[side as usize],
                         WeaponKind::Shock,
                     );
                 }
@@ -778,6 +821,7 @@ fn combat(world: &mut World, steered: &[Steer]) {
             .filter(|s| s.kind.weapon().is_some() && s.eco.built)
             .map(|s| Shooter::Structure(s.id)),
     );
+    world.mark_structures();
     let fires: Vec<Fire> = {
         let w = &*world;
         shooters
@@ -791,8 +835,13 @@ fn combat(world: &mut World, steered: &[Steer]) {
                         .magazine()
                         .is_none_or(|_| u.ammo[i] >= unit_ammo_per_shot(weapon));
                     // Units fire in any direction; the aim is not kept.
+                    let rule = match u.order[i] {
+                        Order::Attack { id, .. } => FireOrder::Focus(structure_target(id)),
+                        _ => FireOrder::Free,
+                    };
                     let mut f = decide_fire(
                         w,
+                        u.side[i],
                         weapon,
                         u.pos[i],
                         u.heading[i],
@@ -800,7 +849,7 @@ fn combat(world: &mut World, steered: &[Steer]) {
                         u.target[i],
                         (0.0, std::f32::consts::PI),
                         armed,
-                        &FireOrder::Free,
+                        &rule,
                         Mods {
                             rate: crate::abilities::unit_rate(w, i),
                             ..Mods::default()
@@ -808,10 +857,9 @@ fn combat(world: &mut World, steered: &[Steer]) {
                     );
                     if armed && f.shot.is_none() && f.target != 0 {
                         // Ready and in range: fire without turning.
-                        if let Some(j) = u.index_of(UnitId::from_bits(f.target)) {
+                        if let Some(tp) = w.target_point(u.side[i], f.target, u.pos[i]) {
                             if f.cooldown <= 0.0 {
                                 let ws = weapon.stats();
-                                let tp = u.pos[j];
                                 f.shot = Some((u.pos[i], tp, f.target));
                                 f.cooldown += 1.0 / (ws.rate * crate::abilities::unit_rate(w, i));
                             }
@@ -826,12 +874,13 @@ fn combat(world: &mut World, steered: &[Steer]) {
                     let mut mods = s.mods;
                     // Energy weapons fire as fast as their power allows.
                     if s.kind.powered() {
-                        let share = w.power.share(crate::power::Tier::Defense);
+                        let share = shares[s.side as usize];
                         armed &= share >= crate::power::MIN_SHARE;
                         mods.rate *= share.max(crate::power::MIN_SHARE);
                     }
                     decide_fire(
                         w,
+                        s.side,
                         weapon,
                         s.pos,
                         s.aim,
@@ -848,7 +897,7 @@ fn combat(world: &mut World, steered: &[Steer]) {
     };
     for (sh, f) in shooters.iter().zip(fires) {
         // Where the gun stands, its height above the ground, facing, barrel.
-        let (weapon, gun) = match *sh {
+        let (side, weapon, gun) = match *sh {
             Shooter::Unit(i) => {
                 let u = &mut world.units;
                 u.cooldown[i] = f.cooldown;
@@ -858,9 +907,16 @@ fn combat(world: &mut World, steered: &[Steer]) {
                     u.ammo[i] = (u.ammo[i] - unit_ammo_per_shot(w)).max(0.0);
                 }
                 let gun = (u.pos[i], 0.0, u.heading[i], u.kind[i].barrel());
-                ((w, 1.0, crate::weapons::Ammo::Standard), gun)
+                (u.side[i], (w, 1.0, crate::weapons::Ammo::Standard), gun)
             }
             Shooter::Structure(id) => {
+                let gone = match &world.structures[id as usize] {
+                    Some(s) => match s.fire {
+                        FireOrder::Focus(bits) => world.target_point(s.side, bits, s.pos).is_none(),
+                        _ => false,
+                    },
+                    None => false,
+                };
                 let s = world.structures[id as usize]
                     .as_mut()
                     .expect("listed structure exists");
@@ -872,25 +928,23 @@ fn combat(world: &mut World, steered: &[Steer]) {
                 let rounds = s.rounds_per_shot();
                 if f.shot.is_some() && !world.infinite_ammo {
                     s.eco.mag = (s.eco.mag - rounds).max(0.0);
-                    world.prod.add(crate::economy::P_AMMO_USED, rounds);
+                    if s.side == PLAYER {
+                        world.prod.add(crate::economy::P_AMMO_USED, rounds);
+                    }
                 }
                 match &mut s.fire {
                     FireOrder::Spot { points, next } if f.advance => {
                         *next = (*next + 1) % points.len().max(1);
                     }
                     // A focus target that died: back to free fire.
-                    FireOrder::Focus(bits)
-                        if world.units.index_of(UnitId::from_bits(*bits)).is_none() =>
-                    {
-                        s.fire = FireOrder::Free;
-                    }
+                    FireOrder::Focus(_) if gone => s.fire = FireOrder::Free,
                     _ => {}
                 }
                 let gun = (s.pos, s.base_height(), s.aim, s.barrel());
                 if f.shot.is_some() {
                     s.left_barrel = !s.left_barrel;
                 }
-                ((w, s.mods.damage, s.ammo), gun)
+                (s.side, (w, s.mods.damage, s.ammo), gun)
             }
         };
         let (weapon, dmg, ammo) = weapon;
@@ -926,8 +980,13 @@ fn combat(world: &mut World, steered: &[Steer]) {
                 },
                 from_y: tip[1],
                 to,
-                target: if ws.splash > 0.0 { 0 } else { target },
-                structure: 0,
+                target: if ws.splash > 0.0 || foe_structure(target).is_some() {
+                    0
+                } else {
+                    target
+                },
+                structure: foe_structure(target).map_or(0, |id| id + 1),
+                side,
                 t: 0.0,
                 flight,
                 damage: ws.damage * dmg,
@@ -961,21 +1020,16 @@ fn combat(world: &mut World, steered: &[Steer]) {
         let ws = p.weapon.stats();
         let u = &mut world.units;
         if ws.splash > 0.0 {
-            // Enemy splash hurts the Colony; the Colony's hurts the enemy.
-            let victims = if p.weapon.hostile() {
-                Team::Colony
-            } else {
-                Team::Hive
-            };
+            // Splash hurts every side but the one that fired.
             let mut hit = Vec::new();
             world.grid.for_each_near(p.to, ws.splash + 2.0, |j| {
                 let j = j as usize;
-                if j < u.len() && u.team[j] == victims && u.pos[j].dist(p.to) <= ws.splash {
+                if j < u.len() && u.side[j] != p.side && u.pos[j].dist(p.to) <= ws.splash {
                     hit.push(j);
                 }
             });
             for j in hit {
-                let cover = if victims == Team::Colony {
+                let cover = if world.units.team[j] == Team::Colony {
                     world.cover_at(world.units.pos[j])
                 } else {
                     1.0
@@ -984,16 +1038,12 @@ fn combat(world: &mut World, steered: &[Steer]) {
             }
             // An enemy blast also strikes the structure it was aimed at.
             if p.structure != 0 {
-                if let Some(Some(st)) = world.structures.get_mut(p.structure as usize - 1) {
-                    st.hp -= p.damage / st.mods.armor;
-                }
+                world.strike_structure(&p);
             }
         } else if p.structure != 0 {
             // Checked before the unit target: a shot at a structure carries
             // target 0, which is also the id of the first unit ever spawned.
-            if let Some(Some(st)) = world.structures.get_mut(p.structure as usize - 1) {
-                st.hp -= p.damage / st.mods.armor;
-            }
+            world.strike_structure(&p);
         } else if p.weapon == WeaponKind::Flame {
             world.flame_lands(&p);
         } else if let Some(j) = u.index_of(UnitId::from_bits(p.target)) {
@@ -1038,15 +1088,21 @@ fn combat(world: &mut World, steered: &[Steer]) {
             world.sentry.unit_gone(wave, nearest);
         }
         let (kind, team, weapon) = (u.kind[i], u.team[i], u.last_hit[i]);
-        world.report_death(kind, team, weapon);
-        let u = &world.units;
-        let y = world.terrain.height_at(p);
-        world.events.push(Event::UnitDied {
-            kind: u.kind[i],
-            at: [p.x, y, p.y],
-            heading: u.heading[i],
-            weapon: u.last_hit[i],
-        });
+        let (side, heading) = (u.side[i], u.heading[i]);
+        let other = side != PLAYER && side != ALIENS;
+        if !other {
+            world.report_death(kind, team, weapon);
+        }
+        if !other || world.fog.visible(p) {
+            let y = world.terrain.height_at(p);
+            world.events.push(Event::UnitDied {
+                kind,
+                side,
+                at: [p.x, y, p.y],
+                heading,
+                weapon,
+            });
+        }
         world.units.remove_at(i);
     }
     for p in fallen_warriors {

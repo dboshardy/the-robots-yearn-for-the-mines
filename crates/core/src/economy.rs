@@ -29,6 +29,7 @@ use std::collections::VecDeque;
 use crate::kinds::UnitKind;
 use crate::map::Resource;
 use crate::math::{point_segment, V2};
+use crate::miners::PLAYER;
 use crate::power::Tier;
 use crate::snapshot::StructView;
 use crate::structures::{wall_cells, PlaceError, StructKind, Structure, WALL_MAX, WALL_MIN};
@@ -1156,6 +1157,7 @@ impl World {
             (plan.b - plan.a).angle(),
             plan.cells.clone(),
         );
+        s.side = self.side;
         s.eco.cost = plan.cost;
         s.eco.belt = Some(Box::new(belt));
         if built {
@@ -1270,12 +1272,19 @@ impl World {
                 l.stalled = false;
             }
         }
+        let side = s.side;
         self.links_dirty = true;
-        self.report_lost(StructKind::Conveyor, at);
+        if side != PLAYER && !self.fog.visible(at) {
+            return;
+        }
+        if side == PLAYER {
+            self.report_lost(StructKind::Conveyor, at);
+        }
         let y = self.terrain.height_at(at);
         self.events.push(Event::StructureDied {
             id,
             kind: StructKind::Conveyor,
+            side,
             at: [at.x, y, at.y],
         });
     }
@@ -1313,6 +1322,7 @@ impl World {
         let Some(Some(s)) = self.structures.get_mut(id as usize) else {
             return false;
         };
+        let side = s.side;
         let e = &mut s.eco;
         if !e.built {
             return false;
@@ -1338,11 +1348,11 @@ impl World {
         match s.kind {
             StructKind::Core => match item {
                 Item::Ore => {
-                    self.bank.ore += 1.0;
+                    self.bank_mut(side).ore += 1.0;
                     true
                 }
                 Item::Crystal => {
-                    self.bank.crystals += 1.0;
+                    self.bank_mut(side).crystals += 1.0;
                     true
                 }
                 Item::Ammo => forward(e),
@@ -1421,25 +1431,35 @@ impl World {
         } else if hungry_changed {
             self.recompute_wants();
         }
-        self.power_step();
-        self.construct();
-        self.produce();
+        self.each_side(|w| {
+            w.power_step();
+            w.construct();
+            w.produce();
+        });
         self.move_belts();
         self.emit();
-        self.factories();
-        if self.tick.is_multiple_of(10) {
-            self.resupply();
-            self.refill_units();
+        self.each_side(|w| {
+            w.factories();
+            if w.tick.is_multiple_of(10) {
+                w.resupply();
+                w.refill_units();
+            }
+            w.upgrade_step();
+            if w.tick.is_multiple_of(crate::TICK_HZ as u64) && w.landed.is_some() {
+                w.prod.roll();
+            }
+        });
+        if self.mods_dirty {
+            self.each_side(World::refresh_mods);
+            self.mods_dirty = false;
         }
-        self.upgrade_step();
-
-        if self.tick.is_multiple_of(crate::TICK_HZ as u64) && self.landed.is_some() {
-            self.prod.roll();
+        if self.traps_dirty {
+            self.rebuild_traps();
         }
         if self.links_dirty {
             self.recompute_links();
         }
-        self.statuses();
+        self.each_side(World::statuses);
     }
 
     /// Which structures the conveyor network joins to the Core, by id:
@@ -1461,7 +1481,7 @@ impl World {
             }
         }
         let mut on = vec![false; n];
-        let mut stack: Vec<u32> = self.core_id.into_iter().collect();
+        let mut stack = self.core_ids();
         while let Some(id) = stack.pop() {
             if std::mem::replace(&mut on[id as usize], true) {
                 continue;
@@ -1485,7 +1505,8 @@ impl World {
     /// to the Core grow from a finished end, once a worker starts them.
     fn recompute_growth(&mut self, adj: &[Vec<u32>]) {
         let mut via: Vec<Option<u32>> = vec![None; self.structures.len()];
-        let mut queue: std::collections::VecDeque<u32> = self.core_id.into_iter().collect();
+        let cores = self.core_ids();
+        let mut queue: std::collections::VecDeque<u32> = cores.iter().copied().collect();
         while let Some(id) = queue.pop_front() {
             if !self
                 .structure(id)
@@ -1494,7 +1515,7 @@ impl World {
                 continue;
             }
             for &x in &adj[id as usize] {
-                if via[x as usize].is_none() && Some(x) != self.core_id {
+                if via[x as usize].is_none() && !cores.contains(&x) {
                     via[x as usize] = Some(id);
                     queue.push_back(x);
                 }
@@ -1554,7 +1575,8 @@ impl World {
             // building on it.
             if kind == StructKind::Wall
                 && self.structures.iter().flatten().any(|o| {
-                    o.kind != StructKind::Wall
+                    o.side == self.side
+                        && o.kind != StructKind::Wall
                         && o.kind != StructKind::Conveyor
                         && self.on_net(o.id)
                         && (o.pos.dist(h.a) <= WALL_NODE_JOIN || o.pos.dist(h.b) <= WALL_NODE_JOIN)
@@ -1569,7 +1591,7 @@ impl World {
         self.structures
             .iter()
             .flatten()
-            .filter(|d| d.kind == StructKind::Depot && d.eco.built)
+            .filter(|d| d.side == self.side && d.kind == StructKind::Depot && d.eco.built)
             .filter(|d| d.pos.dist(p) <= DEPOT_REACH)
             .max_by(|a, b| a.eco.ore.total_cmp(&b.eco.ore).then(b.id.cmp(&a.id)))
             .map(|d| Source::Depot(d.id))
@@ -1599,12 +1621,12 @@ impl World {
         let debug = self.debug;
         let mut finished = false;
         let workers: Vec<V2> = (0..self.units.len())
-            .filter(|&i| is_worker(self.units.kind[i]))
+            .filter(|&i| self.my_worker(i))
             .map(|i| self.units.pos[i])
             .collect();
         for id in 0..self.structures.len() as u32 {
             let (kind, pos) = match self.structure(id) {
-                Some(s) if !s.eco.built => (s.kind, s.pos),
+                Some(s) if s.side == self.side && !s.eco.built => (s.kind, s.pos),
                 _ => continue,
             };
             if debug {
@@ -1695,7 +1717,7 @@ impl World {
             .structures
             .iter()
             .flatten()
-            .filter(|d| d.kind == StructKind::Depot && d.eco.built)
+            .filter(|d| d.side == self.side && d.kind == StructKind::Depot && d.eco.built)
             .filter(|d| d.eco.store[Item::Ammo as usize] > 0)
             .map(|d| (d.id, d.pos))
             .collect();
@@ -1705,7 +1727,8 @@ impl World {
                 .structures
                 .iter()
                 .flatten()
-                .filter(|g| g.eco.built && !g.kind.powered() && g.pos.dist(dp) <= DEPOT_REACH)
+                .filter(|g| g.side == self.side && g.eco.built && !g.kind.powered())
+                .filter(|g| g.pos.dist(dp) <= DEPOT_REACH)
                 .filter_map(|g| {
                     let w = g.kind.weapon()?;
                     let fill = g.eco.mag / magazine(w);
@@ -1737,7 +1760,8 @@ impl World {
     pub fn ratios(&self) -> [f32; RATIOS] {
         let mut r = [0.0; RATIOS];
         let powered = self.power.share(Tier::Production);
-        for s in self.structures.iter().flatten().filter(|s| s.eco.built) {
+        let mine = |s: &&Structure| s.side == self.side && s.eco.built;
+        for s in self.structures.iter().flatten().filter(mine) {
             match s.kind {
                 StructKind::DrillLarge | StructKind::DrillSmall | StructKind::CrystalDrill => {
                     let Some(d) = s.eco.deposit.and_then(|d| self.deposits.get(d)) else {
@@ -1776,7 +1800,7 @@ impl World {
             let Some(s) = self.structures[i].as_mut() else {
                 continue;
             };
-            if !s.eco.built {
+            if s.side != self.side || !s.eco.built {
                 continue;
             }
             match s.kind {
@@ -1883,8 +1907,8 @@ impl World {
     /// Nodes put items onto the lines leaving them, round robin.
     fn emit(&mut self) {
         for id in 0..self.structures.len() as u32 {
-            let kind = match self.structure(id) {
-                Some(s) if s.eco.built && s.eco.belt.is_none() => s.kind,
+            let (kind, side) = match self.structure(id) {
+                Some(s) if s.eco.built && s.eco.belt.is_none() => (s.kind, s.side),
                 _ => continue,
             };
             let leaving: Vec<(u32, usize)> = self
@@ -1898,13 +1922,13 @@ impl World {
                     .filter(|&&(_, l)| l == line)
                     .map(|&(c, _)| c)
                     .collect();
-                self.emit_line(id, kind, line, &outs);
+                self.emit_line(id, kind, side, line, &outs);
             }
         }
     }
 
     /// Offers a node's items for one line to the conveyors in `outs`.
-    fn emit_line(&mut self, id: u32, kind: StructKind, line: usize, outs: &[u32]) {
+    fn emit_line(&mut self, id: u32, kind: StructKind, side: u8, line: usize, outs: &[u32]) {
         let n = outs.len();
         // Priority: always offer to the first output first.
         let rr = self
@@ -1932,7 +1956,7 @@ impl World {
             let from_bank = pick.is_none()
                 && kind == StructKind::Core
                 && wants & draws & ORE != 0
-                && self.bank.ore >= 1.0;
+                && self.bank_mut(side).ore >= 1.0;
             if from_bank {
                 pick = Some(Item::Ore);
             }
@@ -1940,7 +1964,7 @@ impl World {
                 continue;
             };
             if from_bank {
-                self.bank.ore -= 1.0;
+                self.bank_mut(side).ore -= 1.0;
             } else if let Some(e) = self.eco_mut(id) {
                 e.out[item as usize] -= 1;
             }
@@ -1958,7 +1982,10 @@ impl World {
         let powered = self.power.share(Tier::Production);
         let mut spawns: Vec<(UnitKind, V2, f32)> = Vec::new();
         for s in self.structures.iter_mut().flatten() {
-            if s.kind.builds().is_empty() || !s.eco.built || s.eco.queue.is_empty() {
+            if s.side != self.side || s.kind.builds().is_empty() {
+                continue;
+            }
+            if !s.eco.built || s.eco.queue.is_empty() {
                 continue;
             }
             let (ore, crystals, secs) = s.eco.queue[0].build_cost();
@@ -1984,6 +2011,9 @@ impl World {
         for (kind, p, h) in spawns {
             let p = self.open_point(p);
             self.units.spawn(kind, p, h);
+            if let Some(s) = self.units.side.last_mut() {
+                *s = self.side;
+            }
         }
     }
 
@@ -1995,7 +2025,7 @@ impl World {
             .structures
             .iter()
             .flatten()
-            .filter(|d| d.kind == StructKind::Depot && d.eco.built)
+            .filter(|d| d.side == self.side && d.kind == StructKind::Depot && d.eco.built)
             .filter(|d| d.eco.store[Item::Ammo as usize] > 0)
             .map(|d| d.pos)
             .collect();
@@ -2009,6 +2039,9 @@ impl World {
             })
             .collect();
         for s in self.structures.iter_mut().flatten() {
+            if s.side != self.side {
+                continue;
+            }
             let carried = leaving[s.id as usize];
             let full = |item: Item| {
                 if carried & item.bit() == 0 {
@@ -2125,6 +2158,7 @@ impl World {
             .structures
             .iter()
             .flatten()
+            .filter(|s| s.side == self.side)
             .filter(|s| s.kind == StructKind::Core || s.kind == StructKind::Depot)
             .map(|s| {
                 let r = if s.kind == StructKind::Core {
@@ -2139,7 +2173,7 @@ impl World {
             let mut building = false;
             let mut short = false;
             for s in self.structures.iter().flatten() {
-                if s.pos.dist(at) > r {
+                if s.side != self.side || s.pos.dist(at) > r {
                     continue;
                 }
                 if !s.eco.built {
@@ -2193,11 +2227,15 @@ impl World {
     /// Serial worker logic before steering: crew flee, jobs are handed
     /// out, and workers at their spot deliver kits and repair.
     pub fn workers_step(&mut self) {
+        self.each_side(World::side_workers);
+    }
+
+    fn side_workers(&mut self) {
         let tick = self.tick;
         // Drop claims whose worker died or moved on.
         let mut claims: Vec<(u32, u64)> = Vec::new();
         for s in self.structures.iter().flatten() {
-            if s.eco.claimed != 0 {
+            if s.side == self.side && s.eco.claimed != 0 {
                 claims.push((s.id, s.eco.claimed));
             }
         }
@@ -2213,17 +2251,17 @@ impl World {
             }
         }
 
-        // Crew run for the Core when the Hive is close.
+        // Crew run for the Core when an enemy is close.
         if tick.is_multiple_of(5) {
             let core = self.core_id.map(|_| self.core_pos);
             for i in 0..self.units.len() {
-                if self.units.kind[i] != UnitKind::Crew {
+                if self.units.side[i] != self.side || self.units.kind[i] != UnitKind::Crew {
                     continue;
                 }
                 let p = self.units.pos[i];
                 let u = &self.units;
                 let near = self.grid.nearest(p, FLEE_RANGE, &u.pos, |j| {
-                    j < u.len() && u.team[j] == crate::kinds::Team::Hive
+                    j < u.len() && u.side[j] != self.side && u.armed(j)
                 });
                 if near.is_some() {
                     if let Some(c) = core {
@@ -2242,7 +2280,7 @@ impl World {
         let debug = self.debug;
         for i in 0..self.units.len() {
             let job = self.units.job[i];
-            if job == 0 || self.units.order[i] != Order::Idle {
+            if job == 0 || self.units.side[i] != self.side || self.units.order[i] != Order::Idle {
                 continue;
             }
             let id = job - 1;
@@ -2308,7 +2346,7 @@ impl World {
         }
         let mut jobs: Vec<(u8, u32)> = Vec::new();
         for s in self.structures.iter().flatten() {
-            if s.eco.claimed != 0 {
+            if s.side != self.side || s.eco.claimed != 0 {
                 continue;
             }
             let belt = s.kind == StructKind::Conveyor;
@@ -2339,7 +2377,7 @@ impl World {
                 let quiet = self
                     .grid
                     .nearest(s.pos, 15.0, &u.pos, |j| {
-                        j < u.len() && u.team[j] == crate::kinds::Team::Hive
+                        j < u.len() && u.side[j] != self.side
                     })
                     .is_none();
                 if quiet && (debug || self.source_for(s.kind, s.pos).is_some()) {
@@ -2353,9 +2391,7 @@ impl World {
         jobs.sort_unstable();
         let mut free: Vec<usize> = (0..self.units.len())
             .filter(|&i| {
-                is_worker(self.units.kind[i])
-                    && self.units.job[i] == 0
-                    && self.units.order[i] == Order::Idle
+                self.my_worker(i) && self.units.job[i] == 0 && self.units.order[i] == Order::Idle
             })
             .collect();
         // Workers helping a conveyor or hub that builds on its own leave it
@@ -2364,7 +2400,7 @@ impl World {
             .filter(|&i| {
                 let job = self.units.job[i];
                 job != 0
-                    && is_worker(self.units.kind[i])
+                    && self.my_worker(i)
                     && self.structure(job - 1).is_some_and(|s| {
                         is_network(s.kind) && !s.eco.built && !s.eco.wreck && self.on_net(s.id)
                     })
@@ -2404,6 +2440,11 @@ impl World {
         }
     }
 
+    /// Whether unit `i` is a worker of the side being stepped.
+    fn my_worker(&self, i: usize) -> bool {
+        self.units.side[i] == self.side && is_worker(self.units.kind[i])
+    }
+
     /// Queue a unit at a factory. Combat units need their combat robotics
     /// level first (except in debug mode).
     pub fn queue_unit(&mut self, factory: u32, kind: UnitKind) {
@@ -2438,6 +2479,7 @@ impl World {
         self.structures
             .iter()
             .flatten()
+            .filter(|s| s.side == self.side)
             .filter_map(|s| s.kind.weapon().map(|w| (s.eco.mag, magazine(w))))
             .fold((0.0, 0.0), |(a, b), (m, c)| (a + m, b + c))
     }

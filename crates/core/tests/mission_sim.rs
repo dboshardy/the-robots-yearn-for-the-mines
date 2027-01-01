@@ -1,6 +1,7 @@
 //! Plays the first mission headless at full speed, no rendering: about
 //! 20 minutes of game time in about 10 s (release build).
 //! `make mission-sim` runs these (they are ignored by `cargo test`).
+use game_core::miners::PLAYER;
 use game_core::mission;
 use game_core::tick::step;
 use game_core::world::World;
@@ -97,7 +98,7 @@ fn first_mission_with_a_gun_line_holds_longer() {
         .structures
         .iter()
         .flatten()
-        .filter(|s| s.kind == StructKind::MachineGun && s.eco.built)
+        .filter(|s| s.side == PLAYER && s.kind == StructKind::MachineGun && s.eco.built)
         .count();
     eprintln!("machine guns built: {built}, ore {:.0}", w.bank.ore);
     assert_eq!(built, 10);

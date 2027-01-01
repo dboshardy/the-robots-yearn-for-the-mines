@@ -51,13 +51,13 @@ impl World {
         }
     }
 
-    /// Hive units within `r` meters of `p`, nearest first.
-    fn hive_near(&self, p: crate::math::V2, r: f32) -> Vec<usize> {
+    /// Units `side` fights within `r` meters of `p`, nearest first.
+    fn foes_near(&self, side: u8, p: crate::math::V2, r: f32) -> Vec<usize> {
         let u = &self.units;
         let mut out = Vec::new();
         self.grid.for_each_near(p, r + 1.0, |j| {
             let j = j as usize;
-            if j < u.len() && u.team[j] == Team::Hive && u.pos[j].dist(p) <= r {
+            if j < u.len() && u.side[j] != side && u.pos[j].dist(p) <= r {
                 out.push(j);
             }
         });
@@ -70,7 +70,7 @@ impl World {
         out
     }
 
-    /// A Colony round reaching Hive unit `j`, with its ammunition.
+    /// A round of a miner's reaching unit `j`, with its ammunition.
     pub(crate) fn round_lands(&mut self, j: usize, p: &Projectile) {
         let at = self.units.pos[j];
         match p.ammo {
@@ -80,7 +80,7 @@ impl World {
                 // On through the next ones behind it.
                 let dir = (p.to - p.from).norm();
                 let behind: Vec<usize> = self
-                    .hive_near(at, CHAIN_REACH)
+                    .foes_near(p.side, at, CHAIN_REACH)
                     .into_iter()
                     .filter(|&k| k != j && (self.units.pos[k] - at).dot(dir) > 0.0)
                     .take(CHAIN_EXTRA)
@@ -91,7 +91,7 @@ impl World {
             }
             Ammo::Exploding => {
                 let r = WeaponKind::Blast.stats().splash;
-                for k in self.hive_near(at, r) {
+                for k in self.foes_near(p.side, at, r) {
                     let share = if k == j { BLAST_HIT } else { BLAST_AROUND };
                     self.units.hurt(k, p.damage * share, WeaponKind::Blast);
                 }
@@ -103,7 +103,7 @@ impl World {
             }
             Ammo::Incendiary => {
                 self.units.hurt(j, p.damage * INCENDIARY_HIT, p.weapon);
-                for k in self.hive_near(at, INCENDIARY_RADIUS) {
+                for k in self.foes_near(p.side, at, INCENDIARY_RADIUS) {
                     self.ignite(k);
                 }
             }
@@ -122,7 +122,7 @@ impl World {
         self.grid.for_each_near(mid, reach + 1.0, |j| {
             let j = j as usize;
             if j < u.len()
-                && u.team[j] == Team::Hive
+                && u.side[j] != p.side
                 && point_segment(u.pos[j], p.from, end).0 <= FLAME_WIDTH + u.kind[j].stats().radius
             {
                 hit.push(j);
@@ -266,6 +266,7 @@ mod tests {
             to: w.units.pos[0],
             target: w.units.id[0].to_bits(),
             structure: 0,
+            side: crate::miners::PLAYER,
             t: 0.0,
             flight: 0.1,
             damage: 40.0,
@@ -321,6 +322,7 @@ mod tests {
             to: V2::new(10.0, 0.0),
             target: 0,
             structure: 0,
+            side: crate::miners::PLAYER,
             t: 0.0,
             flight: 0.1,
             damage: 5.0,

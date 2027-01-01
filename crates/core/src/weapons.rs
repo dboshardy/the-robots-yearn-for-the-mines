@@ -642,8 +642,10 @@ pub struct Projectile {
     pub to: V2,
     /// Struck unit (id bits), for direct-hit weapons. 0: none.
     pub target: u64,
-    /// Struck structure id + 1 (Hive spit). 0: none.
+    /// Struck structure id + 1. 0: none.
     pub structure: u32,
+    /// Who fired it (see `Units::side`). It never hurts its own side.
+    pub side: u8,
     /// Seconds in flight so far, and in total.
     pub t: f32,
     pub flight: f32,

@@ -11,7 +11,14 @@ global uniform float tick_alpha;
 #include "res://shaders/walk.gdshaderinc"
 // Hits taken per wound size (small, medium, large), 0 to 7 each.
 varying flat vec3 v_wounds;
+// 1 on another miner's unit.
+varying flat float v_other;
+#else
+// 1 on another miner's structures.
+uniform float other_miner : hint_range(0.0, 1.0) = 0.0;
 #endif
+// Paint color of the other miners (StructureLayer.OTHER).
+const vec3 OTHER_PAINT = vec3(1.0, 0.26, 0.01);
 varying vec3 v_albedo;
 varying vec3 v_local;
 varying float v_metal;
@@ -45,6 +52,9 @@ void vertex() {
 	v_local = VERTEX;
 #ifdef UNIT_INTERP
 	float w = floor(INSTANCE_CUSTOM.z + 0.5);
+	// 512 and up: another miner's (see snapshot::OTHER_MINER).
+	v_other = step(512.0, w);
+	w = mod(w, 512.0);
 	v_wounds = vec3(mod(w, 8.0), mod(floor(w / 8.0), 8.0), floor(w / 64.0));
 #endif
 #ifdef FX
@@ -97,6 +107,14 @@ void fragment() {
 	vec3 glow = mix(vec3(0.55, 0.06, 0.0), vec3(1.0, 0.62, 0.15), heat);
 	EMISSION = glow * smoothstep(0.15, 1.0, heat) * 2.5;
 #endif
+	// Another miner's paint: its color at the brightness of the original.
+#ifdef UNIT_INTERP
+	float other = v_other;
+#else
+	float other = other_miner;
+#endif
+	float light = dot(ALBEDO, vec3(0.3, 0.6, 0.1));
+	ALBEDO = mix(ALBEDO, OTHER_PAINT * (0.25 + light * 1.1), other * 0.7);
 	// Paint mottling, and dust and grime toward the ground.
 	float m = value_noise(v_local * 2.3) * 0.6 + value_noise(v_local * 7.0) * 0.4;
 	ALBEDO *= 0.88 + 0.22 * m;

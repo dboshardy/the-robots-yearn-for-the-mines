@@ -33,6 +33,7 @@ const STRUCT_NAMES := {
 	"lancer": "Lancer", "arc_projector": "Arc projector", "heavy_cannon": "Heavy cannon",
 	"gatling": "Gatling gun", "flamethrower": "Flamethrower",
 }
+const C_MINER := StructureLayer.OTHER
 const C_TUNNEL := Color(1.0, 0.3, 0.2)
 
 var battle: Battle
@@ -108,6 +109,11 @@ func on_event(type: int, sub: int, at: Vector3, extra: float) -> void:
 			add("Tunnel opened: %d Hive units" % int(extra), at, C_TUNNEL)
 		12:
 			add("Tunnel collapsed", at, Color(0.5, 1.0, 0.6))
+		17:
+			add("Another miner's base found", at, C_MINER)
+		18:
+			var n := int(extra)
+			add("Another miner's Core destroyed: %d structure%s yours" % [n, " is" if n == 1 else "s are"], at, Color(0.5, 1.0, 0.6))
 		13:
 			var left := int(extra)
 			var what := Aliens.full_nest(battle)

@@ -107,6 +107,9 @@ pub struct MapInfo {
     /// Ore in each landing site's vein when the map was made. A large drill
     /// at richness 1 is paced to empty this much (`economy::drill_rate`).
     pub vein: f32,
+    /// Ore in all deposits together (see [`MapInfo::share_ore`]); 0: what
+    /// the deposits say (test maps).
+    pub ore: f32,
 }
 
 /// Map size, as a mission file names it. Each has its `[map.*]` section in
@@ -129,6 +132,8 @@ pub struct SizeStats {
     pub sites: usize,
     /// Ore the landlord takes, unless the mission file says.
     pub quota: f32,
+    /// Fewest and most other miners on it; the seed picks.
+    pub miners: (u32, u32),
 }
 
 /// Limits on a map's width, meters, and on its landing sites (one number
@@ -159,29 +164,43 @@ impl MapSize {
     }
 
     pub const fn default_stats(self) -> SizeStats {
-        let (width, sites, quota) = match self {
-            MapSize::Small => (512.0, 4, 10_000.0),
-            MapSize::Medium => (768.0, 5, 15_000.0),
-            MapSize::Large => (1024.0, 6, 20_000.0),
+        let (width, sites, quota, miners) = match self {
+            MapSize::Small => (512.0, 4, 10_000.0, (0, 1)),
+            MapSize::Medium => (768.0, 5, 15_000.0, (0, 2)),
+            MapSize::Large => (1024.0, 6, 20_000.0, (1, 2)),
         };
         SizeStats {
             width,
             sites,
             quota,
+            miners,
         }
     }
 }
 
-/// Ore in each landing site's vein, as a share of the quota: the rest has to
-/// come from deposits between the bases.
+/// Ore in the vein of each landing site a miner takes, as a share of the
+/// quota: the rest has to come from the other deposits.
 pub const SITE_VEIN: f32 = 0.6;
-/// Ore in each deposit between the bases.
-pub const FIELD_ORE: f32 = 15_000.0;
+/// Ore in all deposits of a map together, in quotas per miner on it (the
+/// player counts as one).
+pub const ORE_PER_MINER: f32 = 3.0;
+/// Most minutes one large drill at full power may need to empty a deposit:
+/// a map gets more deposits rather than larger ones.
+pub const DEPOSIT_MINUTES: f32 = 30.0;
+/// Drill output factor on deposits between the bases.
+pub const FIELD_RICHNESS: f32 = 0.8;
 /// Ore, crystal deposits and ridges on a map of `MapSize::Small`'s area;
 /// larger maps get more in proportion.
 const FIELDS: f32 = 7.0;
 const CRYSTALS: f32 = 3.0;
 const RIDGES: f32 = 6.0;
+
+/// Ore one large drill takes out of a deposit between the bases in
+/// `deposit_minutes` (tuning file), on a map with these site veins.
+pub fn field_max(vein: f32) -> f32 {
+    let rate = crate::economy::drill_rate(StructKind::DrillLarge, vein);
+    rate * FIELD_RICHNESS * crate::tuning::get().deposit_minutes * 60.0
+}
 
 /// What a map is generated from, besides its seed.
 #[derive(Clone, Debug)]
@@ -190,8 +209,12 @@ pub struct MapPlan {
     pub sites: usize,
     /// Ore in each landing site's vein.
     pub vein: f32,
-    /// Ore in each deposit between the bases.
-    pub field_ore: f32,
+    /// Ore in all deposits together.
+    pub ore: f32,
+    /// Miners that will land, the player included.
+    pub miners: usize,
+    /// Most ore in a deposit no miner lands at.
+    pub field_max: f32,
     /// `None`: from the seed.
     pub biome: Option<Biome>,
     /// `None`: the biome's default.
@@ -225,7 +248,9 @@ impl MapInfo {
                 half,
                 sites: small.sites,
                 vein: small.quota * SITE_VEIN,
-                field_ore: FIELD_ORE,
+                ore: small.quota * ORE_PER_MINER,
+                miners: 1,
+                field_max: field_max(small.quota * SITE_VEIN),
                 biome,
                 craters,
                 water,
@@ -238,7 +263,9 @@ impl MapInfo {
             half,
             sites: site_count,
             vein,
-            field_ore,
+            ore,
+            miners,
+            field_max,
             biome,
             craters,
             water,
@@ -381,8 +408,9 @@ impl MapInfo {
                             kind: Resource::Ore,
                             pos: q,
                             radius: 6.0,
-                            amount: 12_000.0,
-                            richness: 0.8,
+                            // Set by `share_ore`.
+                            amount: 0.0,
+                            richness: FIELD_RICHNESS,
                         });
                         plan.clear.push((q, 12.0));
                     }
@@ -415,14 +443,19 @@ impl MapInfo {
             }
             None
         };
-        for _ in 0..per_area(FIELDS) {
+        // Enough of them that none holds more than `field_max`.
+        let rest = (ore - miners as f32 * vein).max(0.0);
+        let free = deposits.iter().filter(|d| d.kind == Resource::Ore).count();
+        let need = (rest / field_max.max(1.0)).ceil() as usize;
+        let extra = need.saturating_sub(free.saturating_sub(miners)) as u32;
+        for _ in 0..per_area(FIELDS).max(extra) {
             if let Some(q) = place_free(&mut rng, 75.0, &deposits) {
                 deposits.push(Deposit {
                     kind: Resource::Ore,
                     pos: q,
                     radius: 6.0,
-                    amount: field_ore,
-                    richness: 0.8,
+                    amount: 0.0,
+                    richness: FIELD_RICHNESS,
                 });
                 plan.clear.push((q, 12.0));
             }
@@ -476,18 +509,44 @@ impl MapInfo {
                 .filter(|(i, d)| *i != own && d.kind == Resource::Ore && d.pos.dist(s.pos) < 130.0)
                 .count() as u32;
         }
-        (
-            MapInfo {
-                sites,
-                deposits,
-                hive_center,
-                hive_radius,
-                biome,
-                craters,
-                vein,
-            },
-            terrain,
-        )
+        let mut map = MapInfo {
+            sites,
+            deposits,
+            hive_center,
+            hive_radius,
+            biome,
+            craters,
+            vein,
+            ore,
+        };
+        // Until someone lands, as if the first sites were taken.
+        let taken: Vec<usize> = (0..miners.min(map.sites.len())).collect();
+        map.deposits = map.share_ore(&taken);
+        (map, terrain)
+    }
+
+    /// The deposits once miners hold the sites in `taken`: the vein at each
+    /// of those, and every other ore deposit an equal share of what is left
+    /// of the map's ore.
+    pub fn share_ore(&self, taken: &[usize]) -> Vec<Deposit> {
+        let mut out = self.deposits.clone();
+        if self.ore <= 0.0 {
+            return out;
+        }
+        let veins: Vec<usize> = taken
+            .iter()
+            .filter_map(|&s| self.sites.get(s))
+            .map(|s| s.deposit)
+            .collect();
+        let others = out.iter().filter(|d| d.kind == Resource::Ore).count() - veins.len();
+        let left = (self.ore - veins.len() as f32 * self.vein).max(0.0);
+        let share = (left / others.max(1) as f32).floor();
+        for (i, d) in out.iter_mut().enumerate() {
+            if d.kind == Resource::Ore {
+                d.amount = if veins.contains(&i) { self.vein } else { share };
+            }
+        }
+        out
     }
 
     /// One site at `core` on open ground, its deposit 24 m east, and the
@@ -516,6 +575,7 @@ impl MapInfo {
             biome: Biome::Cratered,
             craters: Craters::None,
             vein: MapSize::Small.default_stats().quota * SITE_VEIN,
+            ore: 0.0,
         }
     }
 
