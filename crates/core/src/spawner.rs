@@ -128,10 +128,10 @@ pub struct SpawnNode {
 }
 
 impl SpawnNode {
-    /// Multiplier a surge puts on this node's next wave.
-    fn surge(&self) -> f32 {
+    /// Multiplier a surge of `size` puts on this node's next wave.
+    fn surge(&self, size: f32) -> f32 {
         if self.surge_waves > 0 {
-            crate::tuning::get().surge_mult
+            size
         } else {
             1.0
         }
@@ -152,6 +152,10 @@ pub struct Spawner {
     pub plan: Option<crate::waves::WavePlan>,
     /// Sentry multiplier on wave sizes (see `sentry`).
     pub sentry_mult: f32,
+    /// Size factor of a surge's waves, and the tick the last of them
+    /// launched at (see `tactics`).
+    pub surge_size: f32,
+    pub last_surge: Option<u64>,
     rng: Rng,
 }
 
@@ -194,6 +198,8 @@ impl Spawner {
             active_ticks: 0,
             plan: None,
             sentry_mult: 1.0,
+            surge_size: 1.0,
+            last_surge: None,
             rng,
         }
     }
@@ -231,8 +237,11 @@ impl Spawner {
                 out.push((n.kind, n.pos, k as u32, TRICKLE_SPREAD));
             }
             if tick >= n.next_wave {
-                let mult = self.sentry_mult * n.surge();
-                n.surge_waves = n.surge_waves.saturating_sub(1);
+                let mult = self.sentry_mult * n.surge(self.surge_size);
+                if n.surge_waves > 0 {
+                    n.surge_waves -= 1;
+                    self.last_surge = Some(tick);
+                }
                 let mut total = 0;
                 if let Some(plan) = &self.plan {
                     let secs = self.active_ticks as f32 / TICK_HZ as f32;
@@ -307,7 +316,7 @@ impl Spawner {
     /// Size of a node's next wave, with escalation: units, or supply when
     /// a wave plan is set. `tick` is now.
     pub fn next_size(&self, node: &SpawnNode, tick: u64) -> u32 {
-        let mult = self.sentry_mult * node.surge();
+        let mult = self.sentry_mult * node.surge(self.surge_size);
         match &self.plan {
             Some(plan) => {
                 let wait = node.next_wave.saturating_sub(tick) as f32 / TICK_HZ as f32;

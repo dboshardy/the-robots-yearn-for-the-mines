@@ -44,12 +44,18 @@ miners_max = 2
 
 # How the Hive answers waves that are beaten back. Each wave adds how far
 # out it was stopped (1 at its nest, 0 at the Core, shared between the nests);
-# at `after` the Hive changes direction or surges. A surge multiplies the
-# size of each nest's next surge_waves waves by surge_size.
+# at `after` the Hive changes direction or surges. A surge at the
+# designed rate multiplies each nest's next surge_waves waves by surge_size.
+# drop: how much the wave score (0 at the nest, 1 at the Core) is expected to
+# fall from one round of waves to the next. When it falls r times as fast, a
+# surge adds r times as much, and from r = 1 a change of direction enlarges
+# waves too, by r - 1 times as much. Both up to surge_max.
 [adapt]
 after = 0.4
 surge_size = 2.5
 surge_waves = 2
+drop = 0.15
+surge_max = 5
 
 # Other miners: lowest and highest level of their bases (0 to 5) at each
 # difficulty, and the share of a light (machine gun), heavy (autocannon,

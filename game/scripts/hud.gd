@@ -210,8 +210,10 @@ func _draw_top(font: Font, s: Dictionary) -> void:
 		wave += "    Sentry x%.2f" % float(s.sentry_mult)
 	if bool(s.get("adapts", false)):
 		wave += "    %s %s, adapting %d%%" % [Aliens.name_of(battle), "flanking" if bool(s.flanking) else "direct", roundi(float(s.adapt) * 100.0)]
+		if float(s.adapt_rate) >= 0.1:
+			wave += " (score falls at x%.1f of design)" % float(s.adapt_rate)
 		if int(s.surge_waves) > 0:
-			wave += ", surge: %d waves" % int(s.surge_waves)
+			wave += ", surge: %d waves x%.1f" % [int(s.surge_waves), float(s.surge_size)]
 	if bool(s.spawning) and float(s.escalate_every_s) > 0.0:
 		var e := int(s.next_escalation_s)
 		wave += "    Spawning x%.2f, x%s in %d:%02d" % [float(s.spawn_scale),
